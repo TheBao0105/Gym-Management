@@ -1,0 +1,40 @@
+# ===== Build output =====
+target/
+dist/
+out-tsc/
+.angular/
+coverage/
+
+# ===== Dependencies =====
+node_modules/
+
+# ===== Secrets / environment =====
+.env
+.env.*
+!.env.example
+backend/src/main/resources/application-local.properties
+*.pem
+*.key
+*.p12
+*.jks
+
+# ===== IDE =====
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.factorypath
+.vscode/*
+!.vscode/settings.json
+
+# ===== Logs / OS =====
+logs/
+*.log
+.DS_Store
+Thumbs.db
+
+# ===== Tool artifacts =====
+.github/modernize/
+backend/.github/modernize/
+backend/HELP.md
