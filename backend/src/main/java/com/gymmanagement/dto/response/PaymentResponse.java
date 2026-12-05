@@ -1,0 +1,81 @@
+package com.gymmanagement.dto.response;
+
+import com.gymmanagement.entity.Member;
+import com.gymmanagement.entity.Membership;
+import com.gymmanagement.entity.Payment;
+import com.gymmanagement.enums.MembershipStatus;
+import com.gymmanagement.enums.PaymentMethod;
+import com.gymmanagement.enums.PaymentStatus;
+
+import java.time.LocalDateTime;
+
+public record PaymentResponse(
+                Long id,
+                String paymentCode,
+                Long membershipId,
+                MembershipStatus membershipStatus,
+                Long packageId,
+                String packageName,
+                Long memberId,
+                String memberCode,
+                String memberName,
+                Long amount,
+                PaymentMethod method,
+                PaymentStatus status,
+                String transferContent,
+                String bankCode,
+                String bankAccountNo,
+                String bankAccountName,
+                String qrImageUrl,
+                LocalDateTime expiresAt,
+                LocalDateTime paidAt,
+                String provider,
+                String providerTransactionId,
+                String bankReferenceCode,
+                Long receivedAmount,
+                Long refundAmount,
+                LocalDateTime refundedAt,
+                String refundReason,
+                String failureReason,
+                String notes,
+                LocalDateTime createdAt,
+                LocalDateTime updatedAt) {
+        public static PaymentResponse from(Payment p, String qrImageUrl) {
+                Member member = p.getMember();
+                Membership membership = p.getMembership();
+                Long resolvedPackageId = p.getGymPackage() != null
+                                ? p.getGymPackage().getId()
+                                : (membership.getGymPackage() != null ? membership.getGymPackage().getId() : null);
+                return new PaymentResponse(
+                                p.getId(),
+                                p.getPaymentCode(),
+                                membership.getId(),
+                                membership.getStatus(),
+                                resolvedPackageId,
+                                membership.getPackageName(),
+                                member.getId(),
+                                member.getMemberCode(),
+                                member.getUser().getFullName(),
+                                p.getAmount(),
+                                p.getMethod(),
+                                p.getStatus(),
+                                p.getTransferContent(),
+                                p.getBankCode(),
+                                p.getBankAccountNo(),
+                                p.getBankAccountName(),
+                                qrImageUrl,
+                                p.getExpiresAt(),
+                                p.getPaidAt(),
+                                p.getProvider(),
+                                p.getProviderTransactionId(),
+                                p.getBankReferenceCode(),
+                                p.getReceivedAmount(),
+                                p.getRefundAmount(),
+                                p.getRefundedAt(),
+                                p.getRefundReason(),
+                                p.getFailureReason(),
+                                p.getNotes(),
+                                p.getCreatedAt(),
+                                p.getUpdatedAt());
+        }
+}

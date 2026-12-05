@@ -13,7 +13,7 @@ export interface Toast {
 export class ToastService {
   toasts = signal<Toast[]>([]);
 
-  show(type: Toast['type'], title: string, message: string, duration = 4000) {
+  show(type: Toast['type'], title: string, message = '', duration = 4000) {
     const id = 'toast-' + Date.now() + Math.random();
     const newToast: Toast = { id, type, title, message };
     
@@ -24,19 +24,19 @@ export class ToastService {
     }, duration);
   }
 
-  success(title: string, message: string) {
+  success(title: string, message = '') {
     this.show('success', title, message);
   }
 
-  error(title: string, message: string) {
+  error(title: string, message = '') {
     this.show('error', title, message);
   }
 
-  warning(title: string, message: string) {
+  warning(title: string, message = '') {
     this.show('warning', title, message);
   }
 
-  info(title: string, message: string) {
+  info(title: string, message = '') {
     this.show('info', title, message);
   }
 

@@ -1,600 +1,681 @@
-import { Component, inject, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
+import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { GymApiService } from '../../../core/services/gym-api.service';
+import { AuthService } from '../../../core/services/auth.service';
+import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
-import { Invoice } from '../../../core/models/gym.model';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import {
+  MembershipDto,
+  PaymentDto,
+  PaymentMethod,
+  PaymentStatus
+} from '../../../core/models/api.models';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-payment-management',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   template: `
-    <div class="payments-page">
-      <div class="page-header">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Quản Lý Thanh Toán & Hóa Đơn Dịch Vụ</h2>
-          <p class="subtitle">Theo dõi nguồn thu bán gói tập, gói PT 1-1, giao dịch cổng thanh toán và VietQR</p>
+          <h1 class="gp-page-title">{{ 'payment.title' | t }}</h1>
+          <p class="gp-page-subtitle">{{ 'payment.subtitle' | t }}</p>
         </div>
-        <button class="btn btn-primary" (click)="openCreateModal()">
-          + Lập Hóa Đơn / Bán Gói
-        </button>
-      </div>
-
-      <!-- METRICS ROW -->
-      <div class="metrics-row">
-        <div class="metric-card">
-          <span>TỔNG DOANH THU ĐÃ THU</span>
-          <strong class="font-mono text-primary">{{ gymData.totalRevenue() | number }} đ</strong>
-        </div>
-        <div class="metric-card">
-          <span>HÓA ĐƠN CHỜ THANH TOÁN</span>
-          <strong class="font-mono text-amber">{{ countPending() }} Hóa đơn</strong>
-        </div>
-        <div class="metric-card">
-          <span>CỔNG VIETQR 24/7</span>
-          <strong class="text-cyan">HOẠT ĐỘNG BÌNH THƯỜNG</strong>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" (click)="openQrCreateModal()">
+            {{ 'payment.createQrBtn' | t }}
+          </button>
         </div>
       </div>
 
-      <!-- FILTERS -->
-      <div class="filters-bar">
-        <div class="search-box">
-          <input 
-            type="text" 
-            [(ngModel)]="searchQuery" 
-            placeholder="Tìm theo mã HĐ (#INV-2026), hội viên, SĐT..." 
-          />
-        </div>
-
-        <div class="method-tabs">
-          <button [class.active]="methodFilter() === 'ALL'" (click)="methodFilter.set('ALL')">Tất cả</button>
-          <button [class.active]="methodFilter() === 'VIETQR'" (click)="methodFilter.set('VIETQR')">VietQR</button>
-          <button [class.active]="methodFilter() === 'VNPAY'" (click)="methodFilter.set('VNPAY')">VNPay</button>
-          <button [class.active]="methodFilter() === 'POS_CARD'" (click)="methodFilter.set('POS_CARD')">Quẹt POS</button>
-          <button [class.active]="methodFilter() === 'CASH'" (click)="methodFilter.set('CASH')">Tiền mặt</button>
-        </div>
-      </div>
-
-      <!-- INVOICES TABLE -->
-      <div class="data-table-container">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>MÃ HÓA ĐƠN</th>
-              <th>HỘI VIÊN</th>
-              <th>GÓI DỊCH VỤ</th>
-              <th>SỐ TIỀN</th>
-              <th>PHƯƠNG THỨC</th>
-              <th>TRẠNG THÁI</th>
-              <th>NGÀY TẠO</th>
-              <th style="text-align: right;">THAO TÁC</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr *ngFor="let inv of filteredInvoices()">
-              <td><span class="font-mono text-cyan">{{ inv.invoiceCode }}</span></td>
-              <td>
-                <div class="member-meta">
-                  <strong>{{ inv.memberName }}</strong>
-                  <small class="font-mono">{{ inv.memberPhone }}</small>
-                </div>
-              </td>
-              <td>{{ inv.packageName }}</td>
-              <td>
-                <strong class="font-mono text-primary">{{ inv.finalAmount | number }} đ</strong>
-                <small *ngIf="inv.discount > 0" class="discount-tag">(-{{ inv.discount | number }}đ)</small>
-              </td>
-              <td>
-                <span 
-                  class="badge"
-                  [ngClass]="{
-                    'badge-info': inv.paymentMethod === 'VIETQR',
-                    'badge-purple': inv.paymentMethod === 'VNPAY',
-                    'badge-success': inv.paymentMethod === 'POS_CARD',
-                    'badge-warning': inv.paymentMethod === 'CASH'
-                  }"
-                >
-                  {{ inv.paymentMethod }}
-                </span>
-              </td>
-              <td>
-                <span 
-                  class="badge"
-                  [ngClass]="{
-                    'badge-success': inv.status === 'PAID',
-                    'badge-warning': inv.status === 'PENDING',
-                    'badge-danger': inv.status === 'REFUNDED'
-                  }"
-                >
-                  {{ inv.status === 'PAID' ? 'Đã thanh toán' : (inv.status === 'PENDING' ? 'Chờ thanh toán' : 'Hoàn tiền') }}
-                </span>
-              </td>
-              <td class="font-mono text-dim">{{ inv.paymentDate }}</td>
-              <td style="text-align: right;">
-                <div class="actions">
-                  <button class="btn-icon" (click)="viewReceipt(inv)" title="Xem phiếu thu & VietQR">📄</button>
-                  <button 
-                    *ngIf="inv.status === 'PENDING'" 
-                    class="btn btn-primary btn-sm"
-                    (click)="markPaid(inv.id)"
-                    title="Xác nhận nhận tiền"
-                  >
-                    ✓ Đã nhận tiền
-                  </button>
-                </div>
-              </td>
-            </tr>
-            <tr *ngIf="filteredInvoices().length === 0">
-              <td colspan="8" style="text-align: center; padding: 40px; color: #64748b;">
-                Không có hóa đơn nào khớp với tìm kiếm.
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- MODAL: CREATE INVOICE -->
-      <div class="modal-backdrop" *ngIf="showCreateModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Lập Hóa Đơn Bán Gói Mới</h3>
-            <button class="btn-icon" (click)="showCreateModal.set(false)">✕</button>
+      <!-- Filter -->
+      <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
+        <div class="gp-toolbar">
+          <div class="gp-search-box">
+            <input
+              type="text"
+              class="gp-input"
+              [(ngModel)]="keyword"
+              (keyup.enter)="search()"
+              [placeholder]="'payment.searchPlaceholder' | t"
+            />
           </div>
-          <div class="modal-body">
-            <form (ngSubmit)="saveInvoice()">
-              <div class="form-group">
-                <label class="form-label">Chọn Hội viên *</label>
-                <select class="form-control" [(ngModel)]="newInv.memberId" name="memberId" (change)="onMemberChange()">
-                  <option *ngFor="let m of gymData.members()" [value]="m.id">
-                    {{ m.fullName }} ({{ m.code }} - {{ m.phone }})
-                  </option>
-                </select>
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">Chọn Gói tập / Dịch vụ *</label>
-                <select class="form-control" [(ngModel)]="newInv.packageId" name="packageId" (change)="onPackageChange()">
-                  <option *ngFor="let p of gymData.packages()" [value]="p.id">
-                    {{ p.name }} • {{ p.durationMonths }} Tháng • {{ p.price | number }}đ
-                  </option>
-                </select>
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Số tiền gốc (VNĐ)</label>
-                  <input type="number" class="form-control font-mono" [(ngModel)]="newInv.amount" name="amount" readonly />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Chiết khấu / Giảm giá (VNĐ)</label>
-                  <input type="number" class="form-control font-mono" [(ngModel)]="newInv.discount" name="discount" />
-                </div>
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">Phương thức thanh toán</label>
-                <select class="form-control" [(ngModel)]="newInv.paymentMethod" name="paymentMethod">
-                  <option value="VIETQR">Chuyển khoản VietQR (NAPAS 24/7)</option>
-                  <option value="VNPAY">Cổng thanh toán VNPay QR</option>
-                  <option value="POS_CARD">Quẹt thẻ ngân hàng POS tại quầy</option>
-                  <option value="CASH">Tiền mặt</option>
-                </select>
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">Ghi chú giao dịch</label>
-                <input type="text" class="form-control" [(ngModel)]="newInv.notes" name="notes" placeholder="Thu ngân bán gói tại quầy" />
-              </div>
-
-              <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" (click)="showCreateModal.set(false)">Hủy</button>
-                <button type="submit" class="btn btn-primary">Tạo Hóa Đơn</button>
-              </div>
-            </form>
-          </div>
+          <select class="gp-select" style="width: 185px;" [(ngModel)]="methodFilter" (change)="search()">
+            <option value="">{{ 'payment.allMethods' | t }}</option>
+            <option value="MB_BANK">{{ 'payment.methodMbBank' | t }}</option>
+            <option value="VIETQR">{{ 'payment.methodVietQrLegacy' | t }}</option>
+            <option value="BANK_TRANSFER">{{ 'payment.methodTransferLegacy' | t }}</option>
+            <option value="CASH">{{ 'payment.methodCashLegacy' | t }}</option>
+          </select>
+          <select class="gp-select" style="width: 195px;" [(ngModel)]="statusFilter" (change)="search()">
+            <option value="">{{ 'common.allStatuses' | t }}</option>
+            <option value="SUCCESS">{{ 'payment.statusSuccessOpt' | t }}</option>
+            <option value="PENDING">{{ 'payment.statusPendingOpt' | t }}</option>
+            <option value="REVIEW_REQUIRED">{{ 'payment.statusReviewOpt' | t }}</option>
+            <option value="EXPIRED">{{ 'payment.statusExpiredOpt' | t }}</option>
+            <option value="FAILED">{{ 'payment.statusFailedOpt' | t }}</option>
+            <option value="REFUNDED">{{ 'payment.statusRefundedOpt' | t }}</option>
+          </select>
+          <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.search' | t }}</button>
         </div>
       </div>
 
-      <!-- MODAL: RECEIPT VIEW WITH VIETQR -->
-      <div class="modal-backdrop" *ngIf="showReceiptModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Phiếu Thu & Mã VietQR</h3>
-            <button class="btn-icon" (click)="showReceiptModal.set(false)">✕</button>
+      <!-- Loading -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>{{ 'payment.loading' | t }}</h3>
+      </div>
+
+      <!-- Error -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>{{ 'payment.errorTitle' | t }}</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadPayments()">{{ 'common.retry' | t }}</button>
+      </div>
+
+      <!-- Empty -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && payments().length === 0">
+        <h3>{{ 'payment.emptyTitle' | t }}</h3>
+        <p>{{ 'payment.emptyDesc' | t }}</p>
+      </div>
+
+      <!-- Table -->
+      <div class="gp-card" *ngIf="!loading() && !error() && payments().length > 0">
+        <div class="gp-table-wrap">
+          <table class="gp-table">
+            <thead>
+              <tr>
+                <th>{{ 'payment.colCode' | t }}</th>
+                <th>{{ 'payment.colMember' | t }}</th>
+                <th>{{ 'payment.colPackage' | t }}</th>
+                <th>{{ 'payment.colAmount' | t }}</th>
+                <th>{{ 'payment.colMethod' | t }}</th>
+                <th>{{ 'common.status' | t }}</th>
+                <th>{{ 'payment.colTime' | t }}</th>
+                <th class="text-right">{{ 'common.actions' | t }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let p of payments()">
+                <td class="mono">{{ p.paymentCode }}</td>
+                <td>
+                  <div class="gp-cell-title">{{ p.memberName }}</div>
+                  <div class="gp-cell-sub mono">{{ p.memberCode }}</div>
+                </td>
+                <td>
+                  <div class="gp-cell-title">{{ p.packageName }}</div>
+                  <div class="gp-cell-sub">{{ p.membershipStatus }}</div>
+                </td>
+                <td class="tabular-nums">
+                  <strong>{{ p.amount | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</strong>
+                  <div class="gp-cell-sub" *ngIf="p.receivedAmount != null && p.status === 'REVIEW_REQUIRED'">
+                    {{ 'payment.receivedPrefix' | t }} {{ p.receivedAmount | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}
+                  </div>
+                </td>
+                <td><span class="gp-badge gp-badge-neutral">{{ methodLabel(p.method) }}</span></td>
+                <td>
+                  <span class="gp-badge" [ngClass]="statusClass(p.status)">
+                    {{ statusLabel(p.status) }}
+                  </span>
+                  <div class="gp-cell-sub" *ngIf="p.failureReason && (p.status === 'REVIEW_REQUIRED' || p.status === 'FAILED')">
+                    {{ p.failureReason }}
+                  </div>
+                </td>
+                <td class="tabular-nums">{{ formatDateTime(p.paidAt || p.createdAt) }}</td>
+                <td class="text-right">
+                  <div class="gp-row-actions">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      *ngIf="canOpenQr(p)"
+                      (click)="viewQrPayment(p)"
+                    >
+                      {{ 'payment.viewQrBtn' | t }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm"
+                      *ngIf="p.status === 'PENDING'"
+                      (click)="askCancel(p)"
+                    >
+                      {{ 'payment.cancelTxBtn' | t }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      *ngIf="auth.isAdmin() && p.status === 'SUCCESS'"
+                      (click)="openRefundModal(p)"
+                    >
+                      {{ 'payment.refundBtn' | t }}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <app-pagination
+          [page]="page()"
+          [size]="size"
+          [totalElements]="totalElements()"
+          [totalPages]="totalPages()"
+          (pageChange)="onPageChange($event)"
+        ></app-pagination>
+      </div>
+
+      <!-- Direct Counter Payment Modal -->
+      <div class="gp-modal-backdrop" *ngIf="directModalOpen()" (click)="closeModals()">
+        <div class="gp-modal" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ 'payment.directModalTitle' | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
           </div>
-          <div class="modal-body" *ngIf="selectedInvoice() as inv">
-            <!-- Printable Receipt Card -->
-            <div class="receipt-paper">
-              <div class="receipt-header">
-                <h2>APEX GYM ATHLETICS</h2>
-                <p>Apex Center Flagship Q.1, TP.HCM • Hotline: 1900 8821</p>
-                <div class="receipt-divider"></div>
-                <h3>PHIẾU THU THANH TOÁN DỊCH VỤ</h3>
-                <span class="font-mono r-code">{{ inv.invoiceCode }}</span>
-              </div>
-
-              <div class="receipt-info-grid">
-                <div><span>Khách hàng:</span> <strong>{{ inv.memberName }}</strong></div>
-                <div><span>Số điện thoại:</span> <strong class="font-mono">{{ inv.memberPhone }}</strong></div>
-                <div><span>Dịch vụ / Gói:</span> <strong>{{ inv.packageName }}</strong></div>
-                <div><span>Ngày giao dịch:</span> <strong class="font-mono">{{ inv.paymentDate }}</strong></div>
-                <div><span>Thu ngân:</span> <strong>{{ inv.cashierName }}</strong></div>
-                <div><span>Phương thức:</span> <strong class="text-cyan">{{ inv.paymentMethod }}</strong></div>
-              </div>
-
-              <div class="receipt-divider"></div>
-
-              <div class="receipt-amount-row">
-                <span>TỔNG TIỀN THANH TOÁN:</span>
-                <strong class="font-mono text-primary">{{ inv.finalAmount | number }} VNĐ</strong>
-              </div>
-
-              <!-- VIETQR EMBEDDED IF VIETQR METHOD -->
-              <div class="vietqr-embed-box">
-                <div class="qr-img-wrapper">
-                  <!-- Generating dynamic VietQR API image -->
-                  <img 
-                    [src]="'https://img.vietqr.io/image/970415-108876543210-compact2.png?amount=' + inv.finalAmount + '&addInfo=' + inv.invoiceCode + '&accountName=APEX%20GYM%20FITNESS'" 
-                    alt="Mã VietQR"
-                    class="vietqr-img"
-                  />
-                </div>
-                <div class="bank-details">
-                  <div class="b-row"><span>Ngân hàng:</span> <strong>VietinBank (ICB)</strong></div>
-                  <div class="b-row"><span>Số tài khoản:</span> <strong class="font-mono">108876543210</strong></div>
-                  <div class="b-row"><span>Chủ tài khoản:</span> <strong>APEX GYM FITNESS OS</strong></div>
-                  <div class="b-row"><span>Nội dung CK:</span> <strong class="font-mono text-cyan">{{ inv.invoiceCode }}</strong></div>
-                </div>
-              </div>
-
-              <div class="receipt-status-stamp" [class.paid]="inv.status === 'PAID'">
-                {{ inv.status === 'PAID' ? '✓ ĐÃ THANH TOÁN' : '⏳ CHỜ THANH TOÁN' }}
-              </div>
+          <div class="gp-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+            <div class="gp-field">
+              <label class="gp-label">{{ 'payment.pendingMsLabel' | t }}</label>
+              <select class="gp-select" [(ngModel)]="formMembershipId" name="formMembershipId">
+                <option [ngValue]="null">{{ 'payment.selectPendingMsOpt' | t }}</option>
+                <option *ngFor="let ms of pendingMemberships()" [ngValue]="ms.id">
+                  {{ ms.memberCode }} — {{ ms.memberName }} · {{ ms.packageName }} ({{ ms.priceAtPurchase | number:'1.0-0' }} {{ 'common.currencySymbol' | t }})
+                </option>
+              </select>
             </div>
 
-            <div class="modal-footer" style="margin-top: 16px;">
-              <button class="btn btn-secondary" (click)="showReceiptModal.set(false)">Đóng</button>
-              <button class="btn btn-outline" (click)="toast.info('In hóa đơn', 'Đã gửi lệnh in đến máy in hóa đơn POS!')">
-                🖨️ In Phiếu Thu
-              </button>
-              <button 
-                *ngIf="inv.status === 'PENDING'" 
-                class="btn btn-primary"
-                (click)="markPaid(inv.id)"
-              >
-                Xác Nhận Đã Nhận Tiền
-              </button>
+            <div class="gp-field">
+              <label class="gp-label">{{ 'payment.collectMethodLabel' | t }}</label>
+              <select class="gp-select" [(ngModel)]="directMethod" name="directMethod">
+                <option value="CASH">{{ 'payment.cashAtCounterOpt' | t }}</option>
+                <option value="BANK_TRANSFER">{{ 'payment.transferAtCounterOpt' | t }}</option>
+              </select>
             </div>
+
+            <div class="gp-field" *ngIf="directMethod === 'BANK_TRANSFER'">
+              <label class="gp-label">{{ 'payment.bankRefLabel' | t }}</label>
+              <input type="text" class="gp-input mono" [(ngModel)]="bankRef" name="bankRef" placeholder="FT260..." />
+            </div>
+
+            <label class="gp-checkbox-row">
+              <input type="checkbox" [(ngModel)]="confirmedImmediately" name="confirmedImmediately" />
+              <span>{{ 'payment.confirmImmediateCheck' | t }}</span>
+            </label>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'common.notes' | t }}</label>
+              <textarea class="gp-textarea" rows="2" [(ngModel)]="directNotes" name="directNotes"></textarea>
+            </div>
+          </div>
+          <div class="gp-modal-footer">
+            <button type="button" class="btn btn-secondary" (click)="closeModals()">{{ 'common.cancel' | t }}</button>
+            <button type="button" class="btn btn-primary" (click)="submitDirectPayment()" [disabled]="submitting()">
+              {{ (submitting() ? 'common.processing' : 'payment.savePaymentBtn') | t }}
+            </button>
           </div>
         </div>
       </div>
+
+      <!-- Generate QR Modal -->
+      <div class="gp-modal-backdrop" *ngIf="qrCreateModalOpen()" (click)="closeModals()">
+        <div class="gp-modal" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ 'payment.qrModalCreateTitle' | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
+          </div>
+          <div class="gp-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+            <div class="gp-field">
+              <label class="gp-label">{{ 'payment.qrPendingMsLabel' | t }}</label>
+              <select class="gp-select" [(ngModel)]="formMembershipId" name="qrMembershipId">
+                <option [ngValue]="null">{{ 'payment.selectOrderOpt' | t }}</option>
+                <option *ngFor="let ms of pendingMemberships()" [ngValue]="ms.id">
+                  {{ ms.memberCode }} — {{ ms.memberName }} · {{ ms.packageName }} ({{ ms.priceAtPurchase | number:'1.0-0' }} {{ 'common.currencySymbol' | t }})
+                </option>
+              </select>
+            </div>
+          </div>
+          <div class="gp-modal-footer">
+            <button type="button" class="btn btn-secondary" (click)="closeModals()">{{ 'common.cancel' | t }}</button>
+            <button type="button" class="btn btn-primary" (click)="submitQrCreate()" [disabled]="submitting()">
+              {{ (submitting() ? 'payment.creatingQr' : 'payment.generateVietQrBtn') | t }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- View Active QR Payment Modal -->
+      <div class="gp-modal-backdrop" *ngIf="activeQrPayment()" (click)="closeQrViewModal()">
+        <div class="gp-modal" style="max-width:480px;" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ 'payment.qrViewTitleAdmin' | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeQrViewModal()">✕</button>
+          </div>
+          <div class="gp-modal-body" style="text-align:center;" *ngIf="activeQrPayment() as qr">
+            <img
+              *ngIf="qr.qrImageUrl && qr.status === 'PENDING'"
+              [src]="qr.qrImageUrl"
+              alt="MB Bank VietQR"
+              style="width:240px;max-width:100%;border-radius:12px;border:1px solid var(--gp-border);margin:0 auto 14px;"
+            />
+            <div class="gp-qr-info-box">
+              <div><span>{{ 'payment.txCodeLabel' | t }}</span> <strong class="mono">{{ qr.paymentCode }}</strong></div>
+              <div><span>{{ 'payment.bankNameLabel' | t }}</span> <strong>{{ bankDisplayName(qr.bankCode) }}</strong></div>
+              <div><span>{{ 'payment.accountNoLabel' | t }}</span> <strong class="mono">{{ qr.bankAccountNo || ('payment.accountFromQr' | t) }}</strong></div>
+              <div *ngIf="qr.bankAccountName"><span>{{ 'payment.accountHolderLabel' | t }}</span> <strong>{{ qr.bankAccountName }}</strong></div>
+              <div><span>{{ 'payment.amountLabel' | t }}</span> <strong class="tabular-nums">{{ qr.amount | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</strong></div>
+              <div><span>{{ 'payment.transferContentLabel' | t }}</span> <strong class="mono">{{ qr.transferContent || qr.paymentCode }}</strong></div>
+              <div *ngIf="qr.expiresAt"><span>{{ 'payment.expiresAtLabel' | t }}</span> <strong class="tabular-nums">{{ formatDateTime(qr.expiresAt) }}</strong></div>
+              <div><span>{{ 'payment.statusFieldLabel' | t }}</span> <span class="gp-badge" [ngClass]="statusClass(qr.status)">{{ statusLabel(qr.status) }}</span></div>
+            </div>
+          </div>
+          <div class="gp-modal-footer">
+            <button type="button" class="btn btn-secondary" (click)="refreshQrStatus()">{{ 'payment.checkStatusBtn' | t }}</button>
+            <button type="button" class="btn btn-primary" (click)="closeQrViewModal()">{{ 'common.close' | t }}</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Refund Modal (ADMIN) -->
+      <div class="gp-modal-backdrop" *ngIf="refundModalOpen()" (click)="closeModals()">
+        <div class="gp-modal" style="max-width:460px;" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ 'payment.refundModalTitle' | t: { code: refundTarget()?.paymentCode } }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
+          </div>
+          <div class="gp-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+            <div class="gp-field">
+              <label class="gp-label">{{ 'payment.refundAmountLabel' | t }}</label>
+              <input type="number" class="gp-input tabular-nums" [(ngModel)]="refundAmount" name="refundAmount" min="1" />
+            </div>
+            <div class="gp-field">
+              <label class="gp-label">{{ 'payment.refundReasonLabel' | t }}</label>
+              <textarea class="gp-textarea" rows="2" [(ngModel)]="refundReason" name="refundReason"></textarea>
+            </div>
+            <label class="gp-checkbox-row">
+              <input type="checkbox" [(ngModel)]="cancelMembershipOnRefund" name="cancelMembershipOnRefund" />
+              <span>{{ 'payment.cancelMsOnRefundCheck' | t }}</span>
+            </label>
+          </div>
+          <div class="gp-modal-footer">
+            <button type="button" class="btn btn-secondary" (click)="closeModals()">{{ 'common.cancel' | t }}</button>
+            <button type="button" class="btn btn-danger" (click)="submitRefund()" [disabled]="submitting()">
+              {{ 'payment.confirmRefundBtn' | t }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <app-confirm-dialog
+        [open]="cancelDialogOpen()"
+        [title]="'payment.cancelDialogTitle' | t"
+        [message]="'payment.cancelDialogMsg' | t: { code: cancellingPayment()?.paymentCode || '' }"
+        [confirmText]="'common.confirmCancel' | t"
+        variant="danger"
+        [showReasonInput]="true"
+        [reasonLabel]="'payment.cancelReasonLabel' | t"
+        [loading]="submitting()"
+        (cancelled)="cancelDialogOpen.set(false)"
+        (confirmed)="confirmCancel($event)"
+      ></app-confirm-dialog>
     </div>
   `,
   styles: [`
-    .payments-page {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-    .subtitle {
-      font-size: 0.85rem;
-      color: #94a3b8;
-    }
-
-    .metrics-row {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 16px;
-    }
-    .metric-card {
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 16px 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .metric-card span {
-      font-size: 0.72rem;
-      font-weight: 700;
-      color: #94a3b8;
-      letter-spacing: 0.04em;
-    }
-    .metric-card strong {
-      font-size: 1.4rem;
-    }
-
-    .filters-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 12px 16px;
-    }
-    .search-box input {
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      padding: 9px 14px;
-      color: #f1f5f9;
-      font-size: 0.85rem;
-      width: 320px;
-      outline: none;
-    }
-    .search-box input:focus {
-      border-color: #22c55e;
-    }
-
-    .method-tabs {
-      display: flex;
-      gap: 6px;
-      background: #131b2e;
-      padding: 4px;
-      border-radius: 8px;
-    }
-    .method-tabs button {
-      background: transparent;
-      border: none;
-      color: #94a3b8;
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-size: 0.78rem;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .method-tabs button.active {
-      background: #22c55e;
-      color: #060e20;
-    }
-
-    .member-meta strong {
-      display: block;
-      font-size: 0.85rem;
-    }
-    .member-meta small {
-      font-size: 0.72rem;
-      color: #64748b;
-    }
-
-    .discount-tag {
-      display: block;
-      font-size: 0.7rem;
-      color: #ef4444;
-    }
-
-    .actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 6px;
-    }
-
-    /* Receipt Paper */
-    .receipt-paper {
-      background: #0f182c;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 14px;
-      padding: 24px;
-      position: relative;
-    }
-    .receipt-header {
-      text-align: center;
-      margin-bottom: 16px;
-    }
-    .receipt-header h2 {
-      font-size: 1.25rem;
-      color: #22c55e;
-      margin-bottom: 2px;
-    }
-    .receipt-header p {
-      font-size: 0.72rem;
-      color: #94a3b8;
-    }
-    .receipt-header h3 {
-      font-size: 0.95rem;
-      margin-top: 8px;
-    }
-    .r-code {
-      font-size: 0.78rem;
-      color: #06b6d4;
-    }
-
-    .receipt-divider {
-      height: 1px;
-      background: dashed rgba(255, 255, 255, 0.15);
-      margin: 14px 0;
-    }
-
-    .receipt-info-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      font-size: 0.8rem;
-    }
-    .receipt-info-grid span {
-      color: #64748b;
-      margin-right: 4px;
-    }
-
-    .receipt-amount-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 1.1rem;
-      padding: 10px 0;
-      border-top: 1px solid rgba(255, 255, 255, 0.1);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      margin-bottom: 16px;
-    }
-
-    .vietqr-embed-box {
-      display: flex;
-      gap: 16px;
-      align-items: center;
-      background: #131b2e;
-      padding: 14px;
+    .gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+    .gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .gp-row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+    .text-right { text-align: right; }
+    .gp-checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; cursor: pointer; }
+    .gp-qr-info-box {
+      text-align: left;
+      background: #f8fafc;
+      border: 1px solid var(--gp-border);
       border-radius: 10px;
-    }
-    .qr-img-wrapper {
-      width: 120px;
-      height: 120px;
-      background: #fff;
-      border-radius: 8px;
-      padding: 4px;
-      flex-shrink: 0;
-    }
-    .vietqr-img {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-    }
-    .bank-details {
+      padding: 12px 14px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
-      font-size: 0.78rem;
+      gap: 6px;
+      font-size: 0.875rem;
     }
-    .b-row span {
-      color: #64748b;
-      display: inline-block;
-      width: 90px;
-    }
-
-    .receipt-status-stamp {
-      position: absolute;
-      top: 20px;
-      right: 20px;
-      border: 2px solid #f59e0b;
-      color: #f59e0b;
-      padding: 4px 10px;
-      border-radius: 6px;
-      font-weight: 800;
-      font-size: 0.75rem;
-      letter-spacing: 0.05em;
-      transform: rotate(5deg);
-    }
-    .receipt-status-stamp.paid {
-      border-color: #22c55e;
-      color: #22c55e;
-    }
-
-    .form-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
+    .gp-qr-info-box div {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
     }
   `]
 })
-export class PaymentManagementComponent {
-  gymData = inject(GymDataService);
-  toast = inject(ToastService);
+export class PaymentManagementComponent implements OnInit, OnDestroy {
+  private readonly gymApi = inject(GymApiService);
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+  private readonly toast = inject(ToastService);
+  private readonly platformId = inject(PLATFORM_ID);
+  private qrPollTimer: ReturnType<typeof setInterval> | null = null;
 
-  searchQuery = '';
-  methodFilter = signal<string>('ALL');
+  payments = signal<PaymentDto[]>([]);
+  pendingMemberships = signal<MembershipDto[]>([]);
+  loading = signal(true);
+  error = signal<string | null>(null);
+  submitting = signal(false);
 
-  showCreateModal = signal(false);
-  showReceiptModal = signal(false);
-  selectedInvoice = signal<Invoice | null>(null);
+  page = signal(0);
+  readonly size = 10;
+  totalElements = signal(0);
+  totalPages = signal(0);
 
-  newInv = {
-    memberId: 'MEM-001',
-    packageId: 'PKG-03',
-    amount: 8900000,
-    discount: 0,
-    paymentMethod: 'VIETQR' as Invoice['paymentMethod'],
-    notes: 'Bán gói tại quầy lễ tân'
-  };
+  keyword = '';
+  methodFilter: PaymentMethod | '' = '';
+  statusFilter: PaymentStatus | '' = '';
 
-  countPending = computed(() => this.gymData.invoices().filter(i => i.status === 'PENDING').length);
+  directModalOpen = signal(false);
+  qrCreateModalOpen = signal(false);
+  activeQrPayment = signal<PaymentDto | null>(null);
+  refundModalOpen = signal(false);
+  refundTarget = signal<PaymentDto | null>(null);
 
-  filteredInvoices = computed(() => {
-    let list = this.gymData.invoices();
+  cancelDialogOpen = signal(false);
+  cancellingPayment = signal<PaymentDto | null>(null);
 
-    if (this.methodFilter() !== 'ALL') {
-      list = list.filter(i => i.paymentMethod === this.methodFilter());
-    }
+  formMembershipId: number | null = null;
+  directMethod: 'CASH' | 'BANK_TRANSFER' = 'CASH';
+  bankRef = '';
+  confirmedImmediately = true;
+  directNotes = '';
 
-    if (this.searchQuery.trim()) {
-      const q = this.searchQuery.toLowerCase();
-      list = list.filter(i => 
-        i.invoiceCode.toLowerCase().includes(q) ||
-        i.memberName.toLowerCase().includes(q) ||
-        i.memberPhone.includes(q)
-      );
-    }
+  refundAmount = 0;
+  refundReason = '';
+  cancelMembershipOnRefund = true;
 
-    return list;
-  });
-
-  openCreateModal() {
-    this.onPackageChange();
-    this.showCreateModal.set(true);
+  ngOnInit(): void {
+    this.loadPayments();
+    this.loadPendingMemberships();
   }
 
-  onMemberChange() {
-    // optional logic
+  ngOnDestroy(): void {
+    this.stopQrPolling();
   }
 
-  onPackageChange() {
-    const pkg = this.gymData.packages().find(p => p.id === this.newInv.packageId);
-    if (pkg) {
-      this.newInv.amount = pkg.price;
-    }
-  }
-
-  saveInvoice() {
-    const member = this.gymData.members().find(m => m.id === this.newInv.memberId);
-    const pkg = this.gymData.packages().find(p => p.id === this.newInv.packageId);
-    if (!member || !pkg) return;
-
-    const final = Math.max(0, this.newInv.amount - this.newInv.discount);
-
-    this.gymData.createInvoice({
-      memberId: member.id,
-      memberName: member.fullName,
-      memberPhone: member.phone,
-      packageId: pkg.id,
-      packageName: pkg.name,
-      amount: this.newInv.amount,
-      discount: this.newInv.discount,
-      finalAmount: final,
-      paymentMethod: this.newInv.paymentMethod,
-      status: 'PAID',
-      cashierName: 'Thu Ngân Quầy',
-      notes: this.newInv.notes,
-      transactionRef: 'POS-' + Math.floor(100000 + Math.random() * 900000)
+  loadPendingMemberships(): void {
+    this.gymApi.getMemberships({ status: 'PENDING', page: 0, size: 100 }).subscribe({
+      next: (res) => this.pendingMemberships.set(res.content || [])
     });
-
-    // Renew member
-    this.gymData.renewMemberPackage(member.id, pkg.id, pkg.durationMonths);
-
-    this.toast.success('Thành công', `Đã xuất hóa đơn ${final.toLocaleString()}đ và gia hạn gói cho ${member.fullName}!`);
-    this.showCreateModal.set(false);
   }
 
-  viewReceipt(inv: Invoice) {
-    this.selectedInvoice.set(inv);
-    this.showReceiptModal.set(true);
+  loadPayments(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getPaymentHistory({
+        keyword: this.keyword.trim() || undefined,
+        method: this.methodFilter || undefined,
+        status: this.statusFilter || undefined,
+        page: this.page(),
+        size: this.size
+      })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.payments.set(res.content || []);
+          this.totalElements.set(res.totalElements || 0);
+          this.totalPages.set(res.totalPages || 0);
+        },
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('payment.errorFallback'))
+      });
   }
 
-  markPaid(id: string) {
-    this.gymData.markInvoicePaid(id);
-    this.toast.success('Thành công', 'Đã chuyển trạng thái hóa đơn thành ĐÃ THANH TOÁN!');
-    const current = this.selectedInvoice();
-    if (current && current.id === id) {
-      this.selectedInvoice.set({ ...current, status: 'PAID' });
+  search(): void {
+    this.page.set(0);
+    this.loadPayments();
+  }
+
+  onPageChange(p: number): void {
+    this.page.set(p);
+    this.loadPayments();
+  }
+
+  openDirectModal(): void {
+    this.loadPendingMemberships();
+    this.formMembershipId = null;
+    this.directMethod = 'CASH';
+    this.bankRef = '';
+    this.confirmedImmediately = true;
+    this.directNotes = '';
+    this.directModalOpen.set(true);
+  }
+
+  openQrCreateModal(): void {
+    this.loadPendingMemberships();
+    this.formMembershipId = null;
+    this.qrCreateModalOpen.set(true);
+  }
+
+  closeModals(): void {
+    if (this.submitting()) return;
+    this.directModalOpen.set(false);
+    this.qrCreateModalOpen.set(false);
+    this.refundModalOpen.set(false);
+  }
+
+  submitDirectPayment(): void {
+    if (!this.formMembershipId) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.selectPendingOrder'));
+      return;
     }
+    this.submitting.set(true);
+    this.gymApi
+      .createDirectPayment({
+        membershipId: this.formMembershipId,
+        method: this.directMethod,
+        confirmedImmediately: this.confirmedImmediately,
+        bankTransactionRef: this.bankRef.trim() || undefined,
+        notes: this.directNotes.trim() || undefined
+      })
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.directModalOpen.set(false);
+          this.toast.success(this.i18n.t('payment.toastRecorded'));
+          this.loadPayments();
+          this.loadPendingMemberships();
+        },
+        error: (err) => this.toast.error(this.i18n.t('notification.actionFailed'), err?.error?.message || this.i18n.t('notification.actionFailed'))
+      });
+  }
+
+  submitQrCreate(): void {
+    if (!this.formMembershipId) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.selectPendingOrder'));
+      return;
+    }
+    this.submitting.set(true);
+    this.gymApi
+      .createQrPayment({ membershipId: this.formMembershipId })
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: (p) => {
+          this.qrCreateModalOpen.set(false);
+          this.activeQrPayment.set(p);
+          this.startQrPolling();
+          this.loadPayments();
+        },
+        error: (err) => this.toast.error(this.i18n.t('payment.toastCreateQrError'), err?.error?.message || this.i18n.t('payment.toastCreateQrError'))
+      });
+  }
+
+  isQrMethod(method: PaymentMethod | string | null | undefined): boolean {
+    return method === 'MB_BANK' || method === 'VIETQR';
+  }
+
+  canOpenQr(p: PaymentDto): boolean {
+    if (!p || !this.isQrMethod(p.method) || p.status !== 'PENDING') return false;
+    if (p.membershipStatus && p.membershipStatus !== 'PENDING') return false;
+    if (p.expiresAt && new Date(p.expiresAt).getTime() <= Date.now()) return false;
+    return true;
+  }
+
+  viewQrPayment(p: PaymentDto): void {
+    if (!this.canOpenQr(p)) {
+      this.toast.warning(this.i18n.t('payment.toastUnavailableTitle'), this.i18n.t('payment.toastUnavailableMsg'));
+      return;
+    }
+    this.activeQrPayment.set(p);
+    this.startQrPolling();
+    if (!p.qrImageUrl) {
+      this.gymApi.getPaymentById(p.id).subscribe({
+        next: (fresh) => this.activeQrPayment.set(fresh)
+      });
+    }
+  }
+
+  closeQrViewModal(): void {
+    this.stopQrPolling();
+    this.activeQrPayment.set(null);
+  }
+
+  private startQrPolling(): void {
+    this.stopQrPolling();
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.qrPollTimer = setInterval(() => {
+      const cur = this.activeQrPayment();
+      if (!cur || cur.status !== 'PENDING') {
+        this.stopQrPolling();
+        return;
+      }
+      this.gymApi.getPaymentById(cur.id).subscribe({
+        next: (fresh) => {
+          this.activeQrPayment.set(fresh);
+          if (fresh.status !== 'PENDING') {
+            this.stopQrPolling();
+            if (fresh.status === 'SUCCESS') {
+              this.toast.success(this.i18n.t('payment.toastWebhookSuccessTitle'), this.i18n.t('payment.toastWebhookSuccessMsg'));
+            }
+            this.loadPayments();
+            this.loadPendingMemberships();
+          }
+        }
+      });
+    }, 4000);
+  }
+
+  private stopQrPolling(): void {
+    if (this.qrPollTimer) {
+      clearInterval(this.qrPollTimer);
+      this.qrPollTimer = null;
+    }
+  }
+
+  refreshQrStatus(): void {
+    const cur = this.activeQrPayment();
+    if (!cur) return;
+    this.gymApi.getPaymentById(cur.id).subscribe({
+      next: (fresh) => {
+        this.activeQrPayment.set(fresh);
+        if (fresh.status === 'SUCCESS') {
+          this.toast.success(this.i18n.t('payment.toastWebhookSuccessTitle'), this.i18n.t('payment.toastWebhookSuccessMsg'));
+          this.loadPayments();
+          this.loadPendingMemberships();
+        } else {
+          this.toast.info(
+            this.i18n.t('payment.toastNotReceivedTitle'),
+            this.i18n.t('payment.toastNotReceivedMsg', { status: this.statusLabel(fresh.status) })
+          );
+        }
+      }
+    });
+  }
+
+  askCancel(p: PaymentDto): void {
+    this.cancellingPayment.set(p);
+    this.cancelDialogOpen.set(true);
+  }
+
+  confirmCancel(reason: string): void {
+    const target = this.cancellingPayment();
+    if (!target) return;
+    this.submitting.set(true);
+    this.gymApi
+      .cancelPayment(target.id, reason || undefined)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.cancelDialogOpen.set(false);
+          this.toast.success(this.i18n.t('payment.toastCancelled'));
+          this.loadPayments();
+        },
+        error: (err) => this.toast.error(this.i18n.t('notification.cancelFailed'), err?.error?.message || this.i18n.t('notification.cancelFailed'))
+      });
+  }
+
+  openRefundModal(p: PaymentDto): void {
+    this.refundTarget.set(p);
+    this.refundAmount = p.amount;
+    this.refundReason = '';
+    this.cancelMembershipOnRefund = true;
+    this.refundModalOpen.set(true);
+  }
+
+  submitRefund(): void {
+    const target = this.refundTarget();
+    if (!target || !this.refundReason.trim() || this.refundAmount <= 0) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.refundAmountAndReason'));
+      return;
+    }
+    this.submitting.set(true);
+    this.gymApi
+      .refundPayment(target.id, {
+        refundAmount: Number(this.refundAmount),
+        reason: this.refundReason.trim(),
+        cancelMembership: this.cancelMembershipOnRefund
+      })
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.refundModalOpen.set(false);
+          this.toast.success(this.i18n.t('payment.toastRefunded'));
+          this.loadPayments();
+        },
+        error: (err) => this.toast.error(this.i18n.t('payment.toastRefundError'), err?.error?.message || this.i18n.t('payment.toastRefundError'))
+      });
+  }
+
+  bankDisplayName(bankCode?: string | null): string {
+    if (!bankCode || bankCode.toUpperCase() === 'MBBANK' || bankCode.toUpperCase() === 'MB_BANK' || bankCode === '970422') {
+      return this.i18n.t('payment.mbBankDisplay');
+    }
+    return bankCode;
+  }
+
+  methodLabel(m: PaymentMethod): string {
+    if (m === 'MB_BANK') return this.i18n.t('payment.methodLabelMb');
+    if (m === 'CASH') return this.i18n.t('payment.methodLabelCash');
+    if (m === 'BANK_TRANSFER') return this.i18n.t('payment.methodLabelTransfer');
+    return this.i18n.t('payment.methodLabelVietQr');
+  }
+
+  statusLabel(s: PaymentStatus): string {
+    const map: Record<PaymentStatus, string> = {
+      SUCCESS: this.i18n.t('payment.statusSuccess'),
+      PENDING: this.i18n.t('payment.statusPending'),
+      REVIEW_REQUIRED: this.i18n.t('payment.statusReview'),
+      EXPIRED: this.i18n.t('payment.statusExpired'),
+      FAILED: this.i18n.t('payment.statusFailed'),
+      REFUNDED: this.i18n.t('payment.statusRefunded')
+    };
+    return map[s] || s;
+  }
+
+  statusClass(s: PaymentStatus): string {
+    if (s === 'SUCCESS') return 'gp-badge-success';
+    if (s === 'PENDING' || s === 'REVIEW_REQUIRED') return 'gp-badge-warning';
+    if (s === 'REFUNDED' || s === 'EXPIRED') return 'gp-badge-neutral';
+    return 'gp-badge-danger';
+  }
+
+  formatDateTime(iso: string): string {
+    return this.i18n.formatDateTime(iso);
   }
 }

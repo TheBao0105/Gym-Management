@@ -1,0 +1,368 @@
+{
+  "info": {
+    "name": "Gym Management System API",
+    "_postman_id": "a7f3c8d2-91b4-4b21-8f9e-202611190001",
+    "description": "Bộ sưu tập API đầy đủ cho 14 module của hệ thống quản lý phòng Gym (Spring Boot 4 + JWT + SQL Server).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080/api" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "sepayApiKey", "value": "change-me-sepay-api-key" },
+    { "key": "paymentCode", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "00. Health",
+      "item": [
+        {
+          "name": "GET Health",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "01. Authentication",
+      "item": [
+        {
+          "name": "POST Register Member",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Nguyễn Văn Hội Viên\",\n  \"email\": \"member.demo@apex.gym\",\n  \"phone\": \"0988111222\",\n  \"password\": \"Member@123\"\n}"
+            },
+            "url": "{{baseUrl}}/auth/register"
+          }
+        },
+        {
+          "name": "POST Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', json.data.accessToken);",
+                  "  pm.collectionVariables.set('refreshToken', json.data.refreshToken);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@apex.gym\",\n  \"password\": \"<ADMIN_PASSWORD>\"\n}"
+            },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "GET Me",
+          "request": { "method": "GET", "url": "{{baseUrl}}/auth/me" }
+        },
+        {
+          "name": "POST Refresh Token",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}" },
+            "url": "{{baseUrl}}/auth/refresh"
+          }
+        },
+        {
+          "name": "PUT Change Password",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"currentPassword\": \"OldPass@123\",\n  \"newPassword\": \"NewPass@123\"\n}" },
+            "url": "{{baseUrl}}/auth/change-password"
+          }
+        },
+        {
+          "name": "POST Logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}" },
+            "url": "{{baseUrl}}/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02. Users (ADMIN)",
+      "item": [
+        { "name": "GET Users", "request": { "method": "GET", "url": "{{baseUrl}}/users?page=0&size=10" } },
+        { "name": "GET User By Id", "request": { "method": "GET", "url": "{{baseUrl}}/users/1" } },
+        {
+          "name": "POST Create User",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"fullName\": \"Nhân Viên Mới\",\n  \"email\": \"staff.new@apex.gym\",\n  \"phone\": \"0912345670\",\n  \"password\": \"Staff@123\",\n  \"role\": \"EMPLOYEE\"\n}" },
+            "url": "{{baseUrl}}/users"
+          }
+        },
+        {
+          "name": "PATCH Lock/Unlock User",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"LOCKED\"\n}" },
+            "url": "{{baseUrl}}/users/2/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03. Employees (ADMIN)",
+      "item": [
+        { "name": "GET Employees", "request": { "method": "GET", "url": "{{baseUrl}}/employees?page=0&size=10" } },
+        {
+          "name": "POST Create Employee",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"fullName\": \"Lê Thùy Linh\",\n  \"email\": \"linh.nv@apex.gym\",\n  \"phone\": \"0912345678\",\n  \"password\": \"Staff@123\",\n  \"employeeCode\": \"NV-01\",\n  \"gender\": \"FEMALE\",\n  \"position\": \"Trưởng ca Lễ tân\",\n  \"shift\": \"MORNING\",\n  \"salary\": 12000000\n}" },
+            "url": "{{baseUrl}}/employees"
+          }
+        },
+        {
+          "name": "PATCH Employee Status",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"ACTIVE\",\n  \"lockUserAccount\": false\n}" },
+            "url": "{{baseUrl}}/employees/1/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04. Members",
+      "item": [
+        { "name": "GET Members", "request": { "method": "GET", "url": "{{baseUrl}}/members?page=0&size=10" } },
+        { "name": "GET My Member Profile", "request": { "method": "GET", "url": "{{baseUrl}}/members/me" } },
+        {
+          "name": "POST Create Member",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"fullName\": \"Nguyễn Minh Tâm\",\n  \"email\": \"tam.member@apex.gym\",\n  \"phone\": \"0987654321\",\n  \"password\": \"Member@123\",\n  \"gender\": \"MALE\",\n  \"address\": \"Q1, TP.HCM\"\n}" },
+            "url": "{{baseUrl}}/members"
+          }
+        },
+        {
+          "name": "PATCH Member Status (ADMIN)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"SUSPENDED\",\n  \"lockUserAccount\": true\n}" },
+            "url": "{{baseUrl}}/members/1/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05. Gym Packages",
+      "item": [
+        { "name": "GET Packages", "request": { "method": "GET", "url": "{{baseUrl}}/packages?page=0&size=10" } },
+        { "name": "GET Package Detail", "request": { "method": "GET", "url": "{{baseUrl}}/packages/1" } },
+        {
+          "name": "POST Create Package (ADMIN)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"FIT-01M\",\n  \"name\": \"Gói 1 Tháng Tiêu Chuẩn\",\n  \"price\": 900000,\n  \"durationDays\": 30,\n  \"category\": \"BASIC\"\n}" },
+            "url": "{{baseUrl}}/packages"
+          }
+        },
+        {
+          "name": "PATCH Package Status (ADMIN)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"ACTIVE\"\n}" },
+            "url": "{{baseUrl}}/packages/1/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06. Memberships",
+      "item": [
+        { "name": "GET Memberships (ADMIN/EMPLOYEE)", "request": { "method": "GET", "url": "{{baseUrl}}/memberships?page=0&size=10" } },
+        { "name": "GET My Memberships (MEMBER)", "request": { "method": "GET", "url": "{{baseUrl}}/memberships/my" } },
+        {
+          "name": "POST Create Membership (PENDING)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"memberId\": 1,\n  \"packageId\": 1,\n  \"notes\": \"Đăng ký mới\"\n}" },
+            "url": "{{baseUrl}}/memberships"
+          }
+        },
+        {
+          "name": "PUT Renew Membership",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"packageId\": 1,\n  \"notes\": \"Gia hạn\"\n}" },
+            "url": "{{baseUrl}}/memberships/1/renew"
+          }
+        }
+      ]
+    },
+    {
+      "name": "07. Rooms & Trainers & Schedules",
+      "item": [
+        { "name": "GET Rooms", "request": { "method": "GET", "url": "{{baseUrl}}/rooms" } },
+        { "name": "GET Trainers", "request": { "method": "GET", "url": "{{baseUrl}}/trainers" } },
+        { "name": "GET Trainer Schedules", "request": { "method": "GET", "url": "{{baseUrl}}/trainers/1/schedules" } },
+        { "name": "GET Schedules", "request": { "method": "GET", "url": "{{baseUrl}}/schedules" } },
+        {
+          "name": "POST Create Schedule",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"title\": \"Yoga Buổi Tối\",\n  \"category\": \"YOGA\",\n  \"intensity\": \"MEDIUM\",\n  \"roomId\": 3,\n  \"trainerId\": 3,\n  \"startTime\": \"2026-12-01T18:00:00\",\n  \"endTime\": \"2026-12-01T19:00:00\",\n  \"capacity\": 20\n}" },
+            "url": "{{baseUrl}}/schedules"
+          }
+        }
+      ]
+    },
+    {
+      "name": "08. Bookings",
+      "item": [
+        { "name": "GET Bookings (ADMIN/EMPLOYEE)", "request": { "method": "GET", "url": "{{baseUrl}}/bookings" } },
+        { "name": "GET My Bookings (MEMBER)", "request": { "method": "GET", "url": "{{baseUrl}}/bookings/my" } },
+        {
+          "name": "POST Create Booking",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"scheduleId\": 1,\n  \"notes\": \"Đặt lịch tập\"\n}" },
+            "url": "{{baseUrl}}/bookings"
+          }
+        },
+        {
+          "name": "PATCH Cancel Booking",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"reason\": \"Bận đột xuất\"\n}" },
+            "url": "{{baseUrl}}/bookings/1/cancel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "09. Payments (VietQR & SePay Webhook)",
+      "item": [
+        {
+          "name": "POST Create VietQR Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json && json.data && json.data.paymentCode) {",
+                  "  pm.collectionVariables.set('paymentCode', json.data.paymentCode);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"membershipId\": 1,\n  \"notes\": \"Thanh toán VietQR\"\n}" },
+            "url": "{{baseUrl}}/payments/create-qr"
+          }
+        },
+        {
+          "name": "POST SePay Webhook (Simulated)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Apikey {{sepayApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": 900001,\n  \"gateway\": \"VietinBank\",\n  \"transactionDate\": \"2026-11-19 10:30:00\",\n  \"accountNumber\": \"108876543210\",\n  \"content\": \"CHUYEN KHOAN {{paymentCode}}\",\n  \"transferType\": \"in\",\n  \"transferAmount\": 2400000,\n  \"referenceCode\": \"MBVCB.900001\"\n}"
+            },
+            "url": "{{baseUrl}}/payments/webhook/sepay"
+          }
+        },
+        { "name": "GET Payment By Id", "request": { "method": "GET", "url": "{{baseUrl}}/payments/1" } },
+        { "name": "GET Payment History", "request": { "method": "GET", "url": "{{baseUrl}}/payments/history?page=0&size=10" } }
+      ]
+    },
+    {
+      "name": "10. QR Check-in (ZXing)",
+      "item": [
+        { "name": "GET My QR (MEMBER)", "request": { "method": "GET", "url": "{{baseUrl}}/checkin/my-qr" } },
+        { "name": "POST Rotate My QR (MEMBER)", "request": { "method": "POST", "url": "{{baseUrl}}/checkin/my-qr/rotate" } },
+        {
+          "name": "POST Scan QR Check-in (ADMIN/EMPLOYEE)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"GYM_QR:<token>\",\n  \"method\": \"QR\"\n}" },
+            "url": "{{baseUrl}}/checkin/scan"
+          }
+        },
+        { "name": "PATCH Check-out", "request": { "method": "PATCH", "url": "{{baseUrl}}/checkin/1/checkout" } },
+        { "name": "GET Check-in History", "request": { "method": "GET", "url": "{{baseUrl}}/checkin/history?page=0&size=10" } }
+      ]
+    },
+    {
+      "name": "11. AI Coach & Statistics",
+      "item": [
+        {
+          "name": "POST AI Coach Chat",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"message\": \"Gợi ý cho tôi lịch tập tăng cơ 4 ngày/tuần\"\n}" },
+            "url": "{{baseUrl}}/ai-coach/chat"
+          }
+        },
+        { "name": "GET AI Coach History", "request": { "method": "GET", "url": "{{baseUrl}}/ai-coach/history" } },
+        { "name": "GET Dashboard Statistics", "request": { "method": "GET", "url": "{{baseUrl}}/statistics/dashboard" } },
+        { "name": "GET Revenue Statistics (ADMIN)", "request": { "method": "GET", "url": "{{baseUrl}}/statistics/revenue?months=6" } },
+        { "name": "GET Member Statistics", "request": { "method": "GET", "url": "{{baseUrl}}/statistics/members" } },
+        { "name": "GET Check-in Statistics", "request": { "method": "GET", "url": "{{baseUrl}}/statistics/checkins?days=7" } }
+      ]
+    }
+  ]
+}

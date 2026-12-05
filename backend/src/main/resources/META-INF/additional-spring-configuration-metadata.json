@@ -1,0 +1,169 @@
+{
+  "properties": [
+    {
+      "name": "app.timezone",
+      "type": "java.lang.String",
+      "description": "Múi giờ mặc định của hệ thống (Asia/Ho_Chi_Minh)."
+    },
+    {
+      "name": "app.jwt.secret",
+      "type": "java.lang.String",
+      "description": "Chuỗi khóa bí mật Base64 dùng để ký JWT (>= 64 bytes)."
+    },
+    {
+      "name": "app.jwt.issuer",
+      "type": "java.lang.String",
+      "description": "Tên định danh issuer của JWT."
+    },
+    {
+      "name": "app.jwt.access-token-expiration",
+      "type": "java.time.Duration",
+      "description": "Thời hạn hiệu lực của Access Token (ISO-8601 duration, VD: PT15M)."
+    },
+    {
+      "name": "app.jwt.refresh-token-expiration",
+      "type": "java.time.Duration",
+      "description": "Thời hạn hiệu lực của Refresh Token (ISO-8601 duration, VD: P7D)."
+    },
+    {
+      "name": "app.cors.allowed-origins",
+      "type": "java.lang.String",
+      "description": "Danh sách origin được phép gọi CORS, phân tách bằng dấu phẩy."
+    },
+    {
+      "name": "app.admin.email",
+      "type": "java.lang.String",
+      "description": "Email tài khoản ADMIN khởi tạo mặc định."
+    },
+    {
+      "name": "app.admin.password",
+      "type": "java.lang.String",
+      "description": "Mật khẩu tài khoản ADMIN khởi tạo mặc định."
+    },
+    {
+      "name": "app.admin.full-name",
+      "type": "java.lang.String",
+      "description": "Họ tên hiển thị của tài khoản ADMIN khởi tạo."
+    },
+    {
+      "name": "app.payment.mb-bank.bank-code",
+      "type": "java.lang.String",
+      "description": "Mã ngân hàng MB Bank theo danh sách SePay/VietQR banks.json (MBBank hoặc MB)."
+    },
+    {
+      "name": "app.payment.mb-bank.account-number",
+      "type": "java.lang.String",
+      "description": "Số tài khoản nhận tiền tại MB Bank đã liên kết với SePay."
+    },
+    {
+      "name": "app.payment.mb-bank.account-name",
+      "type": "java.lang.String",
+      "description": "Tên chủ tài khoản MB Bank hiển thị trên giao diện thanh toán."
+    },
+    {
+      "name": "app.payment.mb-bank.qr-base-url",
+      "type": "java.lang.String",
+      "description": "Endpoint tạo ảnh QR động SePay VietQR (https://vietqr.app/img)."
+    },
+    {
+      "name": "app.payment.mb-bank.qr-template",
+      "type": "java.lang.String",
+      "description": "Kiểu khung hiển thị ảnh QR động (compact, qronly, standee)."
+    },
+    {
+      "name": "app.payment.mb-bank.expires-minutes",
+      "type": "java.lang.Integer",
+      "description": "Số phút hiệu lực của giao dịch thanh toán QR MB Bank."
+    },
+    {
+      "name": "app.sepay.webhook-secret",
+      "type": "java.lang.String",
+      "description": "Secret Key dùng để xác thực chữ ký HMAC-SHA256 từ SePay Webhook."
+    },
+    {
+      "name": "app.sepay.timestamp-tolerance-seconds",
+      "type": "java.lang.Long",
+      "description": "Cửa sổ thời gian tức thời (giây) cho X-SePay-Timestamp (mặc định 300s)."
+    },
+    {
+      "name": "app.sepay.max-retry-window-seconds",
+      "type": "java.lang.Long",
+      "description": "Cửa sổ thời gian tối đa (giây) chấp nhận retry tự động Fibonacci của SePay với chữ ký gốc hợp lệ và txId chưa từng xử lý (mặc định 2400s)."
+    },
+    {
+      "name": "app.sepay.future-skew-seconds",
+      "type": "java.lang.Long",
+      "description": "Độ lệch đồng hồ tương lai tối đa (giây) cho phép đối với X-SePay-Timestamp."
+    },
+    {
+      "name": "app.sepay.reconciliation.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Bật/tắt job đối soát giao dịch định kỳ qua SePay User API v2."
+    },
+    {
+      "name": "app.sepay.reconciliation.api-base-url",
+      "type": "java.lang.String",
+      "description": "Base URL của SePay User API v2 phục vụ đối soát (https://userapi.sepay.vn/v2)."
+    },
+    {
+      "name": "app.sepay.reconciliation.api-token",
+      "type": "java.lang.String",
+      "description": "API Token lấy từ my.sepay.vn -> Cài đặt công ty -> API Access dùng cho đối soát giao dịch."
+    },
+    {
+      "name": "app.sepay.reconciliation.bank-account-id",
+      "type": "java.lang.String",
+      "description": "UUID tài khoản ngân hàng trên SePay để lọc giao dịch đối soát."
+    },
+    {
+      "name": "app.sepay.reconciliation.lookback-minutes",
+      "type": "java.lang.Integer",
+      "description": "Khoảng thời gian quét ngược (phút) khi chạy đối soát giao dịch SePay."
+    },
+    {
+      "name": "app.sepay.webhook-api-key",
+      "type": "java.lang.String",
+      "description": "API Key dùng để xác thực header Authorization: Apikey (fallback dev/legacy)."
+    },
+    {
+      "name": "app.vietqr.bank-bin",
+      "type": "java.lang.String",
+      "description": "Mã BIN ngân hàng nhận thanh toán VietQR (legacy)."
+    },
+    {
+      "name": "app.vietqr.account-no",
+      "type": "java.lang.String",
+      "description": "Số tài khoản ngân hàng nhận thanh toán VietQR (legacy)."
+    },
+    {
+      "name": "app.vietqr.account-name",
+      "type": "java.lang.String",
+      "description": "Tên chủ tài khoản ngân hàng hiển thị trên VietQR (legacy)."
+    },
+    {
+      "name": "app.vietqr.template",
+      "type": "java.lang.String",
+      "description": "Mẫu giao diện ảnh VietQR (legacy)."
+    },
+    {
+      "name": "app.vietqr.expires-minutes",
+      "type": "java.lang.Integer",
+      "description": "Số phút hiệu lực của giao dịch thanh toán VietQR (legacy)."
+    },
+    {
+      "name": "app.gemini.api-key",
+      "type": "java.lang.String",
+      "description": "API Key kết nối dịch vụ Google Gemini cho AI Coach."
+    },
+    {
+      "name": "app.gemini.model",
+      "type": "java.lang.String",
+      "description": "Tên model Google Gemini sử dụng cho AI Coach."
+    },
+    {
+      "name": "app.gemini.base-url",
+      "type": "java.lang.String",
+      "description": "Base URL của Google Gemini Generative Language API."
+    }
+  ]
+}

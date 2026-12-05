@@ -1,250 +1,239 @@
-import { Component, inject, computed } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { GymDataService } from '../../../core/services/gym-data.service';
-import { AuthService } from '../../../core/services/auth.service';
+import { RouterLink } from '@angular/router';
+import { GymApiService } from '../../../core/services/gym-api.service';
+import { ToastService } from '../../../core/services/toast.service';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
+import { BookingDto, BookingStatus } from '../../../core/models/api.models';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-member-history',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, RouterLink, PaginationComponent, ConfirmDialogComponent],
   template: `
-    <div class="history-page">
-      <div class="page-header">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Lịch Sử Tập Luyện & Điểm Danh Vào Sàn</h2>
-          <p class="subtitle">Theo dõi quá trình rèn luyện, số calo tiêu hao và chi tiết từng buổi tập cùng HLV</p>
+          <h1 class="gp-page-title">Lịch tập của tôi</h1>
+          <p class="gp-page-subtitle">Theo dõi các lớp đã đặt, lịch sử tham gia hoặc hủy lịch trước 2 tiếng</p>
         </div>
+        <a routerLink="/portal/booking" class="btn btn-primary">+ Đặt lớp mới</a>
       </div>
 
-      <!-- MONTHLY PERFORMANCE HIGHLIGHTS -->
-      <div class="summary-cards">
-        <div class="sum-card">
-          <span class="label">SỐ BUỔI ĐÃ TẬP THÁNG NÀY</span>
-          <strong class="val text-primary">{{ myLogs().length + 11 }} Buổi</strong>
-          <small class="trend">Đạt 85% mục tiêu tháng</small>
-        </div>
-
-        <div class="sum-card">
-          <span class="label">TỔNG NĂNG LƯỢNG ĐỐT CHÁY</span>
-          <strong class="val text-amber">{{ totalCalories() | number }} kcal</strong>
-          <small class="trend">Trung bình 520 kcal/buổi</small>
-        </div>
-
-        <div class="sum-card">
-          <span class="label">THỜI LƯỢNG TRUNG BÌNH</span>
-          <strong class="val text-cyan">65 Phút</strong>
-          <small class="trend">Thời gian nghỉ hợp lý</small>
-        </div>
-
-        <div class="sum-card">
-          <span class="label">CHUỖI CHUYÊN CẦN</span>
-          <strong class="val text-purple">14 Ngày Liên Tục</strong>
-          <small class="trend">Huy hiệu: Kỷ luật Thép 🏆</small>
-        </div>
+      <!-- Status Tabs -->
+      <div class="gp-tabs" style="margin-bottom: 18px;">
+        <button type="button" class="gp-tab" [class.active]="statusFilter() === ''" (click)="filterBy('')">Tất cả</button>
+        <button type="button" class="gp-tab" [class.active]="statusFilter() === 'BOOKED'" (click)="filterBy('BOOKED')">Sắp tới</button>
+        <button type="button" class="gp-tab" [class.active]="statusFilter() === 'COMPLETED'" (click)="filterBy('COMPLETED')">Đã tham gia</button>
+        <button type="button" class="gp-tab" [class.active]="statusFilter() === 'CANCELLED'" (click)="filterBy('CANCELLED')">Đã hủy</button>
       </div>
 
-      <!-- TIMELINE ENTRIES -->
-      <div class="timeline-container">
-        <div *ngFor="let log of myLogs()" class="workout-card">
-          <div class="wc-header">
-            <div class="date-badge">
-              <span class="d-text font-mono">{{ log.date }}</span>
-              <span class="t-text font-mono">{{ log.checkInTime }}</span>
-            </div>
-
-            <div class="wc-title-box">
-              <h3>{{ log.sessionType }}</h3>
-              <span *ngIf="log.trainerName" class="coach-tag">Kèm bởi: {{ log.trainerName }}</span>
-            </div>
-
-            <div class="wc-cal-box">
-              <span class="cal-num text-amber font-mono">{{ log.caloriesBurned }}</span>
-              <small>KCAL ĐÃ ĐỐT</small>
-            </div>
-          </div>
-
-          <!-- Coach Feedback -->
-          <div class="coach-note-box" *ngIf="log.coachFeedback">
-            <span class="coach-icon">💬</span>
-            <p><strong>Nhận xét của Huấn luyện viên:</strong> "{{ log.coachFeedback }}"</p>
-          </div>
-
-          <!-- Exercises Breakdown -->
-          <div class="exercises-table-wrap">
-            <table class="ex-table">
-              <thead>
-                <tr>
-                  <th>BÀI TẬP</th>
-                  <th>SỐ HIỆP (SETS)</th>
-                  <th>SỐ LẦN (REPS)</th>
-                  <th>MỨC TẠ (KG)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr *ngFor="let ex of log.exercises">
-                  <td><strong>{{ ex.name }}</strong></td>
-                  <td class="font-mono">{{ ex.sets }} Hiệp</td>
-                  <td class="font-mono">{{ ex.reps }}</td>
-                  <td class="font-mono text-primary">{{ ex.weightKg ? (ex.weightKg + ' kg') : 'Bodyweight' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div *ngIf="myLogs().length === 0" class="no-logs">
-          <p>Chưa có dữ liệu buổi tập nào được ghi nhận.</p>
-        </div>
+      <!-- Loading -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>Đang tải lịch sử đặt lớp...</h3>
       </div>
+
+      <!-- Error -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>Không thể tải lịch sử đặt lớp</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadBookings()">Thử lại</button>
+      </div>
+
+      <!-- Empty -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && bookings().length === 0">
+        <h3>Chưa có lượt đặt lịch nào</h3>
+        <p>Khám phá các lớp Yoga, Boxing, HIIT đang mở để giữ chỗ ngay.</p>
+        <a routerLink="/portal/booking" class="btn btn-primary" style="margin-top:8px;">Đặt lịch tập</a>
+      </div>
+
+      <!-- Table -->
+      <div class="gp-card" *ngIf="!loading() && !error() && bookings().length > 0">
+        <div class="gp-table-wrap">
+          <table class="gp-table">
+            <thead>
+              <tr>
+                <th>Mã đặt chỗ</th>
+                <th>Lớp học</th>
+                <th>Phòng & HLV</th>
+                <th>Thời gian</th>
+                <th>Trạng thái</th>
+                <th class="text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let b of bookings()">
+                <td class="mono">{{ b.bookingCode }}</td>
+                <td>
+                  <div class="gp-cell-title">{{ b.scheduleTitle }}</div>
+                  <div class="gp-cell-sub" *ngIf="b.cancelReason">Lý do hủy: {{ b.cancelReason }}</div>
+                </td>
+                <td>
+                  <div>{{ b.roomName }}</div>
+                  <div class="gp-cell-sub">{{ b.trainerName || 'GymPro Coach' }}</div>
+                </td>
+                <td class="tabular-nums">
+                  <div>{{ formatDate(b.startTime) }}</div>
+                  <div class="gp-cell-sub">{{ formatTime(b.startTime) }} – {{ formatTime(b.endTime) }}</div>
+                </td>
+                <td>
+                  <span class="gp-badge" [ngClass]="statusClass(b.status)">
+                    {{ statusLabel(b.status) }}
+                  </span>
+                </td>
+                <td class="text-right">
+                  <button
+                    type="button"
+                    class="btn btn-danger btn-sm"
+                    *ngIf="b.status === 'BOOKED'"
+                    (click)="askCancel(b)"
+                  >
+                    Hủy lịch
+                  </button>
+                  <span *ngIf="b.status !== 'BOOKED'" class="gp-cell-sub">—</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <app-pagination
+          [page]="page()"
+          [size]="size"
+          [totalElements]="totalElements()"
+          [totalPages]="totalPages()"
+          (pageChange)="onPageChange($event)"
+        ></app-pagination>
+      </div>
+
+      <app-confirm-dialog
+        [open]="cancelDialogOpen()"
+        title="Hủy đặt lịch lớp"
+        [message]="'Bạn muốn hủy lớp ' + (cancellingBooking()?.scheduleTitle || '') + '? Lưu ý: Chỉ hỗ trợ hủy trước giờ tập ít nhất 2 tiếng.'"
+        confirmText="Xác nhận hủy"
+        variant="danger"
+        [showReasonInput]="true"
+        reasonLabel="Lý do hủy (tùy chọn)"
+        [loading]="submitting()"
+        (cancelled)="cancelDialogOpen.set(false)"
+        (confirmed)="confirmCancel($event)"
+      ></app-confirm-dialog>
     </div>
   `,
   styles: [`
-    .history-page {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    .page-header h2 { font-size: 1.5rem; }
-    .subtitle { font-size: 0.85rem; color: #94a3b8; }
-
-    .summary-cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 16px;
-    }
-    .sum-card {
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 14px;
-      padding: 18px 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .sum-card .label {
-      font-size: 0.7rem;
-      font-weight: 700;
-      color: #94a3b8;
-    }
-    .sum-card .val {
-      font-size: 1.5rem;
-      font-weight: 800;
-      font-family: var(--font-heading);
-    }
-    .sum-card .trend {
-      font-size: 0.72rem;
-      color: #22c55e;
-    }
-    .text-purple { color: #a855f7; }
-
-    .timeline-container {
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-    }
-    .workout-card {
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 16px;
-      padding: 22px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      transition: all 0.2s;
-    }
-    .workout-card:hover {
-      border-color: rgba(34, 197, 94, 0.3);
-    }
-
-    .wc-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 14px;
-    }
-    .date-badge {
-      display: flex;
-      flex-direction: column;
-      background: #131b2e;
-      padding: 8px 12px;
-      border-radius: 8px;
-      text-align: center;
-    }
-    .d-text { font-size: 0.82rem; color: #22c55e; font-weight: 700; }
-    .t-text { font-size: 0.7rem; color: #64748b; }
-
-    .wc-title-box { flex: 1; }
-    .wc-title-box h3 { font-size: 1.15rem; margin-bottom: 2px; }
-    .coach-tag { font-size: 0.75rem; color: #06b6d4; }
-
-    .wc-cal-box {
-      text-align: right;
-    }
-    .cal-num { font-size: 1.6rem; font-weight: 800; display: block; }
-    .wc-cal-box small { font-size: 0.65rem; color: #64748b; font-weight: 700; }
-
-    .coach-note-box {
-      background: rgba(6, 182, 212, 0.08);
-      border: 1px solid rgba(6, 182, 212, 0.2);
-      border-radius: 10px;
-      padding: 10px 14px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 0.82rem;
-      color: #cbd5e1;
-    }
-
-    .exercises-table-wrap {
-      background: #131b2e;
-      border-radius: 10px;
-      overflow: hidden;
-    }
-    .ex-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.8rem;
-    }
-    .ex-table th {
-      background: #0f182c;
-      padding: 10px 14px;
-      text-align: left;
-      font-size: 0.7rem;
-      color: #64748b;
-      font-weight: 700;
-    }
-    .ex-table td {
-      padding: 10px 14px;
-      border-top: 1px solid rgba(255, 255, 255, 0.05);
-    }
-
-    .no-logs {
-      text-align: center;
-      padding: 40px;
-      color: #64748b;
-    }
+    .gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+    .gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .text-right { text-align: right; }
   `]
 })
-export class MemberHistoryComponent {
-  gymData = inject(GymDataService);
-  auth = inject(AuthService);
+export class MemberHistoryComponent implements OnInit {
+  private readonly gymApi = inject(GymApiService);
+  private readonly toast = inject(ToastService);
 
-  currentMember = computed(() => {
-    const usr = this.auth.currentUser();
-    if (usr?.memberId) {
-      return this.gymData.members().find(m => m.id === usr.memberId) || this.gymData.members()[0];
+  bookings = signal<BookingDto[]>([]);
+  loading = signal(true);
+  error = signal<string | null>(null);
+  submitting = signal(false);
+
+  page = signal(0);
+  readonly size = 10;
+  totalElements = signal(0);
+  totalPages = signal(0);
+
+  statusFilter = signal<BookingStatus | ''>('');
+  cancelDialogOpen = signal(false);
+  cancellingBooking = signal<BookingDto | null>(null);
+
+  ngOnInit(): void {
+    this.loadBookings();
+  }
+
+  filterBy(status: BookingStatus | ''): void {
+    this.statusFilter.set(status);
+    this.page.set(0);
+    this.loadBookings();
+  }
+
+  onPageChange(p: number): void {
+    this.page.set(p);
+    this.loadBookings();
+  }
+
+  loadBookings(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getMyBookings({
+        status: this.statusFilter() || undefined,
+        page: this.page(),
+        size: this.size
+      })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.bookings.set(res.content || []);
+          this.totalElements.set(res.totalElements || 0);
+          this.totalPages.set(res.totalPages || 0);
+        },
+        error: (err) => this.error.set(err?.error?.message || 'Không thể tải lịch đặt lớp.')
+      });
+  }
+
+  askCancel(b: BookingDto): void {
+    this.cancellingBooking.set(b);
+    this.cancelDialogOpen.set(true);
+  }
+
+  confirmCancel(reason: string): void {
+    const target = this.cancellingBooking();
+    if (!target) return;
+    this.submitting.set(true);
+    this.gymApi
+      .cancelBooking(target.id, reason || undefined)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.cancelDialogOpen.set(false);
+          this.toast.success('Đã hủy đặt lịch');
+          this.loadBookings();
+        },
+        error: (err) => {
+          this.cancelDialogOpen.set(false);
+          this.toast.error('Không thể hủy lịch', err?.error?.message || 'Đã quá thời hạn hủy trước 2 giờ.');
+        }
+      });
+  }
+
+  statusLabel(s: BookingStatus): string {
+    if (s === 'BOOKED') return 'Đã đặt';
+    if (s === 'COMPLETED') return 'Hoàn thành';
+    if (s === 'NO_SHOW') return 'Vắng mặt';
+    return 'Đã hủy';
+  }
+
+  statusClass(s: BookingStatus): string {
+    if (s === 'BOOKED') return 'gp-badge-info';
+    if (s === 'COMPLETED') return 'gp-badge-success';
+    if (s === 'NO_SHOW') return 'gp-badge-warning';
+    return 'gp-badge-danger';
+  }
+
+  formatDate(iso: string): string {
+    try {
+      return new Date(iso).toLocaleDateString('vi-VN');
+    } catch {
+      return iso;
     }
-    return this.gymData.members()[0];
-  });
+  }
 
-  myLogs = computed(() => {
-    const mem = this.currentMember();
-    if (!mem) return [];
-    return this.gymData.getMemberWorkoutLogs(mem.id);
-  });
-
-  totalCalories = computed(() => {
-    return this.myLogs().reduce((sum, l) => sum + l.caloriesBurned, 0) + 4960;
-  });
+  formatTime(iso: string): string {
+    try {
+      return new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return iso;
+    }
+  }
 }

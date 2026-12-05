@@ -1,365 +1,537 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { GymApiService } from '../../../core/services/gym-api.service';
+import { AuthService } from '../../../core/services/auth.service';
+import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
-import { Trainer } from '../../../core/models/gym.model';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import {
+  TrainerDto,
+  TrainerScheduleItemDto,
+  TrainerStatus
+} from '../../../core/models/api.models';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-trainer-management',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   template: `
-    <div class="trainers-page">
-      <div class="page-header">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Quản Lý Huấn Luyện Viên Cá Nhân (PT)</h2>
-          <p class="subtitle">Đội ngũ HLV thể hình, chuyên gia dinh dưỡng và giáo viên Group-X</p>
+          <h1 class="gp-page-title">{{ 'trainer.title' | t }}</h1>
+          <p class="gp-page-subtitle">{{ 'trainer.subtitle' | t }}</p>
         </div>
-        <button class="btn btn-primary" (click)="showAddModal.set(true)">
-          + Thêm Huấn Luyện Viên
+        <button type="button" class="btn btn-primary" (click)="openCreateModal()">
+          {{ 'trainer.addBtn' | t }}
         </button>
       </div>
 
-      <!-- TRAINERS GRID -->
-      <div class="trainers-grid">
-        <div *ngFor="let t of gymData.trainers()" class="trainer-card">
-          <div class="card-header">
-            <div class="avatar-box">
-              <span class="avatar-text">{{ t.avatar }}</span>
-              <span class="online-dot"></span>
+      <!-- Filter -->
+      <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
+        <div class="gp-toolbar">
+          <div class="gp-search-box">
+            <input
+              type="text"
+              class="gp-input"
+              [(ngModel)]="keyword"
+              (keyup.enter)="search()"
+              [placeholder]="'trainer.searchPlaceholder' | t"
+            />
+          </div>
+          <input
+            type="text"
+            class="gp-input"
+            style="width: 190px;"
+            [(ngModel)]="specialtyFilter"
+            (keyup.enter)="search()"
+            [placeholder]="'trainer.specialtyPlaceholder' | t"
+          />
+          <select class="gp-select" style="width: 170px;" [(ngModel)]="statusFilter" (change)="search()">
+            <option value="">{{ 'common.allStatuses' | t }}</option>
+            <option value="ACTIVE">{{ 'trainer.statusActiveOpt' | t }}</option>
+            <option value="ON_LEAVE">{{ 'trainer.statusOnLeaveOpt' | t }}</option>
+            <option value="INACTIVE">{{ 'trainer.statusInactiveOpt' | t }}</option>
+          </select>
+          <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.search' | t }}</button>
+        </div>
+      </div>
+
+      <!-- Loading -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>{{ 'trainer.loading' | t }}</h3>
+      </div>
+
+      <!-- Error -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>{{ 'trainer.errorTitle' | t }}</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadTrainers()">{{ 'common.retry' | t }}</button>
+      </div>
+
+      <!-- Empty -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && trainers().length === 0">
+        <h3>{{ 'trainer.emptyTitle' | t }}</h3>
+        <p>{{ 'trainer.emptyDesc' | t }}</p>
+      </div>
+
+      <!-- Table -->
+      <div class="gp-card" *ngIf="!loading() && !error() && trainers().length > 0">
+        <div class="gp-table-wrap">
+          <table class="gp-table">
+            <thead>
+              <tr>
+                <th>{{ 'trainer.colCode' | t }}</th>
+                <th>{{ 'trainer.colTrainer' | t }}</th>
+                <th>{{ 'trainer.colSpecialty' | t }}</th>
+                <th>{{ 'trainer.colExpRate' | t }}</th>
+                <th>{{ 'trainer.colContact' | t }}</th>
+                <th>{{ 'common.status' | t }}</th>
+                <th class="text-right">{{ 'common.actions' | t }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let t of trainers()">
+                <td class="mono">{{ t.code }}</td>
+                <td>
+                  <div class="gp-cell-title">
+                    {{ t.fullName }}
+                    <span *ngIf="t.nickname" class="gp-cell-sub">({{ t.nickname }})</span>
+                  </div>
+                  <div class="gp-cell-sub">{{ t.bio || '—' }}</div>
+                </td>
+                <td>
+                  <div class="gp-tags">
+                    <span class="gp-badge gp-badge-info" *ngFor="let sp of t.specialties">{{ sp }}</span>
+                    <span *ngIf="!t.specialties.length" class="gp-cell-sub">{{ 'common.notUpdated' | t }}</span>
+                  </div>
+                </td>
+                <td class="tabular-nums">
+                  <div>{{ 'common.yearsExp' | t: { years: t.experienceYears ?? 0 } }}</div>
+                  <div class="gp-cell-sub" *ngIf="t.hourlyRate">{{ t.hourlyRate | number:'1.0-0' }} {{ 'common.perHour' | t }}</div>
+                </td>
+                <td>
+                  <div class="tabular-nums">{{ t.phone || '—' }}</div>
+                  <div class="gp-cell-sub">{{ t.email || '—' }}</div>
+                </td>
+                <td>
+                  <span class="gp-badge" [ngClass]="statusClass(t.status)">
+                    {{ statusLabel(t.status) }}
+                  </span>
+                </td>
+                <td class="text-right">
+                  <div class="gp-row-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" (click)="viewSchedules(t)">{{ 'trainer.schedulesBtn' | t }}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" (click)="openEditModal(t)">{{ 'common.edit' | t }}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" (click)="cycleStatus(t)">{{ 'common.changeStatus' | t }}</button>
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm"
+                      *ngIf="auth.isAdmin()"
+                      (click)="askDelete(t)"
+                    >
+                      {{ 'common.delete' | t }}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <app-pagination
+          [page]="page()"
+          [size]="size"
+          [totalElements]="totalElements()"
+          [totalPages]="totalPages()"
+          (pageChange)="onPageChange($event)"
+        ></app-pagination>
+      </div>
+
+      <!-- Create / Edit Modal -->
+      <div class="gp-modal-backdrop" *ngIf="modalOpen()" (click)="closeModals()">
+        <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ (editingTrainer() ? 'trainer.editModalTitle' : 'trainer.createModalTitle') | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
+          </div>
+          <form (ngSubmit)="saveTrainer()">
+            <div class="gp-modal-body gp-modal-form-grid">
+              <div class="gp-field" *ngIf="!editingTrainer()">
+                <label class="gp-label">{{ 'trainer.codeLabel' | t }}</label>
+                <input type="text" class="gp-input mono" [(ngModel)]="form.code" name="code" placeholder="PT-005" required />
+              </div>
+
+              <div class="gp-field" [class.gp-col-span-2]="!!editingTrainer()">
+                <label class="gp-label">{{ 'member.fullNameLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="form.fullName" name="fullName" required />
+              </div>
+
+              <div class="gp-field">
+                <label class="gp-label">{{ 'trainer.nicknameLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="form.nickname" name="nickname" />
+              </div>
+
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.phoneLabel' | t }}</label>
+                <input type="tel" class="gp-input" [(ngModel)]="form.phone" name="phone" />
+              </div>
+
+              <div class="gp-field">
+                <label class="gp-label">Email</label>
+                <input type="email" class="gp-input" [(ngModel)]="form.email" name="email" />
+              </div>
+
+              <div class="gp-field">
+                <label class="gp-label">{{ 'trainer.expYearsLabel' | t }}</label>
+                <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.experienceYears" name="experienceYears" min="0" />
+              </div>
+
+              <div class="gp-field">
+                <label class="gp-label">{{ 'trainer.hourlyRateLabel' | t }}</label>
+                <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.hourlyRate" name="hourlyRate" min="0" />
+              </div>
+
+              <div class="gp-field">
+                <label class="gp-label">{{ 'trainer.specialtiesLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="specialtiesText" name="specialtiesText" [placeholder]="'trainer.specialtiesPlaceholder' | t" />
+              </div>
+
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'trainer.certsLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="certificationsText" name="certificationsText" [placeholder]="'trainer.certsPlaceholder' | t" />
+              </div>
+
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'trainer.bioLabel' | t }}</label>
+                <textarea class="gp-textarea" rows="2" [(ngModel)]="form.bio" name="bio"></textarea>
+              </div>
             </div>
-            <div class="rating-box">
-              <span class="star">★</span>
-              <strong>{{ t.rating }}</strong>
-              <small>({{ t.reviewCount }} đánh giá)</small>
+            <div class="gp-modal-footer">
+              <button type="button" class="btn btn-secondary" (click)="closeModals()">{{ 'common.cancel' | t }}</button>
+              <button type="submit" class="btn btn-primary" [disabled]="submitting()">
+                {{ (submitting() ? 'common.saving' : (editingTrainer() ? 'common.saveChanges' : 'trainer.createSubmit')) | t }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Schedules Modal -->
+      <div class="gp-modal-backdrop" *ngIf="schedulesModalOpen()" (click)="schedulesModalOpen.set(false)">
+        <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ 'trainer.scheduleModalTitle' | t: { name: selectedTrainer()?.fullName } }}</h3>
+            <button type="button" class="gp-modal-close" (click)="schedulesModalOpen.set(false)">✕</button>
+          </div>
+          <div class="gp-modal-body">
+            <div class="gp-state-box" *ngIf="loadingSchedules()" style="padding:24px;">
+              <div class="gp-spinner"></div>
+              <p>{{ 'trainer.loadingSchedules' | t }}</p>
+            </div>
+
+            <div class="gp-state-box" *ngIf="!loadingSchedules() && trainerSchedules().length === 0" style="padding:24px;">
+              <h3>{{ 'trainer.emptySchedules' | t }}</h3>
+            </div>
+
+            <div class="gp-list" *ngIf="!loadingSchedules() && trainerSchedules().length > 0">
+              <div class="gp-list-item" *ngFor="let s of trainerSchedules()">
+                <div>
+                  <div class="gp-cell-title">{{ s.title }}</div>
+                  <div class="gp-cell-sub">{{ s.roomName }} · {{ formatDateTime(s.startTime) }} → {{ formatTime(s.endTime) }}</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span class="gp-badge gp-badge-info tabular-nums">{{ s.bookedCount }}/{{ s.capacity }}</span>
+                  <span class="gp-badge" [ngClass]="s.status === 'SCHEDULED' ? 'gp-badge-success' : 'gp-badge-neutral'">{{ s.status }}</span>
+                </div>
+              </div>
             </div>
           </div>
-
-          <div class="card-body">
-            <h3 class="trainer-name">{{ t.fullName }}</h3>
-            <span class="trainer-nick text-cyan">{{ t.nickname }} • {{ t.experienceYears }} năm KN</span>
-
-            <p class="trainer-bio">{{ t.bio }}</p>
-
-            <div class="specialty-pills">
-              <span *ngFor="let s of t.specialty" class="spec-pill">{{ s }}</span>
-            </div>
-
-            <div class="stats-row">
-              <div class="stat-item">
-                <span>HỌC VIÊN:</span>
-                <strong>{{ t.totalClients }} Người</strong>
-              </div>
-              <div class="stat-item">
-                <span>CA ĐANG KÈM:</span>
-                <strong class="text-primary">{{ t.activeSessions }} Ca</strong>
-              </div>
-              <div class="stat-item">
-                <span>GIÁ/GIỜ:</span>
-                <strong class="font-mono text-cyan">{{ t.hourlyRate | number }}đ</strong>
-              </div>
-            </div>
-
-            <div class="certifications-box">
-              <small>Chứng chỉ:</small>
-              <ul>
-                <li *ngFor="let cert of t.certifications">✓ {{ cert }}</li>
-              </ul>
-            </div>
-          </div>
-
-          <div class="card-footer">
-            <span class="font-mono text-muted">{{ t.phone }}</span>
-            <div class="footer-actions">
-              <button class="btn-icon text-red" (click)="deleteTrainer(t.id)" title="Xóa">🗑️</button>
-            </div>
+          <div class="gp-modal-footer">
+            <button type="button" class="btn btn-secondary" (click)="schedulesModalOpen.set(false)">{{ 'common.close' | t }}</button>
           </div>
         </div>
       </div>
 
-      <!-- MODAL: ADD TRAINER -->
-      <div class="modal-backdrop" *ngIf="showAddModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Thêm Huấn Luyện Viên Mới</h3>
-            <button class="btn-icon" (click)="showAddModal.set(false)">✕</button>
-          </div>
-          <div class="modal-body">
-            <form (ngSubmit)="saveTrainer()">
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Họ và tên *</label>
-                  <input type="text" class="form-control" [(ngModel)]="newForm.fullName" name="fullName" required placeholder="Nguyễn Văn A" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Biệt danh (Nickname)</label>
-                  <input type="text" class="form-control" [(ngModel)]="newForm.nickname" name="nickname" placeholder="Coach Kevin" />
-                </div>
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Số điện thoại *</label>
-                  <input type="tel" class="form-control" [(ngModel)]="newForm.phone" name="phone" required placeholder="0901122334" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Email</label>
-                  <input type="email" class="form-control" [(ngModel)]="newForm.email" name="email" placeholder="coach@apex.gym" />
-                </div>
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Giá thuê theo giờ (VNĐ)</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.hourlyRate" name="hourlyRate" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Số năm kinh nghiệm</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.experienceYears" name="experienceYears" />
-                </div>
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">Chuyên môn (phân tách bởi dấu phẩy)</label>
-                <input type="text" class="form-control" [(ngModel)]="newForm.specialtyStr" name="specialtyStr" placeholder="Tăng cơ, Giảm mỡ, Boxing, Yoga" />
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">Giới thiệu ngắn (Bio)</label>
-                <textarea class="form-control" rows="2" [(ngModel)]="newForm.bio" name="bio"></textarea>
-              </div>
-
-              <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" (click)="showAddModal.set(false)">Hủy</button>
-                <button type="submit" class="btn btn-primary">Lưu Huấn Luyện Viên</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </div>
+      <app-confirm-dialog
+        [open]="deleteDialogOpen()"
+        [title]="'trainer.deleteTitle' | t"
+        [message]="'trainer.deleteMessage' | t: { name: deletingTrainer()?.fullName || '' }"
+        [confirmText]="'trainer.deleteConfirm' | t"
+        variant="danger"
+        [loading]="submitting()"
+        (cancelled)="deleteDialogOpen.set(false)"
+        (confirmed)="confirmDelete()"
+      ></app-confirm-dialog>
     </div>
   `,
   styles: [`
-    .trainers-page {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-    .subtitle {
-      font-size: 0.85rem;
-      color: #94a3b8;
-    }
-
-    .trainers-grid {
+    .gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+    .gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .gp-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+    .gp-row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+    .text-right { text-align: right; }
+    .gp-modal-lg { max-width: 680px; }
+    .gp-modal-form-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-      gap: 20px;
-    }
-    .trainer-card {
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 16px;
-      padding: 22px;
-      display: flex;
-      flex-direction: column;
+      grid-template-columns: repeat(2, 1fr);
       gap: 14px;
-      transition: all 0.2s;
     }
-    .trainer-card:hover {
-      border-color: rgba(34, 197, 94, 0.3);
-      transform: translateY(-2px);
-    }
-
-    .card-header {
+    .gp-col-span-2 { grid-column: span 2; }
+    .gp-list { display: flex; flex-direction: column; gap: 10px; }
+    .gp-list-item {
       display: flex;
-      align-items: center;
       justify-content: space-between;
-    }
-    .avatar-box {
-      position: relative;
-    }
-    .avatar-text {
-      width: 50px;
-      height: 50px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #16a34a, #22c55e);
-      color: #060e20;
-      font-weight: 800;
-      font-size: 1.2rem;
-      display: flex;
       align-items: center;
-      justify-content: center;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--gp-border);
+      background: #f8fafc;
     }
-    .online-dot {
-      position: absolute;
-      bottom: -2px;
-      right: -2px;
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: #22c55e;
-      border: 2px solid #0b1326;
-    }
-    .rating-box {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      background: #131b2e;
-      padding: 4px 10px;
-      border-radius: 9999px;
-      font-size: 0.78rem;
-    }
-    .star { color: #f59e0b; }
-    .rating-box small { color: #64748b; }
-
-    .trainer-name {
-      font-size: 1.15rem;
-      margin-bottom: 2px;
-    }
-    .trainer-nick {
-      font-size: 0.78rem;
-      font-weight: 700;
-      display: block;
-      margin-bottom: 8px;
-    }
-    .trainer-bio {
-      font-size: 0.8rem;
-      color: #94a3b8;
-      line-height: 1.4;
-      margin-bottom: 12px;
-    }
-
-    .specialty-pills {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 12px;
-    }
-    .spec-pill {
-      background: #131b2e;
-      color: #cbd5e1;
-      font-size: 0.7rem;
-      padding: 3px 8px;
-      border-radius: 4px;
-      border: 1px solid rgba(255, 255, 255, 0.06);
-    }
-
-    .stats-row {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
-      background: #131b2e;
-      padding: 10px;
-      border-radius: 8px;
-      text-align: center;
-      margin-bottom: 12px;
-    }
-    .stat-item span {
-      display: block;
-      font-size: 0.65rem;
-      color: #64748b;
-      font-weight: 700;
-      margin-bottom: 2px;
-    }
-    .stat-item strong {
-      font-size: 0.82rem;
-    }
-
-    .certifications-box {
-      font-size: 0.72rem;
-      color: #94a3b8;
-    }
-    .certifications-box small {
-      display: block;
-      font-weight: 700;
-      color: #64748b;
-      margin-bottom: 4px;
-    }
-    .certifications-box ul {
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .card-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
-      padding-top: 12px;
-      margin-top: auto;
-      font-size: 0.8rem;
-    }
-
-    .form-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
+    @media (max-width: 640px) {
+      .gp-modal-form-grid { grid-template-columns: 1fr; }
+      .gp-col-span-2 { grid-column: span 1; }
     }
   `]
 })
-export class TrainerManagementComponent {
-  gymData = inject(GymDataService);
-  toast = inject(ToastService);
+export class TrainerManagementComponent implements OnInit {
+  private readonly gymApi = inject(GymApiService);
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+  private readonly toast = inject(ToastService);
 
-  showAddModal = signal(false);
+  trainers = signal<TrainerDto[]>([]);
+  loading = signal(true);
+  error = signal<string | null>(null);
+  submitting = signal(false);
 
-  newForm = {
+  page = signal(0);
+  readonly size = 10;
+  totalElements = signal(0);
+  totalPages = signal(0);
+
+  keyword = '';
+  specialtyFilter = '';
+  statusFilter: TrainerStatus | '' = '';
+
+  modalOpen = signal(false);
+  editingTrainer = signal<TrainerDto | null>(null);
+  schedulesModalOpen = signal(false);
+  loadingSchedules = signal(false);
+  selectedTrainer = signal<TrainerDto | null>(null);
+  trainerSchedules = signal<TrainerScheduleItemDto[]>([]);
+
+  deleteDialogOpen = signal(false);
+  deletingTrainer = signal<TrainerDto | null>(null);
+
+  form = {
+    code: '',
     fullName: '',
     nickname: '',
     phone: '',
     email: '',
-    hourlyRate: 400000,
-    experienceYears: 5,
-    specialtyStr: 'Tăng cơ, Giảm mỡ',
+    experienceYears: 2,
+    hourlyRate: 500000,
     bio: ''
   };
+  specialtiesText = '';
+  certificationsText = '';
 
-  saveTrainer() {
-    if (!this.newForm.fullName || !this.newForm.phone) {
-      this.toast.warning('Thiếu thông tin', 'Vui lòng nhập họ tên và số điện thoại!');
+  ngOnInit(): void {
+    this.loadTrainers();
+  }
+
+  loadTrainers(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getTrainers({
+        keyword: this.keyword.trim() || undefined,
+        specialty: this.specialtyFilter.trim() || undefined,
+        status: this.statusFilter || undefined,
+        page: this.page(),
+        size: this.size
+      })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.trainers.set(res.content || []);
+          this.totalElements.set(res.totalElements || 0);
+          this.totalPages.set(res.totalPages || 0);
+        },
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('trainer.errorFallback'))
+      });
+  }
+
+  search(): void {
+    this.page.set(0);
+    this.loadTrainers();
+  }
+
+  onPageChange(p: number): void {
+    this.page.set(p);
+    this.loadTrainers();
+  }
+
+  openCreateModal(): void {
+    this.editingTrainer.set(null);
+    this.form = { code: '', fullName: '', nickname: '', phone: '', email: '', experienceYears: 2, hourlyRate: 500000, bio: '' };
+    this.specialtiesText = '';
+    this.certificationsText = '';
+    this.modalOpen.set(true);
+  }
+
+  openEditModal(t: TrainerDto): void {
+    this.editingTrainer.set(t);
+    this.form = {
+      code: t.code,
+      fullName: t.fullName,
+      nickname: t.nickname || '',
+      phone: t.phone || '',
+      email: t.email || '',
+      experienceYears: t.experienceYears ?? 0,
+      hourlyRate: t.hourlyRate ?? 0,
+      bio: t.bio || ''
+    };
+    this.specialtiesText = (t.specialties || []).join(', ');
+    this.certificationsText = (t.certifications || []).join(', ');
+    this.modalOpen.set(true);
+  }
+
+  closeModals(): void {
+    if (!this.submitting()) {
+      this.modalOpen.set(false);
+    }
+  }
+
+  saveTrainer(): void {
+    if (!this.form.fullName.trim() || (!this.editingTrainer() && !this.form.code.trim())) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.trainerCodeAndNameRequired'));
       return;
     }
 
-    const initials = this.newForm.fullName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
-    const specs = this.newForm.specialtyStr.split(',').map(s => s.trim()).filter(s => !!s);
+    const specialties = this.specialtiesText.split(',').map((s) => s.trim()).filter(Boolean);
+    const certifications = this.certificationsText.split(',').map((s) => s.trim()).filter(Boolean);
 
-    this.gymData.addTrainer({
-      code: 'PT-' + Math.floor(10 + Math.random() * 90),
-      fullName: this.newForm.fullName,
-      nickname: this.newForm.nickname || 'Coach',
-      phone: this.newForm.phone,
-      email: this.newForm.email || 'coach@apex.gym',
-      specialty: specs.length ? specs : ['Fitness', 'Gym'],
-      rating: 5.0,
-      reviewCount: 1,
-      totalClients: 0,
-      activeSessions: 0,
-      hourlyRate: this.newForm.hourlyRate,
-      avatar: initials,
-      bio: this.newForm.bio || 'Huấn luyện viên thể hình chuyên nghiệp Apex Gym.',
-      certifications: ['NASM Certified Personal Trainer'],
-      experienceYears: this.newForm.experienceYears,
-      availableDays: ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu']
-    });
-
-    this.toast.success('Thành công', `Đã thêm HLV ${this.newForm.fullName}!`);
-    this.showAddModal.set(false);
+    this.submitting.set(true);
+    const editing = this.editingTrainer();
+    if (editing) {
+      this.gymApi
+        .updateTrainer(editing.id, {
+          fullName: this.form.fullName.trim(),
+          nickname: this.form.nickname.trim() || null,
+          phone: this.form.phone.trim() || null,
+          email: this.form.email.trim() || null,
+          specialties,
+          certifications,
+          experienceYears: Number(this.form.experienceYears || 0),
+          hourlyRate: Number(this.form.hourlyRate || 0),
+          bio: this.form.bio.trim() || null
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            this.modalOpen.set(false);
+            this.toast.success(this.i18n.t('trainer.toastUpdated'));
+            this.loadTrainers();
+          },
+          error: (err) => this.toast.error(this.i18n.t('notification.updateFailed'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+        });
+    } else {
+      this.gymApi
+        .createTrainer({
+          code: this.form.code.trim(),
+          fullName: this.form.fullName.trim(),
+          nickname: this.form.nickname.trim() || undefined,
+          phone: this.form.phone.trim() || undefined,
+          email: this.form.email.trim() || undefined,
+          specialties,
+          certifications,
+          experienceYears: Number(this.form.experienceYears || 0),
+          hourlyRate: Number(this.form.hourlyRate || 0),
+          bio: this.form.bio.trim() || undefined
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            this.modalOpen.set(false);
+            this.toast.success(this.i18n.t('trainer.toastCreated'));
+            this.loadTrainers();
+          },
+          error: (err) => this.toast.error(this.i18n.t('trainer.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+        });
+    }
   }
 
-  deleteTrainer(id: string) {
-    if (confirm('Bạn có chắc chắn muốn xóa Huấn luyện viên này?')) {
-      this.gymData.deleteTrainer(id);
-      this.toast.info('Đã xóa', 'Huấn luyện viên đã được xóa khỏi hệ thống.');
-    }
+  cycleStatus(t: TrainerDto): void {
+    const order: TrainerStatus[] = ['ACTIVE', 'ON_LEAVE', 'INACTIVE'];
+    const next = order[(order.indexOf(t.status) + 1) % order.length];
+    this.gymApi.updateTrainerStatus(t.id, next).subscribe({
+      next: () => {
+        this.toast.success(this.i18n.t('trainer.toastStatusChanged'), `${t.fullName} → ${this.statusLabel(next)}`);
+        this.loadTrainers();
+      },
+      error: (err) => this.toast.error(this.i18n.t('notification.actionFailed'), err?.error?.message || this.i18n.t('notification.actionFailed'))
+    });
+  }
+
+  viewSchedules(t: TrainerDto): void {
+    this.selectedTrainer.set(t);
+    this.schedulesModalOpen.set(true);
+    this.loadingSchedules.set(true);
+    this.gymApi
+      .getTrainerSchedules(t.id)
+      .pipe(finalize(() => this.loadingSchedules.set(false)))
+      .subscribe({
+        next: (list) => this.trainerSchedules.set(list || []),
+        error: () => this.toast.error(this.i18n.t('trainer.toastScheduleError'))
+      });
+  }
+
+  askDelete(t: TrainerDto): void {
+    this.deletingTrainer.set(t);
+    this.deleteDialogOpen.set(true);
+  }
+
+  confirmDelete(): void {
+    const target = this.deletingTrainer();
+    if (!target) return;
+    this.submitting.set(true);
+    this.gymApi
+      .deleteTrainer(target.id)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.deleteDialogOpen.set(false);
+          this.toast.success(this.i18n.t('trainer.toastDeleted'));
+          this.loadTrainers();
+        },
+        error: (err) => this.toast.error(this.i18n.t('notification.deleteFailed'), err?.error?.message || this.i18n.t('notification.deleteFailed'))
+      });
+  }
+
+  statusLabel(s: TrainerStatus): string {
+    if (s === 'ACTIVE') return this.i18n.t('trainer.statusActive');
+    if (s === 'ON_LEAVE') return this.i18n.t('trainer.statusOnLeave');
+    return this.i18n.t('trainer.statusInactive');
+  }
+
+  statusClass(s: TrainerStatus): string {
+    if (s === 'ACTIVE') return 'gp-badge-success';
+    if (s === 'ON_LEAVE') return 'gp-badge-warning';
+    return 'gp-badge-neutral';
+  }
+
+  formatDateTime(iso: string): string {
+    return this.i18n.formatDateTime(iso);
+  }
+
+  formatTime(iso: string): string {
+    return this.i18n.formatTime(iso);
   }
 }

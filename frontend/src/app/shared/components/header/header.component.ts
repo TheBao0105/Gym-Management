@@ -1,512 +1,325 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, output, signal, computed, DestroyRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { Router } from '@angular/router';
+import { Router, NavigationEnd, RouterLink } from '@angular/router';
+import { filter } from 'rxjs';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AuthService } from '../../../core/services/auth.service';
-import { UserRole } from '../../../core/models/gym.model';
+import { I18nService } from '../../../core/services/i18n.service';
+import { GpIconComponent } from '../icon/gp-icon.component';
+import { LangSwitcherComponent } from '../lang-switcher/lang-switcher.component';
+import { TranslatePipe } from '../../pipes/translate.pipe';
+
+const ROUTE_TITLE_KEYS: Record<string, { titleKey: string; subtitleKey?: string }> = {
+  '/admin/dashboard': { titleKey: 'header.routes.adminDashboardTitle' },
+  '/admin/qr-checkin': { titleKey: 'header.routes.adminQrCheckinTitle', subtitleKey: 'header.routes.adminQrCheckinSub' },
+  '/admin/bookings': { titleKey: 'header.routes.adminBookingsTitle', subtitleKey: 'header.routes.adminBookingsSub' },
+  '/admin/schedule': { titleKey: 'header.routes.adminScheduleTitle', subtitleKey: 'header.routes.adminScheduleSub' },
+  '/admin/payments': { titleKey: 'header.routes.adminPaymentsTitle', subtitleKey: 'header.routes.adminPaymentsSub' },
+  '/admin/members': { titleKey: 'header.routes.adminMembersTitle', subtitleKey: 'header.routes.adminMembersSub' },
+  '/admin/memberships': { titleKey: 'header.routes.adminMembershipsTitle', subtitleKey: 'header.routes.adminMembershipsSub' },
+  '/admin/packages': { titleKey: 'header.routes.adminPackagesTitle', subtitleKey: 'header.routes.adminPackagesSub' },
+  '/admin/trainers': { titleKey: 'header.routes.adminTrainersTitle', subtitleKey: 'header.routes.adminTrainersSub' },
+  '/admin/rooms': { titleKey: 'header.routes.adminRoomsTitle', subtitleKey: 'header.routes.adminRoomsSub' },
+  '/admin/reports': { titleKey: 'header.routes.adminReportsTitle', subtitleKey: 'header.routes.adminReportsSub' },
+  '/admin/staff': { titleKey: 'header.routes.adminStaffTitle', subtitleKey: 'header.routes.adminStaffSub' },
+  '/admin/accounts': { titleKey: 'header.routes.adminAccountsTitle', subtitleKey: 'header.routes.adminAccountsSub' },
+  '/portal/dashboard': { titleKey: 'header.routes.portalDashboardTitle' },
+  '/portal/payment': { titleKey: 'header.routes.portalPaymentTitle', subtitleKey: 'header.routes.portalPaymentSub' },
+  '/portal/booking': { titleKey: 'header.routes.portalBookingTitle', subtitleKey: 'header.routes.portalBookingSub' },
+  '/portal/history': { titleKey: 'header.routes.portalHistoryTitle', subtitleKey: 'header.routes.portalHistorySub' },
+  '/portal/my-qr': { titleKey: 'header.routes.portalMyQrTitle', subtitleKey: 'header.routes.portalMyQrSub' },
+  '/portal/profile': { titleKey: 'header.routes.portalProfileTitle', subtitleKey: 'header.routes.portalProfileSub' },
+  '/ai-coach': { titleKey: 'header.routes.aiCoachTitle', subtitleKey: 'header.routes.aiCoachSub' }
+};
 
 @Component({
   selector: 'app-header',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, RouterLink, GpIconComponent, LangSwitcherComponent, TranslatePipe],
   template: `
-    <header class="apex-header">
-      <!-- Search Bar -->
-      <div class="search-bar">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-        <input type="text" placeholder="Tìm hội viên, hợp đồng, lịch tập, hóa đơn... (Ctrl+K)" />
-      </div>
-
-      <!-- Actions & Profile -->
-      <div class="header-actions">
-        <!-- Live Facility Badge -->
-        <div class="branch-select">
-          <span class="branch-tag">Apex Flagship Q.1</span>
-          <span class="live-indicator"><span class="dot"></span> LIVE OS</span>
-        </div>
-
-        <!-- 1-Click Fast Role Switcher for Testing -->
-        <div class="role-switcher" (click)="toggleRoleMenu()">
-          <span class="switch-label">Vai trò:</span>
-          <span 
-            class="current-role-badge"
-            [ngClass]="{
-              'badge-admin': auth.isAdmin(),
-              'badge-staff': auth.isStaff(),
-              'badge-member': auth.isMember()
-            }"
-          >
-            {{ getRoleDisplayName(auth.userRole()) }} ▾
-          </span>
-
-          <!-- Dropdown menu -->
-          <div class="role-dropdown" *ngIf="showRoleMenu()">
-            <div class="role-dropdown-header">CHUYỂN VAI TRÒ NHANH</div>
-            <button 
-              class="role-opt" 
-              [class.active]="auth.isAdmin()"
-              (click)="switchRole('ADMIN', $event)"
-            >
-              <span class="opt-badge admin">ADMIN</span>
-              <div>
-                <strong>Trần Nhật Nam</strong>
-                <small>Quản lý toàn hệ thống</small>
-              </div>
-            </button>
-            <button 
-              class="role-opt" 
-              [class.active]="auth.isStaff()"
-              (click)="switchRole('STAFF', $event)"
-            >
-              <span class="opt-badge staff">STAFF</span>
-              <div>
-                <strong>Lê Thùy Linh</strong>
-                <small>Nhân viên Lễ tân / CSKH</small>
-              </div>
-            </button>
-            <button 
-              class="role-opt" 
-              [class.active]="auth.isMember()"
-              (click)="switchRole('MEMBER', $event)"
-            >
-              <span class="opt-badge member">MEMBER</span>
-              <div>
-                <strong>Nguyễn Minh Tâm</strong>
-                <small>Hội viên VIP Gold</small>
-              </div>
-            </button>
-          </div>
-        </div>
-
-        <!-- Notification Bell -->
-        <button class="notify-btn" (click)="toggleNotif()" aria-label="Thông báo">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-            <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
-          </svg>
-          <span class="badge-dot"></span>
+    <header class="gp-header">
+      <div class="gp-header-left">
+        <button
+          type="button"
+          class="gp-menu-trigger"
+          (click)="toggleSidebar.emit()"
+          [attr.aria-label]="'header.openMenu' | t"
+        >
+          <app-gp-icon name="menu" [size]="19"></app-gp-icon>
         </button>
 
-        <!-- Notification Popover -->
-        <div class="notif-dropdown" *ngIf="showNotif()">
-          <div class="notif-header">
-            <strong>Thông báo vận hành</strong>
-            <span class="badge-count">3 mới</span>
-          </div>
-          <div class="notif-list">
-            <div class="notif-item">
-              <span class="notif-icon">💳</span>
-              <div>
-                <strong>Thanh toán VietQR thành công</strong>
-                <p>Hội viên #APX-8821 thanh toán 8.400.000đ</p>
-                <small>5 phút trước</small>
-              </div>
-            </div>
-            <div class="notif-item">
-              <span class="notif-icon">🏋️</span>
-              <div>
-                <strong>Lớp HIIT sắp diễn ra</strong>
-                <p>Studio 1 đã đủ 16/16 học viên (18:00)</p>
-                <small>25 phút trước</small>
-              </div>
-            </div>
-            <div class="notif-item">
-              <span class="notif-icon">⚠️</span>
-              <div>
-                <strong>Thẻ sắp hết hạn</strong>
-                <p>Hội viên Trần Hoàng Nam cần gia hạn trong 3 ngày</p>
-                <small>1 giờ trước</small>
-              </div>
-            </div>
-          </div>
+        <div class="gp-header-titles">
+          <h2 class="gp-header-title">{{ pageTitleKey() | t }}</h2>
+          <p class="gp-header-subtitle">
+            <ng-container *ngIf="customSubtitleKey() as subKey; else greetingTpl">
+              {{ subKey | t }}
+            </ng-container>
+            <ng-template #greetingTpl>
+              {{ 'header.greetingPrefix' | t }} <strong>{{ greetingName() }}</strong> · {{ 'header.greetingSuffix' | t }}
+            </ng-template>
+          </p>
+        </div>
+      </div>
+
+      <div class="gp-header-right">
+        <app-lang-switcher></app-lang-switcher>
+
+        <div class="gp-date-pill" [attr.title]="'header.currentDate' | t">
+          <app-gp-icon name="calendar" [size]="15"></app-gp-icon>
+          <span>{{ formattedToday() }}</span>
         </div>
 
-        <!-- User Profile Pill -->
-        <div class="user-profile">
-          <div class="user-avatar">{{ auth.currentUser()?.avatar || 'AP' }}</div>
-          <div class="user-text">
-            <span class="user-name">{{ auth.currentUser()?.fullName || 'Người dùng' }}</span>
-            <span class="user-role-label">{{ auth.currentUser()?.role }}</span>
-          </div>
-          <button class="btn-logout" (click)="logout()" title="Đăng xuất">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-              <polyline points="16 17 21 12 16 7"></polyline>
-              <line x1="21" y1="12" x2="9" y2="12"></line>
-            </svg>
-          </button>
-        </div>
+        <a
+          *ngIf="!auth.isMember()"
+          routerLink="/admin/qr-checkin"
+          class="btn btn-outline btn-sm gp-quick-checkin"
+        >
+          <app-gp-icon name="qr" [size]="15"></app-gp-icon>
+          <span>{{ 'header.quickCheckin' | t }}</span>
+        </a>
+
+        <a
+          [routerLink]="auth.isMember() ? '/portal/profile' : (auth.isAdmin() ? '/admin/accounts' : '/admin/dashboard')"
+          class="gp-header-user"
+        >
+          <span class="gp-header-avatar">{{ initials() }}</span>
+          <span class="gp-header-user-info">
+            <span class="gp-header-name">{{ auth.currentUser()?.fullName }}</span>
+            <span class="gp-header-role">{{ roleText() }}</span>
+          </span>
+        </a>
       </div>
     </header>
   `,
   styles: [`
-    .apex-header {
-      height: 70px;
-      background-color: #0b1326;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    .gp-header {
+      height: 72px;
+      background: var(--gp-surface);
+      border-bottom: 1px solid var(--gp-border);
       padding: 0 28px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 16px;
       position: sticky;
       top: 0;
-      z-index: 50;
-      gap: 20px;
+      z-index: 30;
     }
 
-    .search-bar {
-      position: relative;
-      width: 360px;
-    }
-    .search-bar svg {
-      position: absolute;
-      left: 12px;
-      top: 50%;
-      transform: translateY(-50%);
-      width: 17px;
-      height: 17px;
-      color: #94a3b8;
-    }
-    .search-bar input {
-      width: 100%;
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 9999px;
-      padding: 9px 16px 9px 38px;
-      color: #f1f5f9;
-      font-size: 0.85rem;
-      outline: none;
-      transition: all 0.2s;
-    }
-    .search-bar input:focus {
-      border-color: #22c55e;
-      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
-    }
-
-    .header-actions {
+    .gp-header-left {
       display: flex;
       align-items: center;
-      gap: 16px;
-      position: relative;
+      gap: 14px;
+      min-width: 0;
     }
 
-    .branch-select {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      background: #131b2e;
-      padding: 6px 14px;
-      border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.06);
-    }
-    .branch-tag {
-      font-weight: 700;
-      font-size: 0.82rem;
-      letter-spacing: 0.02em;
-    }
-    .live-indicator {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      color: #22c55e;
-      font-size: 0.65rem;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-    }
-    .dot {
-      width: 6px;
-      height: 6px;
-      background: #22c55e;
-      border-radius: 50%;
-      animation: blink 1.5s infinite;
-    }
-    @keyframes blink {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.3; }
-    }
-
-    /* Role Switcher */
-    .role-switcher {
-      position: relative;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      padding: 6px 12px;
-      border-radius: 8px;
-      user-select: none;
-    }
-    .switch-label {
-      font-size: 0.75rem;
-      color: #94a3b8;
-    }
-    .current-role-badge {
-      font-size: 0.75rem;
-      font-weight: 800;
-      padding: 3px 8px;
-      border-radius: 4px;
-      letter-spacing: 0.05em;
-    }
-    .badge-admin {
-      background: rgba(239, 68, 68, 0.2);
-      color: #ef4444;
-      border: 1px solid rgba(239, 68, 68, 0.4);
-    }
-    .badge-staff {
-      background: rgba(59, 130, 246, 0.2);
-      color: #3b82f6;
-      border: 1px solid rgba(59, 130, 246, 0.4);
-    }
-    .badge-member {
-      background: rgba(34, 197, 94, 0.2);
-      color: #22c55e;
-      border: 1px solid rgba(34, 197, 94, 0.4);
-    }
-
-    .role-dropdown {
-      position: absolute;
-      top: 48px;
-      right: 0;
-      width: 260px;
-      background: #0f182c;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 12px;
-      box-shadow: 0 15px 35px rgba(0, 0, 0, 0.6);
-      padding: 8px;
-      z-index: 100;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .role-dropdown-header {
-      padding: 6px 10px;
-      font-size: 0.68rem;
-      font-weight: 800;
-      color: #64748b;
-      letter-spacing: 0.08em;
-    }
-    .role-opt {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 10px;
-      background: transparent;
-      border: none;
-      border-radius: 8px;
-      color: #f1f5f9;
-      cursor: pointer;
-      text-align: left;
-      transition: background 0.2s;
-    }
-    .role-opt:hover, .role-opt.active {
-      background: #1c263d;
-    }
-    .opt-badge {
-      font-size: 0.65rem;
-      font-weight: 800;
-      padding: 2px 6px;
-      border-radius: 4px;
-    }
-    .opt-badge.admin { background: #ef4444; color: #fff; }
-    .opt-badge.staff { background: #3b82f6; color: #fff; }
-    .opt-badge.member { background: #22c55e; color: #000; }
-    .role-opt strong {
-      display: block;
-      font-size: 0.85rem;
-    }
-    .role-opt small {
-      display: block;
-      font-size: 0.7rem;
-      color: #94a3b8;
-    }
-
-    /* Notifications */
-    .notify-btn {
+    .gp-menu-trigger {
+      display: none;
       width: 38px;
       height: 38px;
-      border-radius: 8px;
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #94a3b8;
-      display: flex;
+      border-radius: 10px;
+      border: 1px solid var(--gp-border);
+      background: var(--gp-surface);
+      color: var(--gp-heading);
+      cursor: pointer;
       align-items: center;
       justify-content: center;
-      cursor: pointer;
-      position: relative;
+      flex-shrink: 0;
+      transition: all var(--gp-transition);
     }
-    .notify-btn:hover {
-      color: #fff;
-      border-color: rgba(255, 255, 255, 0.2);
-    }
-    .notify-btn svg {
-      width: 18px;
-      height: 18px;
-    }
-    .badge-dot {
-      position: absolute;
-      top: 9px;
-      right: 9px;
-      width: 7px;
-      height: 7px;
-      background: #ef4444;
-      border-radius: 50%;
+    .gp-menu-trigger:hover {
+      background: var(--gp-primary-soft);
+      color: var(--gp-primary);
+      border-color: var(--gp-primary-border);
     }
 
-    .notif-dropdown {
-      position: absolute;
-      top: 50px;
-      right: 180px;
-      width: 320px;
-      background: #0f182c;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 12px;
-      box-shadow: 0 15px 35px rgba(0, 0, 0, 0.6);
-      z-index: 100;
-      overflow: hidden;
+    .gp-header-titles {
+      min-width: 0;
     }
-    .notif-header {
-      padding: 12px 16px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+
+    .gp-header-title {
+      font-size: 19px;
+      font-weight: 700;
+      color: var(--gp-heading);
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gp-header-subtitle {
+      font-size: 13px;
+      color: var(--gp-muted);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gp-header-subtitle strong {
+      color: var(--gp-heading);
+      font-weight: 600;
+    }
+
+    .gp-header-right {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      font-size: 0.85rem;
-    }
-    .badge-count {
-      background: rgba(34, 197, 94, 0.2);
-      color: #22c55e;
-      font-size: 0.7rem;
-      padding: 2px 6px;
-      border-radius: 9999px;
-      font-weight: 700;
-    }
-    .notif-list {
-      display: flex;
-      flex-direction: column;
-    }
-    .notif-item {
-      display: flex;
       gap: 12px;
-      padding: 12px 16px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-      transition: background 0.2s;
-    }
-    .notif-item:hover {
-      background: #1c263d;
-    }
-    .notif-icon {
-      font-size: 1.2rem;
-    }
-    .notif-item strong {
-      display: block;
-      font-size: 0.82rem;
-    }
-    .notif-item p {
-      font-size: 0.75rem;
-      color: #94a3b8;
-      margin: 2px 0;
-    }
-    .notif-item small {
-      font-size: 0.68rem;
-      color: #64748b;
+      flex-shrink: 0;
     }
 
-    /* User Profile */
-    .user-profile {
+    .gp-date-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 36px;
+      padding: 0 13px;
+      border-radius: 10px;
+      background: var(--gp-surface-subtle);
+      border: 1px solid var(--gp-border);
+      color: var(--gp-muted);
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .gp-date-pill app-gp-icon {
+      color: var(--gp-primary);
+    }
+
+    .gp-header-user {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding-left: 12px;
-      border-left: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 4px 12px 4px 5px;
+      border-radius: 999px;
+      border: 1px solid var(--gp-border);
+      background: var(--gp-surface);
+      text-decoration: none;
+      color: inherit;
+      transition: all var(--gp-transition);
     }
-    .user-avatar {
-      width: 36px;
-      height: 36px;
-      border-radius: 8px;
-      background: #22c55e;
-      color: #060e20;
-      font-weight: 800;
-      display: flex;
+
+    .gp-header-user:hover {
+      background: var(--gp-primary-softer);
+      border-color: var(--gp-primary-border);
+    }
+
+    .gp-header-avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--gp-primary);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      font-size: 0.85rem;
     }
-    .user-text {
+
+    .gp-header-user-info {
       display: flex;
       flex-direction: column;
-    }
-    .user-name {
-      font-size: 0.85rem;
-      font-weight: 700;
       line-height: 1.2;
     }
-    .user-role-label {
-      font-size: 0.65rem;
-      color: #22c55e;
-      font-weight: 700;
-      letter-spacing: 0.05em;
+
+    .gp-header-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--gp-heading);
     }
-    .btn-logout {
-      background: transparent;
-      border: none;
-      color: #94a3b8;
-      cursor: pointer;
-      padding: 6px;
-      border-radius: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin-left: 4px;
-      transition: all 0.2s;
+
+    .gp-header-role {
+      font-size: 11px;
+      color: var(--gp-muted);
     }
-    .btn-logout:hover {
-      color: #ef4444;
-      background: rgba(239, 68, 68, 0.1);
+
+    @media (max-width: 1024px) {
+      .gp-menu-trigger {
+        display: inline-flex;
+      }
+      .gp-header {
+        padding: 0 18px;
+        height: 64px;
+      }
     }
-    .btn-logout svg {
-      width: 17px;
-      height: 17px;
+
+    @media (max-width: 768px) {
+      .gp-date-pill,
+      .gp-quick-checkin {
+        display: none;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .gp-header-subtitle,
+      .gp-header-user-info {
+        display: none;
+      }
+      .gp-header-user {
+        padding: 4px;
+      }
     }
   `]
 })
 export class HeaderComponent {
-  auth = inject(AuthService);
-  router = inject(Router);
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
 
-  showRoleMenu = signal(false);
-  showNotif = signal(false);
+  toggleSidebar = output<void>();
 
-  toggleRoleMenu() {
-    this.showRoleMenu.update(v => !v);
-    this.showNotif.set(false);
+  pageTitleKey = signal('header.routes.adminDashboardTitle');
+  customSubtitleKey = signal<string | null>(null);
+
+  readonly formattedToday = computed(() =>
+    new Intl.DateTimeFormat(this.i18n.locale(), {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    }).format(new Date())
+  );
+
+  readonly greetingName = computed(() => {
+    return this.auth.currentUser()?.fullName || this.i18n.t('header.greetingFallbackName');
+  });
+
+  constructor() {
+    this.updateTitle(this.router.url);
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((e) => this.updateTitle(e.urlAfterRedirects));
   }
 
-  toggleNotif() {
-    this.showNotif.update(v => !v);
-    this.showRoleMenu.set(false);
-  }
-
-  getRoleDisplayName(role: UserRole | null): string {
-    switch (role) {
-      case 'ADMIN': return 'Quản Trị Viên (Admin)';
-      case 'STAFF': return 'Nhân Viên (Staff)';
-      case 'MEMBER': return 'Hội Viên (Member)';
-      default: return 'Khách';
+  private updateTitle(url: string): void {
+    const cleanUrl = url.split('?')[0];
+    const match = ROUTE_TITLE_KEYS[cleanUrl];
+    if (match) {
+      this.pageTitleKey.set(match.titleKey);
+      this.customSubtitleKey.set(match.subtitleKey || null);
+    } else {
+      this.pageTitleKey.set('header.routes.adminDashboardTitle');
+      this.customSubtitleKey.set(null);
     }
   }
 
-  switchRole(role: UserRole, event: Event) {
-    event.stopPropagation();
-    this.auth.quickLoginAs(role);
-    this.showRoleMenu.set(false);
-    this.auth.redirectByRole(role);
+  initials(): string {
+    const name = this.auth.currentUser()?.fullName || 'GP';
+    const parts = name.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   }
 
-  logout() {
-    this.auth.logout();
+  roleText(): string {
+    const role = this.auth.userRole();
+    if (role === 'ADMIN') return this.i18n.t('common.roles.ADMIN');
+    if (role === 'EMPLOYEE') return this.i18n.t('common.roles.EMPLOYEE');
+    return this.i18n.t('common.roles.MEMBER');
   }
 }

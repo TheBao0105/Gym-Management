@@ -1,518 +1,287 @@
-import { Component, inject, computed } from '@angular/core';
+import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterModule } from '@angular/router';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { RouterLink } from '@angular/router';
+import { GymApiService } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
-import { Member } from '../../../core/models/gym.model';
+import { I18nService } from '../../../core/services/i18n.service';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import { DashboardStatisticsDto } from '../../../core/models/api.models';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-member-portal-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterModule],
+  imports: [CommonModule, RouterLink, TranslatePipe],
   template: `
-    <div class="portal-dashboard">
-      <!-- WELCOME HERO -->
-      <section class="welcome-box">
-        <div class="hero-left">
-          <div class="tag-row">
-            <span class="chip-active">HỘI VIÊN CHÍNH THỨC</span>
-            <span class="member-id font-mono">MÃ THẺ: {{ currentMember().code }}</span>
-          </div>
-          <h1 class="hero-name">Xin chào, {{ currentMember().fullName }} ⚡</h1>
-          <p class="hero-sub">Chào mừng bạn quay lại phòng tập! Hôm nay là một ngày tuyệt vời để bứt phá giới hạn.</p>
-        </div>
-
-        <div class="hero-actions">
-          <button routerLink="/portal/my-qr" class="btn btn-primary">
-            🪪 Mở Thẻ QR Check-in
-          </button>
-          <button routerLink="/portal/booking" class="btn btn-secondary">
-            🗓️ Đặt Lịch Tập Ngay
-          </button>
-          <button routerLink="/portal/payment" class="btn btn-outline">
-            💸 Gia Hạn / Mua Gói
-          </button>
-        </div>
-      </section>
-
-      <!-- 2-COL GRID: DIGITAL CARD & QUICK STATS -->
-      <div class="portal-grid">
-        <!-- LEFT: DIGITAL MEMBERSHIP CARD -->
-        <div class="digital-member-card">
-          <div class="card-glass-glow"></div>
-          
-          <div class="card-header">
-            <div class="card-brand">
-              <span class="brand-logo">⚡</span>
-              <div>
-                <strong>APEX ATHLETICS</strong>
-                <small>DIGITAL PASS OS</small>
-              </div>
-            </div>
-            <span class="card-badge">{{ currentMember().packageType }} PASS</span>
-          </div>
-
-          <div class="card-middle">
-            <div class="member-photo-box">
-              <span class="mem-avatar">{{ currentMember().avatar }}</span>
-            </div>
-            <div class="member-id-info">
-              <h2 class="mem-name">{{ currentMember().fullName }}</h2>
-              <span class="mem-code font-mono">{{ currentMember().code }}</span>
-              <p class="mem-pkg">{{ currentMember().packageName }}</p>
-            </div>
-          </div>
-
-          <div class="card-footer">
-            <div>
-              <span class="label">NGÀY HẾT HẠN</span>
-              <strong class="val font-mono text-primary">{{ currentMember().expiryDate }}</strong>
-            </div>
-            <div>
-              <span class="label">BUỔI PT CÒN LẠI</span>
-              <strong class="val font-mono text-cyan">{{ currentMember().remainingPtSessions }} Buổi</strong>
-            </div>
-            <div class="qr-btn-wrap">
-              <button routerLink="/portal/my-qr" class="btn-open-qr">Quét QR →</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- RIGHT: FITNESS INBODY STATS -->
-        <div class="panel inbody-card">
-          <div class="panel-header">
-            <div>
-              <h3>Chỉ Số Cơ Thể InBody 770 Của Bạn</h3>
-              <p class="panel-subtitle">Cập nhật lần cuối: 2 tuần trước tại Trạm Y Tế Apex</p>
-            </div>
-            <span class="badge badge-success">CÂN BẰNG TỐT</span>
-          </div>
-
-          <div class="inbody-stats-grid">
-            <div class="ib-metric">
-              <span class="ib-label">CHIỀU CAO</span>
-              <strong class="ib-val">{{ currentMember().heightCm }} <small>cm</small></strong>
-              <span class="ib-status">Chuẩn</span>
-            </div>
-
-            <div class="ib-metric">
-              <span class="ib-label">CÂN NẶNG</span>
-              <strong class="ib-val">{{ currentMember().weightKg }} <small>kg</small></strong>
-              <span class="ib-status">Tối ưu</span>
-            </div>
-
-            <div class="ib-metric">
-              <span class="ib-label">CHỈ SỐ BMI</span>
-              <strong class="ib-val text-primary">{{ currentMember().bmi }}</strong>
-              <span class="ib-status text-primary">Lý tưởng</span>
-            </div>
-
-            <div class="ib-metric">
-              <span class="ib-label">TỶ LỆ MỠ CƠ THỂ</span>
-              <strong class="ib-val text-cyan">{{ currentMember().bodyFatPct }}%</strong>
-              <span class="ib-status text-cyan">Fit Athletic</span>
-            </div>
-          </div>
-
-          <div class="workout-streak-bar">
-            <div class="streak-icon">🔥</div>
-            <div class="streak-text">
-              <strong>Chuỗi 14 ngày chuyên cần liên tiếp!</strong>
-              <p>Bạn đã đốt cháy ước tính 6.450 kcal trong tháng này. Hãy tiếp tục duy trì!</p>
-            </div>
-          </div>
-        </div>
+    <div class="gp-page">
+      <!-- Loading -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>{{ 'dashboard.portal.loadingTitle' | t }}</h3>
       </div>
 
-      <!-- UPCOMING BOOKINGS & RECENT WORKOUTS -->
-      <div class="split-rows">
-        <!-- MY UPCOMING BOOKINGS -->
-        <div class="panel">
-          <div class="panel-header">
-            <h3>Lịch Tập & Lớp Học Sắp Diễn Ra Của Bạn</h3>
-            <button routerLink="/portal/booking" class="btn btn-outline btn-sm">+ Đặt thêm buổi mới</button>
+      <!-- Error -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>{{ 'dashboard.portal.errorTitle' | t }}</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadData()">{{ 'common.retry' | t }}</button>
+      </div>
+
+      <ng-container *ngIf="!loading() && !error() && stats()?.member as mem">
+        <!-- Expiring / No Package Warning Alert -->
+        <div class="gp-alert gp-alert-warning" *ngIf="!mem.activeMembership" style="margin-bottom: 18px;">
+          <div style="flex:1;">
+            <strong>{{ 'dashboard.portal.noPackageStrong' | t }}</strong>
+            {{ 'dashboard.portal.noPackageDesc' | t }}
+          </div>
+          <a routerLink="/portal/payment" class="btn btn-primary btn-sm">{{ 'dashboard.portal.registerNow' | t }}</a>
+        </div>
+
+        <div class="gp-alert gp-alert-warning" *ngIf="mem.activeMembership && daysRemaining() !== null && daysRemaining()! <= 7" style="margin-bottom: 18px;">
+          <div style="flex:1;">
+            <strong>{{ 'dashboard.portal.expiringStrong' | t }}</strong>
+            {{ 'dashboard.portal.expiringPrefix' | t: { name: mem.activeMembership.packageName } }}
+            <strong class="tabular-nums">{{ daysRemaining() }}</strong>
+            {{ 'dashboard.portal.expiringSuffix' | t: { endDate: mem.activeMembership.endDate } }}
+          </div>
+          <a routerLink="/portal/payment" class="btn btn-primary btn-sm">{{ 'dashboard.portal.renewNow' | t }}</a>
+        </div>
+
+        <!-- Dark Hero Greeting Card (#101827) -->
+        <section class="gp-hero-card">
+          <div class="gp-hero-left">
+            <div class="gp-hero-eyebrow">
+              <span class="gp-hero-code mono">{{ mem.memberCode }}</span>
+              <span class="gp-hero-dot">•</span>
+              <span>{{ mem.memberStatus === 'ACTIVE' ? ('dashboard.portal.activeMemberStatus' | t) : mem.memberStatus }}</span>
+            </div>
+            <h1 class="gp-hero-title">{{ 'dashboard.portal.helloMember' | t: { name: auth.currentUser()?.fullName } }}</h1>
+            <p class="gp-hero-sub" *ngIf="mem.activeMembership as pkg">
+              {{ 'dashboard.portal.currentPkgPrefix' | t }} <strong>{{ pkg.packageName }}</strong> · {{ 'dashboard.portal.validUntil' | t }}
+              <strong class="tabular-nums">{{ pkg.endDate }}</strong>
+            </p>
+            <p class="gp-hero-sub" *ngIf="!mem.activeMembership">
+              {{ 'dashboard.portal.heroReadyPrompt' | t }}
+            </p>
           </div>
 
-          <div class="bookings-list">
-            <div *ngFor="let b of myBookings()" class="booking-row">
-              <div class="b-time">
-                <strong class="font-mono text-primary">{{ b.sessionDate }}</strong>
-                <span>{{ b.timeSlot }}</span>
-              </div>
-              <div class="b-info">
-                <strong>{{ b.type === 'PT_SESSION' ? ('Buổi tập cùng ' + b.trainerName) : b.className }}</strong>
-                <small>{{ b.notes || 'Tại Apex Flagship Q.1' }}</small>
-              </div>
-              <div class="b-status">
-                <span class="badge" [ngClass]="b.status === 'CONFIRMED' ? 'badge-success' : 'badge-warning'">
-                  {{ b.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Chờ duyệt' }}
-                </span>
-              </div>
-            </div>
+          <div class="gp-hero-actions">
+            <a routerLink="/portal/my-qr" class="btn btn-primary">{{ 'dashboard.portal.openQrBtn' | t }}</a>
+            <a routerLink="/portal/booking" class="btn gp-btn-dark-outline">{{ 'dashboard.portal.bookClassBtn' | t }}</a>
+          </div>
+        </section>
 
-            <div *ngIf="myBookings().length === 0" class="no-data">
-              <p>Bạn chưa có lịch hẹn tập nào sắp tới.</p>
-              <button routerLink="/portal/booking" class="btn btn-primary btn-sm">Đặt lịch ngay</button>
-            </div>
+        <!-- KPI Summary -->
+        <div class="gp-kpi-grid" style="margin-top: 20px;">
+          <div class="gp-card gp-kpi-card">
+            <span class="gp-kpi-label">{{ 'dashboard.portal.upcomingClassesLabel' | t }}</span>
+            <span class="gp-kpi-value tabular-nums">{{ mem.upcomingBookingsCount }}</span>
+            <span class="gp-kpi-meta">{{ 'dashboard.portal.totalBookedMeta' | t: { count: mem.totalBookingsCount } }}</span>
+          </div>
+
+          <div class="gp-card gp-kpi-card">
+            <span class="gp-kpi-label">{{ 'dashboard.portal.currentMembershipLabel' | t }}</span>
+            <span class="gp-kpi-value" style="font-size:1.25rem;">
+              {{ mem.activeMembership?.packageName || ('dashboard.portal.notActivated' | t) }}
+            </span>
+            <span class="gp-kpi-meta tabular-nums" *ngIf="mem.activeMembership">
+              {{ 'dashboard.portal.daysLeftMeta' | t: { days: daysRemaining() ?? '—' } }}
+            </span>
+            <span class="gp-kpi-meta" *ngIf="!mem.activeMembership">{{ 'dashboard.portal.tapToRegisterMeta' | t }}</span>
+          </div>
+
+          <div class="gp-card gp-kpi-card">
+            <span class="gp-kpi-label">{{ 'dashboard.portal.totalPaidLabel' | t }}</span>
+            <span class="gp-kpi-value tabular-nums">{{ mem.totalPaidAmount | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</span>
+            <span class="gp-kpi-meta">{{ 'dashboard.portal.confirmedMeta' | t }}</span>
           </div>
         </div>
 
-        <!-- RECENT WORKOUT TIMELINE PREVIEW -->
-        <div class="panel">
-          <div class="panel-header">
-            <h3>Nhật Ký Tập Luyện Vừa Hoàn Thành</h3>
-            <button routerLink="/portal/history" class="btn btn-outline btn-sm">Xem tất cả lịch sử</button>
+        <!-- Two Column Details -->
+        <div class="gp-portal-two-col">
+          <!-- Upcoming Bookings -->
+          <div class="gp-card gp-card-pad">
+            <div class="gp-card-head">
+              <h3>{{ 'dashboard.portal.yourUpcomingClasses' | t }}</h3>
+              <a routerLink="/portal/history" class="btn btn-secondary btn-sm">{{ 'common.viewAll' | t }}</a>
+            </div>
+
+            <div class="gp-empty-inline" *ngIf="!mem.upcomingBookings.length">
+              <p>{{ 'dashboard.portal.noUpcomingClasses' | t }}</p>
+              <a routerLink="/portal/booking" class="btn btn-primary btn-sm" style="margin-top:10px;">{{ 'dashboard.portal.findClassBtn' | t }}</a>
+            </div>
+
+            <div class="gp-list" *ngIf="mem.upcomingBookings.length">
+              <div class="gp-list-item" *ngFor="let b of mem.upcomingBookings">
+                <div>
+                  <div class="gp-item-title">{{ b.scheduleTitle }}</div>
+                  <div class="gp-item-sub">{{ b.roomName }} · {{ 'dashboard.portal.coachPrefix' | t }} {{ b.trainerName || 'GymPro' }}</div>
+                </div>
+                <div class="gp-item-right tabular-nums">
+                  <div>{{ formatDate(b.startTime) }}</div>
+                  <div class="gp-item-sub">{{ formatTime(b.startTime) }} – {{ formatTime(b.endTime) }}</div>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div class="logs-list">
-            <div *ngFor="let log of myLogs().slice(0, 3)" class="log-item">
-              <div class="log-date font-mono">{{ log.date }}</div>
-              <div class="log-content">
-                <strong>{{ log.sessionType }}</strong>
-                <p>Thời lượng: {{ log.durationMinutes }} phút • Đốt cháy: <strong class="text-amber">{{ log.caloriesBurned }} kcal</strong></p>
-                <div class="log-exercises">
-                  <span *ngFor="let ex of log.exercises" class="ex-pill">{{ ex.name }} ({{ ex.sets }} hiệp)</span>
+          <!-- Recent Payments -->
+          <div class="gp-card gp-card-pad">
+            <div class="gp-card-head">
+              <h3>{{ 'dashboard.portal.recentPayments' | t }}</h3>
+              <a routerLink="/portal/payment" class="btn btn-secondary btn-sm">{{ 'common.details' | t }}</a>
+            </div>
+
+            <div class="gp-empty-inline" *ngIf="!mem.recentPayments.length">
+              <p>{{ 'dashboard.portal.noPayments' | t }}</p>
+            </div>
+
+            <div class="gp-list" *ngIf="mem.recentPayments.length">
+              <div class="gp-list-item" *ngFor="let p of mem.recentPayments">
+                <div>
+                  <div class="gp-item-title">{{ p.packageName }}</div>
+                  <div class="gp-item-sub mono">{{ p.paymentCode }} · {{ p.method }}</div>
+                </div>
+                <div class="gp-item-right">
+                  <strong class="tabular-nums">{{ p.amount | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</strong>
+                  <span class="gp-badge" [ngClass]="p.status === 'SUCCESS' ? 'gp-badge-success' : 'gp-badge-warning'">
+                    {{ p.status }}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      </ng-container>
     </div>
   `,
   styles: [`
-    .portal-dashboard {
-      display: flex;
-      flex-direction: column;
-      gap: 24px;
-    }
-
-    .welcome-box {
-      background: linear-gradient(135deg, #0b1326 0%, #131b2e 100%);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 18px;
-      padding: 26px 30px;
+    .gp-hero-card {
+      background: #101827;
+      color: #ffffff;
+      border-radius: 16px;
+      padding: 28px 30px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 24px;
       flex-wrap: wrap;
-      gap: 20px;
+      box-shadow: 0 10px 25px rgba(16, 24, 39, 0.14);
     }
-    .tag-row {
+    .gp-hero-eyebrow {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      font-size: 0.8125rem;
+      color: #94a3b8;
       margin-bottom: 8px;
     }
-    .chip-active {
-      background: rgba(34, 197, 94, 0.15);
-      color: #22c55e;
-      font-size: 0.72rem;
-      font-weight: 800;
-      padding: 3px 8px;
-      border-radius: 4px;
+    .gp-hero-code {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(37, 99, 235, 0.25);
+      color: #93c5fd;
+      font-weight: 600;
     }
-    .member-id {
-      font-size: 0.75rem;
-      color: #94a3b8;
+    .gp-hero-title {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: -0.02em;
     }
-    .hero-name {
-      font-size: 1.6rem;
-      margin-bottom: 4px;
+    .gp-hero-sub {
+      margin-top: 6px;
+      font-size: 0.9375rem;
+      color: #cbd5e1;
     }
-    .hero-sub {
-      font-size: 0.88rem;
-      color: #94a3b8;
-    }
-    .hero-actions {
+    .gp-hero-actions {
       display: flex;
       gap: 10px;
       flex-wrap: wrap;
     }
-
-    /* Portal Grid */
-    .portal-grid {
-      display: grid;
-      grid-template-columns: 1fr 1.3fr;
-      gap: 20px;
+    .gp-btn-dark-outline {
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.2);
     }
-    @media (max-width: 1024px) {
-      .portal-grid {
-        grid-template-columns: 1fr;
-      }
+    .gp-btn-dark-outline:hover {
+      background: rgba(255, 255, 255, 0.16);
     }
-
-    /* Digital Card */
-    .digital-member-card {
-      background: linear-gradient(135deg, #0f1c30 0%, #060e20 100%);
-      border: 1px solid rgba(34, 197, 94, 0.35);
-      border-radius: 20px;
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      min-height: 250px;
-      box-shadow: 0 15px 35px rgba(0, 0, 0, 0.6);
-      position: relative;
-      overflow: hidden;
-    }
-    .card-glass-glow {
-      position: absolute;
-      top: -50px;
-      right: -50px;
-      width: 150px;
-      height: 150px;
-      background: radial-gradient(circle, rgba(34, 197, 94, 0.25) 0%, transparent 70%);
-      border-radius: 50%;
-    }
-    .card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .card-brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .brand-logo {
-      font-size: 1.4rem;
-    }
-    .card-brand strong {
-      display: block;
-      font-size: 0.95rem;
-      letter-spacing: 0.06em;
-      color: #22c55e;
-    }
-    .card-brand small {
-      font-size: 0.65rem;
-      color: #94a3b8;
-      letter-spacing: 0.1em;
-    }
-    .card-badge {
-      font-size: 0.7rem;
-      font-weight: 800;
-      background: #22c55e;
-      color: #060e20;
-      padding: 4px 10px;
-      border-radius: 6px;
-    }
-
-    .card-middle {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      margin: 16px 0;
-    }
-    .mem-avatar {
-      width: 52px;
-      height: 52px;
-      border-radius: 14px;
-      background: rgba(34, 197, 94, 0.2);
-      color: #22c55e;
-      font-weight: 800;
-      font-size: 1.3rem;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 1px solid rgba(34, 197, 94, 0.4);
-    }
-    .mem-name {
-      font-size: 1.25rem;
-      margin-bottom: 2px;
-    }
-    .mem-code {
-      font-size: 0.8rem;
-      color: #06b6d4;
-    }
-    .mem-pkg {
-      font-size: 0.78rem;
-      color: #94a3b8;
-    }
-
-    .card-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      padding-top: 14px;
-    }
-    .card-footer .label {
-      display: block;
-      font-size: 0.65rem;
-      color: #64748b;
-      font-weight: 700;
-      margin-bottom: 2px;
-    }
-    .card-footer .val {
-      font-size: 0.92rem;
-    }
-    .btn-open-qr {
-      background: rgba(34, 197, 94, 0.2);
-      border: 1px solid #22c55e;
-      color: #22c55e;
-      font-weight: 700;
-      font-size: 0.78rem;
-      padding: 6px 12px;
-      border-radius: 8px;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-    .btn-open-qr:hover {
-      background: #22c55e;
-      color: #060e20;
-    }
-
-    /* Inbody Stats */
-    .inbody-stats-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-    @media (max-width: 600px) {
-      .inbody-stats-grid {
-        grid-template-columns: repeat(2, 1fr);
-      }
-    }
-    .ib-metric {
-      background: #131b2e;
-      padding: 12px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.06);
-    }
-    .ib-label {
-      display: block;
-      font-size: 0.65rem;
-      color: #64748b;
-      font-weight: 700;
-      margin-bottom: 4px;
-    }
-    .ib-val {
-      font-size: 1.3rem;
-      display: block;
-      margin-bottom: 2px;
-    }
-    .ib-val small {
-      font-size: 0.75rem;
-      color: #94a3b8;
-    }
-    .ib-status {
-      font-size: 0.7rem;
-      color: #94a3b8;
-      font-weight: 600;
-    }
-
-    .workout-streak-bar {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      background: rgba(245, 158, 11, 0.1);
-      border: 1px solid rgba(245, 158, 11, 0.25);
-      padding: 12px 16px;
-      border-radius: 10px;
-    }
-    .streak-icon {
-      font-size: 1.8rem;
-    }
-    .streak-text strong {
-      display: block;
-      font-size: 0.88rem;
-      color: #f59e0b;
-    }
-    .streak-text p {
-      font-size: 0.78rem;
-      color: #cbd5e1;
-    }
-
-    /* Split rows */
-    .split-rows {
+    .gp-portal-two-col {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 20px;
+      gap: 18px;
     }
-    @media (max-width: 1024px) {
-      .split-rows {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .booking-row {
+    .gp-card-head {
       display: flex;
+      justify-content: space-between;
       align-items: center;
-      gap: 16px;
-      padding: 12px 14px;
-      background: #131b2e;
+      margin-bottom: 14px;
+    }
+    .gp-card-head h3 {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--gp-heading);
+    }
+    .gp-list { display: flex; flex-direction: column; gap: 10px; }
+    .gp-list-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
       border-radius: 10px;
-      margin-bottom: 10px;
+      border: 1px solid var(--gp-border);
+      background: #f8fafc;
     }
-    .b-time {
-      display: flex;
-      flex-direction: column;
-      width: 90px;
-    }
-    .b-time strong { font-size: 0.85rem; }
-    .b-time span { font-size: 0.72rem; color: #94a3b8; }
-    .b-info { flex: 1; }
-    .b-info strong { display: block; font-size: 0.88rem; }
-    .b-info small { font-size: 0.75rem; color: #94a3b8; }
-
-    .no-data {
-      text-align: center;
-      padding: 30px;
-      color: #64748b;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .log-item {
-      display: flex;
-      gap: 16px;
-      padding: 12px 0;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    }
-    .log-item:last-child { border-bottom: none; }
-    .log-date {
-      color: #22c55e;
-      font-size: 0.82rem;
-      width: 85px;
-    }
-    .log-content { flex: 1; }
-    .log-content strong { display: block; font-size: 0.88rem; margin-bottom: 2px; }
-    .log-content p { font-size: 0.75rem; color: #94a3b8; margin-bottom: 6px; }
-    .log-exercises { display: flex; flex-wrap: wrap; gap: 6px; }
-    .ex-pill {
-      font-size: 0.7rem;
-      background: #131b2e;
-      color: #cbd5e1;
-      padding: 2px 6px;
-      border-radius: 4px;
+    .gp-item-title { font-weight: 600; font-size: 0.875rem; color: var(--gp-heading); }
+    .gp-item-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .gp-item-right { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 0.85rem; }
+    .gp-empty-inline { text-align: center; padding: 20px 0; color: var(--gp-muted); font-size: 0.875rem; }
+    @media (max-width: 900px) {
+      .gp-portal-two-col { grid-template-columns: 1fr; }
+      .gp-hero-card { padding: 22px 20px; }
     }
   `]
 })
-export class MemberPortalDashboardComponent {
-  gymData = inject(GymDataService);
-  auth = inject(AuthService);
+export class MemberPortalDashboardComponent implements OnInit {
+  private readonly gymApi = inject(GymApiService);
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
 
-  currentMember = computed(() => {
-    const usr = this.auth.currentUser();
-    if (usr?.memberId) {
-      return this.gymData.members().find(m => m.id === usr.memberId) || this.gymData.members()[0];
-    }
-    return this.gymData.members()[0];
+  loading = signal(true);
+  error = signal<string | null>(null);
+  stats = signal<DashboardStatisticsDto | null>(null);
+
+  daysRemaining = computed(() => {
+    const endDate = this.stats()?.member?.activeMembership?.endDate;
+    if (!endDate) return null;
+    const end = new Date(endDate);
+    const diff = Math.ceil((end.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+    return Math.max(0, diff);
   });
 
-  myBookings = computed(() => {
-    const mem = this.currentMember();
-    if (!mem) return [];
-    return this.gymData.bookings().filter(b => b.memberId === mem.id || b.memberName === mem.fullName);
-  });
+  ngOnInit(): void {
+    this.loadData();
+  }
 
-  myLogs = computed(() => {
-    const mem = this.currentMember();
-    if (!mem) return [];
-    return this.gymData.getMemberWorkoutLogs(mem.id);
-  });
+  loadData(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getDashboardStats()
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => this.stats.set(res),
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('dashboard.portal.errorFallback'))
+      });
+  }
+
+  formatDate(iso: string): string {
+    return this.i18n.formatDate(iso);
+  }
+
+  formatTime(iso: string): string {
+    return this.i18n.formatTime(iso);
+  }
 }

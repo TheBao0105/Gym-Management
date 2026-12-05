@@ -1,15 +1,19 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './core/guards/auth.guard';
+import { roleGuard } from './core/guards/role.guard';
+import { guestGuard } from './core/guards/guest.guard';
 import { MainLayoutComponent } from './shared/components/layout/main-layout.component';
 
 export const routes: Routes = [
   // Public Auth Routes
   {
     path: 'login',
+    canActivate: [guestGuard],
     loadComponent: () => import('./pages/auth/login.component').then(m => m.LoginComponent)
   },
   {
     path: 'register',
+    canActivate: [guestGuard],
     loadComponent: () => import('./pages/auth/register.component').then(m => m.RegisterComponent)
   },
 
@@ -19,86 +23,91 @@ export const routes: Routes = [
     component: MainLayoutComponent,
     canActivate: [authGuard],
     children: [
-      // Default redirect
       {
         path: '',
         pathMatch: 'full',
         redirectTo: 'admin/dashboard'
       },
 
-      // Admin & Staff Operations
+      // Admin & Employee Operations
       {
         path: 'admin/dashboard',
         loadComponent: () => import('./pages/admin/dashboard/admin-dashboard.component').then(m => m.AdminDashboardComponent),
-        canActivate: [authGuard],
-        data: { roles: ['ADMIN', 'STAFF'] }
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
       {
         path: 'admin/qr-checkin',
         loadComponent: () => import('./pages/admin/qr-checkin/qr-checkin.component').then(m => m.QrCheckinComponent),
-        canActivate: [authGuard],
-        data: { roles: ['ADMIN', 'STAFF'] }
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
       {
         path: 'admin/members',
         loadComponent: () => import('./pages/admin/members/member-management.component').then(m => m.MemberManagementComponent),
-        canActivate: [authGuard],
-        data: { roles: ['ADMIN', 'STAFF'] }
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
+      },
+      {
+        path: 'admin/memberships',
+        loadComponent: () => import('./pages/admin/memberships/membership-management.component').then(m => m.MembershipManagementComponent),
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
       {
         path: 'admin/bookings',
         loadComponent: () => import('./pages/admin/bookings/booking-management.component').then(m => m.BookingManagementComponent),
-        canActivate: [authGuard],
-        data: { roles: ['ADMIN', 'STAFF'] }
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
       {
         path: 'admin/schedule',
         loadComponent: () => import('./pages/admin/schedule/schedule-management.component').then(m => m.ScheduleManagementComponent),
-        canActivate: [authGuard],
-        data: { roles: ['ADMIN', 'STAFF'] }
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
       {
         path: 'admin/trainers',
         loadComponent: () => import('./pages/admin/trainers/trainer-management.component').then(m => m.TrainerManagementComponent),
-        canActivate: [authGuard],
-        data: { roles: ['ADMIN', 'STAFF'] }
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
       {
         path: 'admin/rooms',
         loadComponent: () => import('./pages/admin/rooms/room-management.component').then(m => m.RoomManagementComponent),
-        canActivate: [authGuard],
-        data: { roles: ['ADMIN', 'STAFF'] }
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
       {
         path: 'admin/packages',
         loadComponent: () => import('./pages/admin/packages/package-management.component').then(m => m.PackageManagementComponent),
-        canActivate: [authGuard],
-        data: { roles: ['ADMIN', 'STAFF'] }
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
       {
         path: 'admin/payments',
         loadComponent: () => import('./pages/admin/payments/payment-management.component').then(m => m.PaymentManagementComponent),
-        canActivate: [authGuard],
-        data: { roles: ['ADMIN', 'STAFF'] }
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
 
       // Admin Only
       {
         path: 'admin/accounts',
         loadComponent: () => import('./pages/admin/accounts/account-management.component').then(m => m.AccountManagementComponent),
-        canActivate: [authGuard],
+        canActivate: [roleGuard],
         data: { roles: ['ADMIN'] }
       },
       {
         path: 'admin/staff',
         loadComponent: () => import('./pages/admin/staff/staff-management.component').then(m => m.StaffManagementComponent),
-        canActivate: [authGuard],
+        canActivate: [roleGuard],
         data: { roles: ['ADMIN'] }
       },
       {
         path: 'admin/reports',
         loadComponent: () => import('./pages/admin/reports/report-analytics.component').then(m => m.ReportAnalyticsComponent),
-        canActivate: [authGuard],
+        canActivate: [roleGuard],
         data: { roles: ['ADMIN'] }
       },
 
@@ -106,31 +115,37 @@ export const routes: Routes = [
       {
         path: 'portal/dashboard',
         loadComponent: () => import('./pages/member/portal-dashboard/member-portal-dashboard.component').then(m => m.MemberPortalDashboardComponent),
-        canActivate: [authGuard],
+        canActivate: [roleGuard],
         data: { roles: ['MEMBER', 'ADMIN'] }
       },
       {
         path: 'portal/my-qr',
         loadComponent: () => import('./pages/member/my-qr/member-my-qr.component').then(m => m.MemberMyQrComponent),
-        canActivate: [authGuard],
+        canActivate: [roleGuard],
         data: { roles: ['MEMBER', 'ADMIN'] }
       },
       {
         path: 'portal/booking',
         loadComponent: () => import('./pages/member/booking/member-booking.component').then(m => m.MemberBookingComponent),
-        canActivate: [authGuard],
+        canActivate: [roleGuard],
         data: { roles: ['MEMBER', 'ADMIN'] }
       },
       {
         path: 'portal/history',
         loadComponent: () => import('./pages/member/history/member-history.component').then(m => m.MemberHistoryComponent),
-        canActivate: [authGuard],
+        canActivate: [roleGuard],
         data: { roles: ['MEMBER', 'ADMIN'] }
       },
       {
         path: 'portal/payment',
         loadComponent: () => import('./pages/member/payment/member-payment.component').then(m => m.MemberPaymentComponent),
-        canActivate: [authGuard],
+        canActivate: [roleGuard],
+        data: { roles: ['MEMBER', 'ADMIN'] }
+      },
+      {
+        path: 'portal/profile',
+        loadComponent: () => import('./pages/member/profile/member-profile.component').then(m => m.MemberProfileComponent),
+        canActivate: [roleGuard],
         data: { roles: ['MEMBER', 'ADMIN'] }
       },
 
@@ -145,6 +160,6 @@ export const routes: Routes = [
   // Fallback
   {
     path: '**',
-    redirectTo: 'admin/dashboard'
+    redirectTo: 'login'
   }
 ];

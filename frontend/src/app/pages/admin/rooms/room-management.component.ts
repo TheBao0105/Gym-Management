@@ -1,316 +1,434 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { GymApiService } from '../../../core/services/gym-api.service';
+import { AuthService } from '../../../core/services/auth.service';
+import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
-import { GymRoom } from '../../../core/models/gym.model';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import { RoomDto, RoomStatus, RoomType } from '../../../core/models/api.models';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-room-management',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   template: `
-    <div class="rooms-page">
-      <div class="page-header">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Quản Lý Phòng Tập & Cơ Sở Vật Chất</h2>
-          <p class="subtitle">Giám sát công suất sàn, trạng thái máy móc thiết bị và bảo trì</p>
+          <h1 class="gp-page-title">{{ 'room.title' | t }}</h1>
+          <p class="gp-page-subtitle">{{ 'room.subtitle' | t }}</p>
         </div>
-        <button class="btn btn-primary" (click)="showAddModal.set(true)">
-          + Thêm Khu Vực Mới
+        <button type="button" class="btn btn-primary" (click)="openCreateModal()">
+          {{ 'room.addBtn' | t }}
         </button>
       </div>
 
-      <!-- ROOMS GRID -->
-      <div class="rooms-grid">
-        <div *ngFor="let r of gymData.rooms()" class="room-card">
-          <div class="room-card-header">
-            <span class="room-code font-mono">{{ r.code }}</span>
-            <div class="status-selector">
-              <span 
-                class="badge"
-                [ngClass]="{
-                  'badge-success': r.status === 'OPEN',
-                  'badge-warning': r.status === 'CLEANING',
-                  'badge-danger': r.status === 'MAINTENANCE'
-                }"
-              >
-                {{ r.status === 'OPEN' ? 'ĐANG MỞ CỬA' : (r.status === 'CLEANING' ? 'ĐANG DỌN DẸP' : 'ĐANG BẢO TRÌ') }}
-              </span>
-            </div>
+      <!-- Filter -->
+      <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
+        <div class="gp-toolbar">
+          <div class="gp-search-box">
+            <input
+              type="text"
+              class="gp-input"
+              [(ngModel)]="keyword"
+              (keyup.enter)="search()"
+              [placeholder]="'room.searchPlaceholder' | t"
+            />
           </div>
-
-          <h3 class="room-name">{{ r.name }}</h3>
-          <p class="room-desc">{{ r.description }}</p>
-
-          <!-- OCCUPANCY BAR -->
-          <div class="occupancy-section">
-            <div class="occ-header">
-              <span>CÔNG SUẤT HIỆN TẠI:</span>
-              <strong>{{ r.currentOccupancy }} / {{ r.capacity }} Người ({{ ((r.currentOccupancy / r.capacity) * 100).toFixed(0) }}%)</strong>
-            </div>
-            <div class="progress-bar">
-              <div 
-                class="fill" 
-                [style.width.%]="(r.currentOccupancy / r.capacity) * 100"
-                [class.danger]="(r.currentOccupancy / r.capacity) > 0.85"
-              ></div>
-            </div>
-          </div>
-
-          <!-- HIGHLIGHTS -->
-          <div class="equip-box">
-            <small>Thiết bị trọng điểm ({{ r.equipmentCount }} máy):</small>
-            <div class="equip-tags">
-              <span *ngFor="let eq of r.equipmentHighlights" class="eq-tag">{{ eq }}</span>
-            </div>
-          </div>
-
-          <div class="room-footer">
-            <span class="manager-text">Phụ trách: <strong>{{ r.managerStaffName }}</strong></span>
-            <div class="room-actions">
-              <button class="btn-icon" (click)="toggleStatus(r)" title="Đổi trạng thái bảo trì/mở cửa">⚙️</button>
-              <button class="btn-icon text-red" (click)="deleteRoom(r.id)" title="Xóa">🗑️</button>
-            </div>
-          </div>
+          <select class="gp-select" style="width: 170px;" [(ngModel)]="roomTypeFilter" (change)="search()">
+            <option value="">{{ 'room.allTypes' | t }}</option>
+            <option value="GYM_FLOOR">GYM_FLOOR</option>
+            <option value="YOGA">YOGA</option>
+            <option value="BOXING">BOXING</option>
+            <option value="CYCLING">CYCLING</option>
+            <option value="SAUNA">SAUNA</option>
+            <option value="PT_VIP">PT_VIP</option>
+            <option value="OTHER">OTHER</option>
+          </select>
+          <select class="gp-select" style="width: 170px;" [(ngModel)]="statusFilter" (change)="search()">
+            <option value="">{{ 'common.allStatuses' | t }}</option>
+            <option value="ACTIVE">{{ 'room.statusActiveOpt' | t }}</option>
+            <option value="MAINTENANCE">{{ 'room.statusMaintenanceOpt' | t }}</option>
+            <option value="INACTIVE">{{ 'room.statusInactiveOpt' | t }}</option>
+          </select>
+          <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.search' | t }}</button>
         </div>
       </div>
 
-      <!-- MODAL: ADD ROOM -->
-      <div class="modal-backdrop" *ngIf="showAddModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Thêm Phòng / Khu Vực Mới</h3>
-            <button class="btn-icon" (click)="showAddModal.set(false)">✕</button>
+      <!-- Loading -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>{{ 'room.loading' | t }}</h3>
+      </div>
+
+      <!-- Error -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>{{ 'room.errorTitle' | t }}</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadRooms()">{{ 'common.retry' | t }}</button>
+      </div>
+
+      <!-- Empty -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && rooms().length === 0">
+        <h3>{{ 'room.emptyTitle' | t }}</h3>
+        <p>{{ 'room.emptyDesc' | t }}</p>
+      </div>
+
+      <!-- Table -->
+      <div class="gp-card" *ngIf="!loading() && !error() && rooms().length > 0">
+        <div class="gp-table-wrap">
+          <table class="gp-table">
+            <thead>
+              <tr>
+                <th>{{ 'room.colCode' | t }}</th>
+                <th>{{ 'room.colName' | t }}</th>
+                <th>{{ 'room.colType' | t }}</th>
+                <th>{{ 'room.colCapacity' | t }}</th>
+                <th>{{ 'room.colEquipment' | t }}</th>
+                <th>{{ 'common.status' | t }}</th>
+                <th class="text-right">{{ 'common.actions' | t }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let r of rooms()">
+                <td class="mono">{{ r.code }}</td>
+                <td>
+                  <div class="gp-cell-title">{{ r.name }}</div>
+                  <div class="gp-cell-sub">{{ r.description || '—' }}</div>
+                </td>
+                <td><span class="gp-badge gp-badge-neutral">{{ r.roomType || 'OTHER' }}</span></td>
+                <td class="tabular-nums">{{ r.capacity }} {{ 'common.people' | t }}</td>
+                <td>
+                  <div class="tabular-nums">{{ 'room.equipmentCountUnit' | t: { count: r.equipmentCount ?? 0 } }}</div>
+                  <div class="gp-cell-sub" *ngIf="r.equipmentHighlights.length">
+                    {{ r.equipmentHighlights.join(', ') }}
+                  </div>
+                </td>
+                <td>
+                  <span class="gp-badge" [ngClass]="statusClass(r.status)">
+                    {{ statusLabel(r.status) }}
+                  </span>
+                </td>
+                <td class="text-right">
+                  <div class="gp-row-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" (click)="openEditModal(r)">{{ 'common.edit' | t }}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" (click)="cycleStatus(r)">{{ 'common.changeStatus' | t }}</button>
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm"
+                      *ngIf="auth.isAdmin()"
+                      (click)="askDelete(r)"
+                    >
+                      {{ 'common.delete' | t }}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <app-pagination
+          [page]="page()"
+          [size]="size"
+          [totalElements]="totalElements()"
+          [totalPages]="totalPages()"
+          (pageChange)="onPageChange($event)"
+        ></app-pagination>
+      </div>
+
+      <!-- Create / Edit Modal -->
+      <div class="gp-modal-backdrop" *ngIf="modalOpen()" (click)="closeModal()">
+        <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ (editingRoom() ? 'room.editModalTitle' : 'room.createModalTitle') | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModal()">✕</button>
           </div>
-          <div class="modal-body">
-            <form (ngSubmit)="saveRoom()">
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Tên khu vực / phòng *</label>
-                  <input type="text" class="form-control" [(ngModel)]="newForm.name" name="name" required placeholder="ví dụ: Studio Pilates Reformer" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Mã phòng *</label>
-                  <input type="text" class="form-control" [(ngModel)]="newForm.code" name="code" required placeholder="R-PILATES" />
-                </div>
+          <form (ngSubmit)="saveRoom()">
+            <div class="gp-modal-body gp-modal-form-grid">
+              <div class="gp-field" *ngIf="!editingRoom()">
+                <label class="gp-label">{{ 'room.codeLabel' | t }}</label>
+                <input type="text" class="gp-input mono" [(ngModel)]="form.code" name="code" placeholder="RM-YOGA-01" required />
               </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Sức chứa tối đa (người)</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.capacity" name="capacity" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Số lượng máy móc/thiết bị</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.equipmentCount" name="equipmentCount" />
-                </div>
+              <div class="gp-field" [class.gp-col-span-2]="!!editingRoom()">
+                <label class="gp-label">{{ 'room.nameLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="form.name" name="name" required />
               </div>
 
-              <div class="form-group">
-                <label class="form-label">Người phụ trách giám sát</label>
-                <input type="text" class="form-control" [(ngModel)]="newForm.managerStaffName" name="managerStaffName" placeholder="HLV Tuấn Anh" />
+              <div class="gp-field">
+                <label class="gp-label">{{ 'room.typeLabel' | t }}</label>
+                <select class="gp-select" [(ngModel)]="form.roomType" name="roomType">
+                  <option value="GYM_FLOOR">GYM_FLOOR</option>
+                  <option value="YOGA">YOGA</option>
+                  <option value="BOXING">BOXING</option>
+                  <option value="CYCLING">CYCLING</option>
+                  <option value="SAUNA">SAUNA</option>
+                  <option value="PT_VIP">PT_VIP</option>
+                  <option value="OTHER">OTHER</option>
+                </select>
               </div>
 
-              <div class="form-group">
-                <label class="form-label">Mô tả tiện ích</label>
-                <textarea class="form-control" rows="2" [(ngModel)]="newForm.description" name="description"></textarea>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'room.maxCapacityLabel' | t }}</label>
+                <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.capacity" name="capacity" min="1" required />
               </div>
 
-              <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" (click)="showAddModal.set(false)">Hủy</button>
-                <button type="submit" class="btn btn-primary">Lưu Khu Vực</button>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'room.equipmentCountLabel' | t }}</label>
+                <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.equipmentCount" name="equipmentCount" min="0" />
               </div>
-            </form>
-          </div>
+
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'room.highlightsLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="highlightsText" name="highlightsText" [placeholder]="'room.highlightsPlaceholder' | t" />
+              </div>
+
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'room.descLabel' | t }}</label>
+                <textarea class="gp-textarea" rows="2" [(ngModel)]="form.description" name="description"></textarea>
+              </div>
+            </div>
+            <div class="gp-modal-footer">
+              <button type="button" class="btn btn-secondary" (click)="closeModal()">{{ 'common.cancel' | t }}</button>
+              <button type="submit" class="btn btn-primary" [disabled]="submitting()">
+                {{ (submitting() ? 'common.saving' : (editingRoom() ? 'common.saveChanges' : 'room.createSubmit')) | t }}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
+
+      <app-confirm-dialog
+        [open]="deleteDialogOpen()"
+        [title]="'room.deleteTitle' | t"
+        [message]="'room.deleteMessage' | t: { name: deletingRoom()?.name || '' }"
+        [confirmText]="'room.deleteConfirm' | t"
+        variant="danger"
+        [loading]="submitting()"
+        (cancelled)="deleteDialogOpen.set(false)"
+        (confirmed)="confirmDelete()"
+      ></app-confirm-dialog>
     </div>
   `,
   styles: [`
-    .rooms-page {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-    .subtitle {
-      font-size: 0.85rem;
-      color: #94a3b8;
-    }
-
-    .rooms-grid {
+    .gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+    .gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .gp-row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+    .text-right { text-align: right; }
+    .gp-modal-lg { max-width: 640px; }
+    .gp-modal-form-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-      gap: 20px;
-    }
-    .room-card {
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 16px;
-      padding: 22px;
-      display: flex;
-      flex-direction: column;
+      grid-template-columns: repeat(2, 1fr);
       gap: 14px;
-      transition: all 0.2s;
     }
-    .room-card:hover {
-      border-color: rgba(34, 197, 94, 0.3);
-      transform: translateY(-2px);
-    }
-
-    .room-card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .room-code {
-      font-size: 0.75rem;
-      color: #22c55e;
-      background: rgba(34, 197, 94, 0.1);
-      padding: 3px 8px;
-      border-radius: 4px;
-    }
-
-    .room-name {
-      font-size: 1.15rem;
-      line-height: 1.3;
-    }
-    .room-desc {
-      font-size: 0.82rem;
-      color: #94a3b8;
-      line-height: 1.4;
-    }
-
-    .occupancy-section {
-      background: #131b2e;
-      padding: 12px;
-      border-radius: 10px;
-    }
-    .occ-header {
-      display: flex;
-      justify-content: space-between;
-      font-size: 0.75rem;
-      margin-bottom: 6px;
-    }
-    .occ-header span { color: #64748b; font-weight: 700; }
-    .progress-bar {
-      height: 6px;
-      background: #0b1326;
-      border-radius: 3px;
-      overflow: hidden;
-    }
-    .progress-bar .fill {
-      height: 100%;
-      background: #22c55e;
-      transition: width 0.3s;
-    }
-    .progress-bar .fill.danger {
-      background: #ef4444;
-    }
-
-    .equip-box small {
-      display: block;
-      font-size: 0.72rem;
-      color: #64748b;
-      margin-bottom: 6px;
-      font-weight: 700;
-    }
-    .equip-tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .eq-tag {
-      font-size: 0.7rem;
-      background: #131b2e;
-      color: #cbd5e1;
-      padding: 3px 8px;
-      border-radius: 4px;
-      border: 1px solid rgba(255, 255, 255, 0.06);
-    }
-
-    .room-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-top: auto;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
-      padding-top: 12px;
-    }
-    .manager-text {
-      font-size: 0.78rem;
-      color: #94a3b8;
-    }
-    .manager-text strong {
-      color: #f1f5f9;
-    }
-    .room-actions {
-      display: flex;
-      gap: 6px;
-    }
-
-    .form-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
+    .gp-col-span-2 { grid-column: span 2; }
+    @media (max-width: 640px) {
+      .gp-modal-form-grid { grid-template-columns: 1fr; }
+      .gp-col-span-2 { grid-column: span 1; }
     }
   `]
 })
-export class RoomManagementComponent {
-  gymData = inject(GymDataService);
-  toast = inject(ToastService);
+export class RoomManagementComponent implements OnInit {
+  private readonly gymApi = inject(GymApiService);
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+  private readonly toast = inject(ToastService);
 
-  showAddModal = signal(false);
+  rooms = signal<RoomDto[]>([]);
+  loading = signal(true);
+  error = signal<string | null>(null);
+  submitting = signal(false);
 
-  newForm = {
-    name: '',
+  page = signal(0);
+  readonly size = 10;
+  totalElements = signal(0);
+  totalPages = signal(0);
+
+  keyword = '';
+  roomTypeFilter: RoomType | '' = '';
+  statusFilter: RoomStatus | '' = '';
+
+  modalOpen = signal(false);
+  editingRoom = signal<RoomDto | null>(null);
+  deleteDialogOpen = signal(false);
+  deletingRoom = signal<RoomDto | null>(null);
+
+  form: {
+    code: string;
+    name: string;
+    roomType: RoomType;
+    capacity: number;
+    equipmentCount: number;
+    description: string;
+  } = {
     code: '',
-    capacity: 30,
-    equipmentCount: 20,
-    managerStaffName: 'Quản Lý Tuấn Anh',
+    name: '',
+    roomType: 'YOGA',
+    capacity: 20,
+    equipmentCount: 0,
     description: ''
   };
+  highlightsText = '';
 
-  saveRoom() {
-    if (!this.newForm.name || !this.newForm.code) {
-      this.toast.warning('Thiếu thông tin', 'Vui lòng nhập tên và mã khu vực!');
+  ngOnInit(): void {
+    this.loadRooms();
+  }
+
+  loadRooms(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getRooms({
+        keyword: this.keyword.trim() || undefined,
+        roomType: this.roomTypeFilter || undefined,
+        status: this.statusFilter || undefined,
+        page: this.page(),
+        size: this.size
+      })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.rooms.set(res.content || []);
+          this.totalElements.set(res.totalElements || 0);
+          this.totalPages.set(res.totalPages || 0);
+        },
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('room.errorFallback'))
+      });
+  }
+
+  search(): void {
+    this.page.set(0);
+    this.loadRooms();
+  }
+
+  onPageChange(p: number): void {
+    this.page.set(p);
+    this.loadRooms();
+  }
+
+  openCreateModal(): void {
+    this.editingRoom.set(null);
+    this.form = { code: '', name: '', roomType: 'YOGA', capacity: 20, equipmentCount: 0, description: '' };
+    this.highlightsText = '';
+    this.modalOpen.set(true);
+  }
+
+  openEditModal(r: RoomDto): void {
+    this.editingRoom.set(r);
+    this.form = {
+      code: r.code,
+      name: r.name,
+      roomType: r.roomType || 'OTHER',
+      capacity: r.capacity,
+      equipmentCount: r.equipmentCount ?? 0,
+      description: r.description || ''
+    };
+    this.highlightsText = (r.equipmentHighlights || []).join(', ');
+    this.modalOpen.set(true);
+  }
+
+  closeModal(): void {
+    if (!this.submitting()) this.modalOpen.set(false);
+  }
+
+  saveRoom(): void {
+    if (!this.form.name.trim() || (!this.editingRoom() && !this.form.code.trim())) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.roomCodeAndNameRequired'));
       return;
     }
-
-    this.gymData.addRoom({
-      name: this.newForm.name,
-      code: this.newForm.code,
-      type: 'GYM_FLOOR',
-      capacity: this.newForm.capacity,
-      currentOccupancy: 0,
-      equipmentCount: this.newForm.equipmentCount,
-      status: 'OPEN',
-      managerStaffName: this.newForm.managerStaffName,
-      description: this.newForm.description || 'Khu vực tập luyện chất lượng cao.',
-      equipmentHighlights: ['Thiết bị tiêu chuẩn Apex']
-    });
-
-    this.toast.success('Thành công', `Đã thêm phòng ${this.newForm.name}!`);
-    this.showAddModal.set(false);
-  }
-
-  toggleStatus(r: GymRoom) {
-    const nextStatus: GymRoom['status'] = r.status === 'OPEN' ? 'MAINTENANCE' : (r.status === 'MAINTENANCE' ? 'CLEANING' : 'OPEN');
-    this.gymData.updateRoom(r.id, { status: nextStatus });
-    this.toast.info('Trạng thái phòng', `${r.name} chuyển sang: ${nextStatus}`);
-  }
-
-  deleteRoom(id: string) {
-    if (confirm('Bạn có chắc muốn xóa phòng/khu vực này?')) {
-      this.gymData.deleteRoom(id);
-      this.toast.info('Đã xóa', 'Khu vực đã được xóa khỏi hệ thống.');
+    const highlights = this.highlightsText.split(',').map((s) => s.trim()).filter(Boolean);
+    this.submitting.set(true);
+    const editing = this.editingRoom();
+    if (editing) {
+      this.gymApi
+        .updateRoom(editing.id, {
+          name: this.form.name.trim(),
+          roomType: this.form.roomType,
+          capacity: Number(this.form.capacity),
+          equipmentCount: Number(this.form.equipmentCount || 0),
+          equipmentHighlights: highlights,
+          description: this.form.description.trim() || null
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            this.modalOpen.set(false);
+            this.toast.success(this.i18n.t('room.toastUpdated'));
+            this.loadRooms();
+          },
+          error: (err) => this.toast.error(this.i18n.t('notification.updateFailed'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+        });
+    } else {
+      this.gymApi
+        .createRoom({
+          code: this.form.code.trim(),
+          name: this.form.name.trim(),
+          roomType: this.form.roomType,
+          capacity: Number(this.form.capacity),
+          equipmentCount: Number(this.form.equipmentCount || 0),
+          equipmentHighlights: highlights,
+          description: this.form.description.trim() || undefined
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            this.modalOpen.set(false);
+            this.toast.success(this.i18n.t('room.toastCreated'));
+            this.loadRooms();
+          },
+          error: (err) => this.toast.error(this.i18n.t('room.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+        });
     }
+  }
+
+  cycleStatus(r: RoomDto): void {
+    const order: RoomStatus[] = ['ACTIVE', 'MAINTENANCE', 'INACTIVE'];
+    const next = order[(order.indexOf(r.status) + 1) % order.length];
+    this.gymApi.updateRoomStatus(r.id, next).subscribe({
+      next: () => {
+        this.toast.success(this.i18n.t('room.toastStatusChanged'), `${r.name} → ${this.statusLabel(next)}`);
+        this.loadRooms();
+      },
+      error: (err) => this.toast.error(this.i18n.t('notification.actionFailed'), err?.error?.message || this.i18n.t('notification.actionFailed'))
+    });
+  }
+
+  askDelete(r: RoomDto): void {
+    this.deletingRoom.set(r);
+    this.deleteDialogOpen.set(true);
+  }
+
+  confirmDelete(): void {
+    const target = this.deletingRoom();
+    if (!target) return;
+    this.submitting.set(true);
+    this.gymApi
+      .deleteRoom(target.id)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.deleteDialogOpen.set(false);
+          this.toast.success(this.i18n.t('room.toastDeleted'));
+          this.loadRooms();
+        },
+        error: (err) => this.toast.error(this.i18n.t('notification.deleteFailed'), err?.error?.message || this.i18n.t('notification.deleteFailed'))
+      });
+  }
+
+  statusLabel(s: RoomStatus): string {
+    if (s === 'ACTIVE') return this.i18n.t('room.statusActive');
+    if (s === 'MAINTENANCE') return this.i18n.t('room.statusMaintenance');
+    return this.i18n.t('room.statusInactive');
+  }
+
+  statusClass(s: RoomStatus): string {
+    if (s === 'ACTIVE') return 'gp-badge-success';
+    if (s === 'MAINTENANCE') return 'gp-badge-warning';
+    return 'gp-badge-neutral';
   }
 }

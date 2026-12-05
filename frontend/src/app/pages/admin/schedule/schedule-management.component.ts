@@ -1,425 +1,508 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { GymApiService } from '../../../core/services/gym-api.service';
+import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
-import { WorkoutClass } from '../../../core/models/gym.model';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import {
+  RoomDto,
+  ScheduleDto,
+  ScheduleIntensity,
+  ScheduleStatus,
+  TrainerDto
+} from '../../../core/models/api.models';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-schedule-management',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   template: `
-    <div class="schedule-page">
-      <div class="page-header">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Quản Lý Lịch Tập & Lớp Học Tuần</h2>
-          <p class="subtitle">Thời khóa biểu các lớp Group-X (Yoga, HIIT, Boxing, BodyPump, Spinning)</p>
+          <h1 class="gp-page-title">{{ 'schedule.title' | t }}</h1>
+          <p class="gp-page-subtitle">{{ 'schedule.subtitle' | t }}</p>
         </div>
-        <button class="btn btn-primary" (click)="openAddModal()">
-          + Xếp Ca Lớp Mới
+        <button type="button" class="btn btn-primary" (click)="openCreateModal()">
+          {{ 'schedule.addBtn' | t }}
         </button>
       </div>
 
-      <!-- DAYS OF WEEK TABS -->
-      <div class="day-tabs">
-        <button 
-          *ngFor="let day of days" 
-          [class.active]="selectedDay() === day"
-          (click)="selectedDay.set(day)"
-        >
-          {{ day }}
-        </button>
-      </div>
-
-      <!-- CLASSES LIST FOR SELECTED DAY -->
-      <div class="classes-grid">
-        <div *ngFor="let c of classesForDay()" class="class-card">
-          <div class="class-card-header">
-            <span class="category-tag">{{ c.category }}</span>
-            <span 
-              class="intensity-badge"
-              [ngClass]="'intensity-' + c.intensity.toLowerCase()"
-            >
-              {{ c.intensity }}
-            </span>
+      <!-- Filter -->
+      <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
+        <div class="gp-toolbar">
+          <div class="gp-search-box">
+            <input
+              type="text"
+              class="gp-input"
+              [(ngModel)]="keyword"
+              (keyup.enter)="search()"
+              [placeholder]="'schedule.searchPlaceholder' | t"
+            />
           </div>
-
-          <h3 class="class-title">{{ c.title }}</h3>
-          <p class="class-desc">{{ c.description }}</p>
-
-          <div class="class-details">
-            <div class="cd-row">
-              <span class="icon">⏰</span>
-              <strong class="font-mono text-primary">{{ c.startTime }} - {{ c.endTime }}</strong>
-            </div>
-            <div class="cd-row">
-              <span class="icon">📍</span>
-              <span>Phòng: <strong>{{ c.roomName }}</strong></span>
-            </div>
-            <div class="cd-row">
-              <span class="icon">🏋️</span>
-              <span>HLV đứng lớp: <strong class="text-cyan">{{ c.trainerName }}</strong></span>
-            </div>
-            <div class="cd-row">
-              <span class="icon">👥</span>
-              <span>Sĩ số: <strong>{{ c.currentParticipants }}/{{ c.maxParticipants }}</strong> học viên</span>
-            </div>
-          </div>
-
-          <!-- Capacity Bar -->
-          <div class="cap-bar-wrapper">
-            <div 
-              class="cap-fill" 
-              [style.width.%]="(c.currentParticipants / c.maxParticipants) * 100"
-              [class.full]="c.currentParticipants >= c.maxParticipants"
-            ></div>
-          </div>
-
-          <div class="class-card-footer">
-            <span class="status-pill" [class.full]="c.currentParticipants >= c.maxParticipants">
-              {{ c.currentParticipants >= c.maxParticipants ? 'ĐÃ ĐẦY CHỖ' : 'CÒN CHỖ ĐĂNG KÝ' }}
-            </span>
-            <button class="btn-icon text-red" (click)="deleteClass(c.id)" title="Hủy lớp">🗑️</button>
-          </div>
-        </div>
-
-        <div *ngIf="classesForDay().length === 0" class="no-classes">
-          <p>Chưa có lớp học nào được xếp vào ngày <strong>{{ selectedDay() }}</strong>.</p>
-          <button class="btn btn-outline btn-sm" (click)="openAddModal()">+ Thêm ca lớp ngay</button>
+          <select class="gp-select" style="width: 170px;" [(ngModel)]="roomFilter" (change)="search()">
+            <option [ngValue]="null">{{ 'schedule.allRooms' | t }}</option>
+            <option *ngFor="let r of rooms()" [ngValue]="r.id">{{ r.name }}</option>
+          </select>
+          <select class="gp-select" style="width: 170px;" [(ngModel)]="trainerFilter" (change)="search()">
+            <option [ngValue]="null">{{ 'schedule.allTrainers' | t }}</option>
+            <option *ngFor="let t of trainers()" [ngValue]="t.id">{{ t.fullName }}</option>
+          </select>
+          <select class="gp-select" style="width: 165px;" [(ngModel)]="statusFilter" (change)="search()">
+            <option value="">{{ 'common.allStatuses' | t }}</option>
+            <option value="SCHEDULED">{{ 'schedule.statusScheduled' | t }}</option>
+            <option value="COMPLETED">{{ 'schedule.statusCompleted' | t }}</option>
+            <option value="CANCELLED">{{ 'schedule.statusCancelled' | t }}</option>
+          </select>
+          <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.filter' | t }}</button>
         </div>
       </div>
 
-      <!-- MODAL: ADD CLASS -->
-      <div class="modal-backdrop" *ngIf="showAddModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Thêm Ca Lớp Học Mới</h3>
-            <button class="btn-icon" (click)="showAddModal.set(false)">✕</button>
+      <!-- Loading -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>{{ 'schedule.loading' | t }}</h3>
+      </div>
+
+      <!-- Error -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>{{ 'schedule.errorTitle' | t }}</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadSchedules()">{{ 'common.retry' | t }}</button>
+      </div>
+
+      <!-- Empty -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && schedules().length === 0">
+        <h3>{{ 'schedule.emptyTitle' | t }}</h3>
+        <p>{{ 'schedule.emptyDesc' | t }}</p>
+      </div>
+
+      <!-- Table -->
+      <div class="gp-card" *ngIf="!loading() && !error() && schedules().length > 0">
+        <div class="gp-table-wrap">
+          <table class="gp-table">
+            <thead>
+              <tr>
+                <th>{{ 'schedule.colClass' | t }}</th>
+                <th>{{ 'schedule.colRoomTrainer' | t }}</th>
+                <th>{{ 'schedule.colTime' | t }}</th>
+                <th>{{ 'schedule.colCapacity' | t }}</th>
+                <th>{{ 'schedule.colIntensity' | t }}</th>
+                <th>{{ 'common.status' | t }}</th>
+                <th class="text-right">{{ 'common.actions' | t }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let s of schedules()">
+                <td>
+                  <div class="gp-cell-title">{{ s.title }}</div>
+                  <div class="gp-cell-sub">{{ s.category || 'Group-X' }}</div>
+                </td>
+                <td>
+                  <div>{{ s.roomName }}</div>
+                  <div class="gp-cell-sub">{{ s.trainerName || ('common.unknownTrainer' | t) }}</div>
+                </td>
+                <td class="tabular-nums">
+                  <div>{{ formatDate(s.startTime) }}</div>
+                  <div class="gp-cell-sub">{{ formatTime(s.startTime) }} – {{ formatTime(s.endTime) }}</div>
+                </td>
+                <td class="tabular-nums">
+                  <strong>{{ s.bookedCount }}/{{ s.capacity }}</strong>
+                  <div class="gp-cell-sub">{{ 'schedule.spotsLeft' | t: { spots: s.availableSpots } }}</div>
+                </td>
+                <td>
+                  <span class="gp-badge gp-badge-neutral">{{ s.intensity || 'MEDIUM' }}</span>
+                </td>
+                <td>
+                  <span class="gp-badge" [ngClass]="statusClass(s.status)">
+                    {{ statusLabel(s.status) }}
+                  </span>
+                </td>
+                <td class="text-right">
+                  <div class="gp-row-actions">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      *ngIf="s.status === 'SCHEDULED'"
+                      (click)="openEditModal(s)"
+                    >
+                      {{ 'common.edit' | t }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm"
+                      *ngIf="s.status === 'SCHEDULED'"
+                      (click)="askCancel(s)"
+                    >
+                      {{ 'schedule.cancelClassBtn' | t }}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <app-pagination
+          [page]="page()"
+          [size]="size"
+          [totalElements]="totalElements()"
+          [totalPages]="totalPages()"
+          (pageChange)="onPageChange($event)"
+        ></app-pagination>
+      </div>
+
+      <!-- Create / Edit Modal -->
+      <div class="gp-modal-backdrop" *ngIf="modalOpen()" (click)="closeModal()">
+        <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ (editingSchedule() ? 'schedule.editModalTitle' : 'schedule.createModalTitle') | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModal()">✕</button>
           </div>
-          <div class="modal-body">
-            <form (ngSubmit)="saveNewClass()">
-              <div class="form-group">
-                <label class="form-label">Tên lớp học *</label>
-                <input type="text" class="form-control" [(ngModel)]="newClassForm.title" name="title" required placeholder="ví dụ: Power Spinning Cardio Blast" />
+          <form (ngSubmit)="saveSchedule()">
+            <div class="gp-modal-body">
+              <div class="gp-alert gp-alert-danger" *ngIf="displayModalError()" style="margin-bottom:14px;">
+                {{ displayModalError() }}
               </div>
+              <div class="gp-modal-form-grid">
+                <div class="gp-field gp-col-span-2">
+                  <label class="gp-label">{{ 'schedule.classNameLabel' | t }}</label>
+                  <input type="text" class="gp-input" [(ngModel)]="form.title" name="title" [placeholder]="'schedule.classNamePlaceholder' | t" required />
+                </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Bộ môn / Danh mục</label>
-                  <select class="form-control" [(ngModel)]="newClassForm.category" name="category">
-                    <option value="HIIT">HIIT Đốt mỡ</option>
-                    <option value="YOGA">Yoga Zen Harmony</option>
-                    <option value="BOXING">Boxing & Kickboxing</option>
-                    <option value="BODYPUMP">BodyPump Thể hình</option>
-                    <option value="SPINNING">Spinning Xe đạp</option>
-                    <option value="PILATES">Pilates Cân chỉnh</option>
+                <div class="gp-field">
+                  <label class="gp-label">{{ 'schedule.categoryLabel' | t }}</label>
+                  <input type="text" class="gp-input" [(ngModel)]="form.category" name="category" [placeholder]="'schedule.categoryPlaceholder' | t" />
+                </div>
+
+                <div class="gp-field">
+                  <label class="gp-label">{{ 'schedule.intensityLabel' | t }}</label>
+                  <select class="gp-select" [(ngModel)]="form.intensity" name="intensity">
+                    <option value="LOW">{{ 'schedule.intensityLow' | t }}</option>
+                    <option value="MEDIUM">{{ 'schedule.intensityMedium' | t }}</option>
+                    <option value="HIGH">{{ 'schedule.intensityHigh' | t }}</option>
+                    <option value="EXTREME">{{ 'schedule.intensityExtreme' | t }}</option>
                   </select>
                 </div>
-                <div class="form-group">
-                  <label class="form-label">Thứ trong tuần</label>
-                  <select class="form-control" [(ngModel)]="newClassForm.dayOfWeek" name="dayOfWeek">
-                    <option *ngFor="let d of days" [value]="d">{{ d }}</option>
-                  </select>
-                </div>
-              </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Giờ bắt đầu</label>
-                  <input type="text" class="form-control" [(ngModel)]="newClassForm.startTime" name="startTime" placeholder="18:00" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Giờ kết thúc</label>
-                  <input type="text" class="form-control" [(ngModel)]="newClassForm.endTime" name="endTime" placeholder="19:15" />
-                </div>
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Huấn luyện viên phụ trách</label>
-                  <select class="form-control" [(ngModel)]="newClassForm.trainerId" name="trainerId">
-                    <option *ngFor="let t of gymData.trainers()" [value]="t.id">
-                      {{ t.fullName }} ({{ t.nickname }})
+                <div class="gp-field">
+                  <label class="gp-label">{{ 'schedule.roomLabel' | t }}</label>
+                  <select class="gp-select" [(ngModel)]="form.roomId" name="roomId" required>
+                    <option [ngValue]="null">{{ 'schedule.selectRoomOpt' | t }}</option>
+                    <option *ngFor="let r of rooms()" [ngValue]="r.id">
+                      {{ r.name }} ({{ 'schedule.roomMaxCapacity' | t: { cap: r.capacity } }})
                     </option>
                   </select>
                 </div>
-                <div class="form-group">
-                  <label class="form-label">Phòng tập / Studio</label>
-                  <select class="form-control" [(ngModel)]="newClassForm.roomId" name="roomId">
-                    <option *ngFor="let r of gymData.rooms()" [value]="r.id">
-                      {{ r.name }}
-                    </option>
+
+                <div class="gp-field">
+                  <label class="gp-label">{{ 'schedule.trainerLabel' | t }}</label>
+                  <select class="gp-select" [(ngModel)]="form.trainerId" name="trainerId">
+                    <option [ngValue]="null">{{ 'schedule.notRequiredOpt' | t }}</option>
+                    <option *ngFor="let t of trainers()" [ngValue]="t.id">{{ t.fullName }}</option>
                   </select>
                 </div>
-              </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Số học viên tối đa</label>
-                  <input type="number" class="form-control" [(ngModel)]="newClassForm.maxParticipants" name="maxParticipants" />
+                <div class="gp-field">
+                  <label class="gp-label">{{ 'schedule.startTimeLabel' | t }}</label>
+                  <input type="datetime-local" class="gp-input" [(ngModel)]="form.startTime" name="startTime" required />
                 </div>
-                <div class="form-group">
-                  <label class="form-label">Cường độ vận động</label>
-                  <select class="form-control" [(ngModel)]="newClassForm.intensity" name="intensity">
-                    <option value="LOW">Nhẹ nhàng (LOW)</option>
-                    <option value="MEDIUM">Vừa phải (MEDIUM)</option>
-                    <option value="HIGH">Cường độ cao (HIGH)</option>
-                    <option value="EXTREME">Cực hạn (EXTREME)</option>
-                  </select>
+
+                <div class="gp-field">
+                  <label class="gp-label">{{ 'schedule.endTimeLabel' | t }}</label>
+                  <input type="datetime-local" class="gp-input" [(ngModel)]="form.endTime" name="endTime" required />
+                </div>
+
+                <div class="gp-field">
+                  <label class="gp-label">{{ 'schedule.maxSpotsLabel' | t }}</label>
+                  <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.capacity" name="capacity" min="1" required />
+                </div>
+
+                <div class="gp-field gp-col-span-2">
+                  <label class="gp-label">{{ 'schedule.classDescLabel' | t }}</label>
+                  <textarea class="gp-textarea" rows="2" [(ngModel)]="form.description" name="description"></textarea>
                 </div>
               </div>
-
-              <div class="form-group">
-                <label class="form-label">Mô tả chi tiết bài tập</label>
-                <textarea class="form-control" rows="2" [(ngModel)]="newClassForm.description" name="description"></textarea>
-              </div>
-
-              <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" (click)="showAddModal.set(false)">Hủy</button>
-                <button type="submit" class="btn btn-primary">Xếp Lịch Lớp</button>
-              </div>
-            </form>
-          </div>
+            </div>
+            <div class="gp-modal-footer">
+              <button type="button" class="btn btn-secondary" (click)="closeModal()">{{ 'common.cancel' | t }}</button>
+              <button type="submit" class="btn btn-primary" [disabled]="submitting()">
+                {{ (submitting() ? 'schedule.checkingAndSaving' : (editingSchedule() ? 'common.saveUpdate' : 'schedule.createSubmit')) | t }}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
+
+      <app-confirm-dialog
+        [open]="cancelDialogOpen()"
+        [title]="'schedule.cancelDialogTitle' | t"
+        [message]="'schedule.cancelDialogMsg' | t: { title: cancellingSchedule()?.title || '' }"
+        [confirmText]="'schedule.cancelDialogConfirm' | t"
+        variant="danger"
+        [loading]="submitting()"
+        (cancelled)="cancelDialogOpen.set(false)"
+        (confirmed)="confirmCancel()"
+      ></app-confirm-dialog>
     </div>
   `,
   styles: [`
-    .schedule-page {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-    .subtitle {
-      font-size: 0.85rem;
-      color: #94a3b8;
-    }
-
-    .day-tabs {
-      display: flex;
-      gap: 8px;
-      overflow-x: auto;
-      padding-bottom: 4px;
-    }
-    .day-tabs button {
-      padding: 10px 18px;
-      border-radius: 10px;
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #94a3b8;
-      font-size: 0.85rem;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: all 0.2s;
-    }
-    .day-tabs button:hover {
-      border-color: rgba(255, 255, 255, 0.2);
-      color: #fff;
-    }
-    .day-tabs button.active {
-      background: #22c55e;
-      color: #060e20;
-      border-color: #22c55e;
-    }
-
-    .classes-grid {
+    .gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+    .gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .gp-row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
+    .text-right { text-align: right; }
+    .gp-modal-lg { max-width: 680px; }
+    .gp-modal-form-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-      gap: 18px;
-    }
-    .class-card {
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 14px;
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      transition: all 0.2s;
-    }
-    .class-card:hover {
-      border-color: rgba(34, 197, 94, 0.3);
-      transform: translateY(-2px);
-    }
-
-    .class-card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .category-tag {
-      background: rgba(34, 197, 94, 0.15);
-      color: #22c55e;
-      font-size: 0.72rem;
-      font-weight: 800;
-      padding: 3px 8px;
-      border-radius: 4px;
-      letter-spacing: 0.05em;
-    }
-    .intensity-badge {
-      font-size: 0.65rem;
-      font-weight: 800;
-      padding: 2px 6px;
-      border-radius: 4px;
-    }
-    .intensity-low { background: #3b82f6; color: #fff; }
-    .intensity-medium { background: #06b6d4; color: #000; }
-    .intensity-high { background: #f59e0b; color: #000; }
-    .intensity-extreme { background: #ef4444; color: #fff; }
-
-    .class-title {
-      font-size: 1.1rem;
-      line-height: 1.3;
-    }
-    .class-desc {
-      font-size: 0.8rem;
-      color: #94a3b8;
-      line-height: 1.4;
-    }
-
-    .class-details {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      background: #131b2e;
-      border-radius: 10px;
-      padding: 12px;
-      font-size: 0.82rem;
-    }
-    .cd-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .cd-row .icon {
-      font-size: 0.9rem;
-    }
-
-    .cap-bar-wrapper {
-      height: 6px;
-      background: #131b2e;
-      border-radius: 3px;
-      overflow: hidden;
-    }
-    .cap-fill {
-      height: 100%;
-      background: #22c55e;
-      border-radius: 3px;
-      transition: width 0.3s;
-    }
-    .cap-fill.full {
-      background: #ef4444;
-    }
-
-    .class-card-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-top: auto;
-      padding-top: 6px;
-    }
-    .status-pill {
-      font-size: 0.72rem;
-      font-weight: 700;
-      color: #22c55e;
-    }
-    .status-pill.full {
-      color: #ef4444;
-    }
-
-    .no-classes {
-      grid-column: 1 / -1;
-      text-align: center;
-      padding: 60px 20px;
-      background: #0b1326;
-      border-radius: 12px;
-      color: #64748b;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
-    }
-
-    .form-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(2, 1fr);
       gap: 14px;
+    }
+    .gp-col-span-2 { grid-column: span 2; }
+    @media (max-width: 640px) {
+      .gp-modal-form-grid { grid-template-columns: 1fr; }
+      .gp-col-span-2 { grid-column: span 1; }
     }
   `]
 })
-export class ScheduleManagementComponent {
-  gymData = inject(GymDataService);
-  toast = inject(ToastService);
+export class ScheduleManagementComponent implements OnInit {
+  private readonly gymApi = inject(GymApiService);
+  readonly i18n = inject(I18nService);
+  private readonly toast = inject(ToastService);
 
-  days = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật'];
-  selectedDay = signal<string>('Thứ Hai');
-  showAddModal = signal(false);
+  schedules = signal<ScheduleDto[]>([]);
+  rooms = signal<RoomDto[]>([]);
+  trainers = signal<TrainerDto[]>([]);
+  loading = signal(true);
+  error = signal<string | null>(null);
+  submitting = signal(false);
 
-  newClassForm = {
+  page = signal(0);
+  readonly size = 10;
+  totalElements = signal(0);
+  totalPages = signal(0);
+
+  keyword = '';
+  roomFilter: number | null = null;
+  trainerFilter: number | null = null;
+  statusFilter: ScheduleStatus | '' = '';
+
+  modalOpen = signal(false);
+  editingSchedule = signal<ScheduleDto | null>(null);
+  modalErrorKey = signal<string | null>(null);
+  modalError = signal<string | null>(null);
+
+  cancelDialogOpen = signal(false);
+  cancellingSchedule = signal<ScheduleDto | null>(null);
+
+  form: {
+    title: string;
+    category: string;
+    intensity: ScheduleIntensity;
+    roomId: number | null;
+    trainerId: number | null;
+    startTime: string;
+    endTime: string;
+    capacity: number;
+    description: string;
+  } = {
     title: '',
-    category: 'HIIT' as WorkoutClass['category'],
-    roomId: 'ROM-03',
-    trainerId: 'TRN-01',
-    dayOfWeek: 'Thứ Hai',
-    startTime: '18:00',
-    endTime: '19:00',
-    maxParticipants: 16,
-    intensity: 'HIGH' as WorkoutClass['intensity'],
+    category: '',
+    intensity: 'MEDIUM',
+    roomId: null,
+    trainerId: null,
+    startTime: '',
+    endTime: '',
+    capacity: 20,
     description: ''
   };
 
-  classesForDay() {
-    return this.gymData.classes().filter(c => c.dayOfWeek === this.selectedDay());
+  ngOnInit(): void {
+    this.loadSchedules();
+    this.gymApi.getRooms({ page: 0, size: 100 }).subscribe({
+      next: (res) => this.rooms.set(res.content || [])
+    });
+    this.gymApi.getTrainers({ page: 0, size: 100 }).subscribe({
+      next: (res) => this.trainers.set(res.content || [])
+    });
   }
 
-  openAddModal() {
-    this.newClassForm.dayOfWeek = this.selectedDay();
-    this.showAddModal.set(true);
+  loadSchedules(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getSchedules({
+        keyword: this.keyword.trim() || undefined,
+        roomId: this.roomFilter ?? undefined,
+        trainerId: this.trainerFilter ?? undefined,
+        status: this.statusFilter || undefined,
+        page: this.page(),
+        size: this.size,
+        sortBy: 'startTime',
+        sortDir: 'desc'
+      })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.schedules.set(res.content || []);
+          this.totalElements.set(res.totalElements || 0);
+          this.totalPages.set(res.totalPages || 0);
+        },
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('schedule.errorFallback'))
+      });
   }
 
-  saveNewClass() {
-    if (!this.newClassForm.title) {
-      this.toast.warning('Thiếu thông tin', 'Vui lòng nhập tên lớp học!');
+  search(): void {
+    this.page.set(0);
+    this.loadSchedules();
+  }
+
+  onPageChange(p: number): void {
+    this.page.set(p);
+    this.loadSchedules();
+  }
+
+  openCreateModal(): void {
+    this.editingSchedule.set(null);
+    this.modalErrorKey.set(null);
+    this.modalError.set(null);
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    tomorrow.setMinutes(0, 0, 0);
+    const start = this.toInputLocal(tomorrow);
+    const end = this.toInputLocal(new Date(tomorrow.getTime() + 60 * 60 * 1000));
+    this.form = {
+      title: '',
+      category: 'Group-X',
+      intensity: 'MEDIUM',
+      roomId: this.rooms()[0]?.id ?? null,
+      trainerId: null,
+      startTime: start,
+      endTime: end,
+      capacity: 20,
+      description: ''
+    };
+    this.modalOpen.set(true);
+  }
+
+  openEditModal(s: ScheduleDto): void {
+    this.editingSchedule.set(s);
+    this.modalErrorKey.set(null);
+    this.modalError.set(null);
+    this.form = {
+      title: s.title,
+      category: s.category || '',
+      intensity: s.intensity || 'MEDIUM',
+      roomId: s.roomId,
+      trainerId: s.trainerId,
+      startTime: s.startTime.slice(0, 16),
+      endTime: s.endTime.slice(0, 16),
+      capacity: s.capacity,
+      description: s.description || ''
+    };
+    this.modalOpen.set(true);
+  }
+
+  closeModal(): void {
+    if (!this.submitting()) this.modalOpen.set(false);
+  }
+
+  displayModalError(): string | null {
+    const key = this.modalErrorKey();
+    return key ? this.i18n.t(key) : this.modalError();
+  }
+
+  saveSchedule(): void {
+    this.modalErrorKey.set(null);
+    this.modalError.set(null);
+    if (!this.form.title.trim() || !this.form.roomId || !this.form.startTime || !this.form.endTime) {
+      this.modalErrorKey.set('validation.scheduleFieldsRequired');
       return;
     }
 
-    const trainer = this.gymData.trainers().find(t => t.id === this.newClassForm.trainerId);
-    const room = this.gymData.rooms().find(r => r.id === this.newClassForm.roomId);
+    const startTime = this.form.startTime.length === 16 ? `${this.form.startTime}:00` : this.form.startTime;
+    const endTime = this.form.endTime.length === 16 ? `${this.form.endTime}:00` : this.form.endTime;
 
-    this.gymData.addClass({
-      title: this.newClassForm.title,
-      category: this.newClassForm.category,
-      roomId: this.newClassForm.roomId,
-      roomName: room?.name || 'Studio Group-X',
-      trainerId: this.newClassForm.trainerId,
-      trainerName: trainer?.fullName || 'HLV Apex',
-      dayOfWeek: this.newClassForm.dayOfWeek,
-      startTime: this.newClassForm.startTime,
-      endTime: this.newClassForm.endTime,
-      maxParticipants: this.newClassForm.maxParticipants,
-      currentParticipants: 0,
-      intensity: this.newClassForm.intensity,
-      status: 'UPCOMING',
-      description: this.newClassForm.description || 'Lớp học nâng cao thể lực và sức bền.'
+    this.submitting.set(true);
+    const editing = this.editingSchedule();
+    const payload = {
+      title: this.form.title.trim(),
+      category: this.form.category.trim() || undefined,
+      intensity: this.form.intensity,
+      roomId: this.form.roomId,
+      trainerId: this.form.trainerId,
+      startTime,
+      endTime,
+      capacity: Number(this.form.capacity),
+      description: this.form.description.trim() || undefined
+    };
+
+    const obs = editing
+      ? this.gymApi.updateSchedule(editing.id, payload)
+      : this.gymApi.createSchedule(payload);
+
+    obs.pipe(finalize(() => this.submitting.set(false))).subscribe({
+      next: () => {
+        this.modalOpen.set(false);
+        this.toast.success(this.i18n.t(editing ? 'schedule.toastUpdated' : 'schedule.toastCreated'));
+        this.loadSchedules();
+      },
+      error: (err) => {
+        if (err?.error?.message) {
+          this.modalError.set(err.error.message);
+        } else {
+          this.modalErrorKey.set('schedule.conflictFallbackError');
+        }
+      }
     });
-
-    this.toast.success('Thành công', `Đã thêm lớp ${this.newClassForm.title} vào ${this.newClassForm.dayOfWeek}!`);
-    this.showAddModal.set(false);
   }
 
-  deleteClass(id: string) {
-    if (confirm('Bạn có chắc chắn muốn hủy ca lớp học này?')) {
-      this.gymData.deleteClass(id);
-      this.toast.info('Đã xóa', 'Lớp học đã được xóa khỏi thời khóa biểu.');
-    }
+  askCancel(s: ScheduleDto): void {
+    this.cancellingSchedule.set(s);
+    this.cancelDialogOpen.set(true);
+  }
+
+  confirmCancel(): void {
+    const target = this.cancellingSchedule();
+    if (!target) return;
+    this.submitting.set(true);
+    this.gymApi
+      .cancelSchedule(target.id)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.cancelDialogOpen.set(false);
+          this.toast.success(this.i18n.t('schedule.toastCancelled'));
+          this.loadSchedules();
+        },
+        error: (err) => this.toast.error(this.i18n.t('notification.cancelFailed'), err?.error?.message || this.i18n.t('notification.cancelFailed'))
+      });
+  }
+
+  statusLabel(s: ScheduleStatus): string {
+    if (s === 'SCHEDULED') return this.i18n.t('schedule.statusScheduled');
+    if (s === 'COMPLETED') return this.i18n.t('schedule.statusCompleted');
+    return this.i18n.t('schedule.statusCancelled');
+  }
+
+  statusClass(s: ScheduleStatus): string {
+    if (s === 'SCHEDULED') return 'gp-badge-info';
+    if (s === 'COMPLETED') return 'gp-badge-success';
+    return 'gp-badge-danger';
+  }
+
+  formatDate(iso: string): string {
+    return this.i18n.formatDate(iso);
+  }
+
+  formatTime(iso: string): string {
+    return this.i18n.formatTime(iso);
+  }
+
+  private toInputLocal(d: Date): string {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 }

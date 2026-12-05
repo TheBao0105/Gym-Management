@@ -1,328 +1,431 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, input, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterModule } from '@angular/router';
+import { RouterLink, RouterLinkActive } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
+import { I18nService } from '../../../core/services/i18n.service';
+import { GpIconComponent, GpIconName } from '../icon/gp-icon.component';
+import { TranslatePipe } from '../../pipes/translate.pipe';
 
 interface NavItem {
-  label: string;
+  labelKey: string;
   route: string;
-  icon: string;
-  badge?: string;
+  icon: GpIconName;
   adminOnly?: boolean;
-  staffOrAdmin?: boolean;
-  memberOnly?: boolean;
+}
+
+interface NavGroup {
+  titleKey?: string;
+  items: NavItem[];
 }
 
 @Component({
   selector: 'app-sidebar',
   standalone: true,
-  imports: [CommonModule, RouterModule],
+  imports: [CommonModule, RouterLink, RouterLinkActive, GpIconComponent, TranslatePipe],
   template: `
-    <aside class="apex-sidebar">
+    <div
+      class="gp-sidebar-backdrop"
+      *ngIf="mobileOpen()"
+      (click)="closeMobile.emit()"
+    ></div>
+
+    <aside
+      class="gp-sidebar"
+      [class.mobile-open]="mobileOpen()"
+    >
       <!-- Brand Logo -->
-      <div class="sidebar-brand">
-        <div class="brand-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <path d="M6 5v14M18 5v14M2 9v6M22 9v6M6 12h12" />
-          </svg>
-        </div>
-        <div class="brand-info">
-          <span class="brand-name">APEX GYM</span>
-          <span class="brand-sub">ATHLETICS OS</span>
-        </div>
+      <div class="gp-sidebar-brand">
+        <a
+          [routerLink]="auth.isMember() ? '/portal/dashboard' : '/admin/dashboard'"
+          class="gp-brand-link"
+          (click)="closeMobile.emit()"
+        >
+          <span class="gp-brand-icon" aria-hidden="true">
+            <app-gp-icon name="dumbbell" [size]="20" [strokeWidth]="2.2"></app-gp-icon>
+          </span>
+          <span class="gp-brand-text-wrap">
+            <span class="gp-brand-name">GymPro</span>
+            <span class="gp-staff-sub">
+              {{ (auth.isMember() ? 'navigation.brandMember' : 'navigation.brandAdmin') | t }}
+            </span>
+          </span>
+        </a>
+        <button
+          type="button"
+          class="gp-drawer-close"
+          (click)="closeMobile.emit()"
+          [attr.aria-label]="'navigation.closeMenu' | t"
+        >
+          <app-gp-icon name="close" [size]="18"></app-gp-icon>
+        </button>
       </div>
 
-      <!-- Navigation Links -->
-      <nav class="sidebar-nav">
-        <!-- ADMIN / STAFF NAVIGATION -->
-        <ng-container *ngIf="auth.isAdmin() || auth.isStaff()">
-          <div class="nav-section-title">VẬN HÀNH & GIÁM SÁT</div>
-          
-          <a routerLink="/admin/dashboard" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">📊</span>
-            <span>Tổng quan Vận hành</span>
-          </a>
-
-          <a routerLink="/admin/qr-checkin" routerLinkActive="active" class="nav-item highlight-checkin">
-            <span class="nav-icon">📷</span>
-            <span>Trạm Quét Mã QR Check-in</span>
-            <span class="nav-badge live">LIVE</span>
-          </a>
-
-          <div class="nav-section-title">NGHIỆP VỤ PHÒNG TẬP</div>
-
-          <a routerLink="/admin/members" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">👥</span>
-            <span>Quản lý Hội viên</span>
-          </a>
-
-          <a routerLink="/admin/bookings" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">📝</span>
-            <span>Quản lý Đặt lịch</span>
-          </a>
-
-          <a routerLink="/admin/schedule" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">📅</span>
-            <span>Quản lý Lịch tập</span>
-          </a>
-
-          <a routerLink="/admin/trainers" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">🏋️</span>
-            <span>Quản lý Huấn luyện viên</span>
-          </a>
-
-          <a routerLink="/admin/rooms" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">🏢</span>
-            <span>Quản lý Phòng tập</span>
-          </a>
-
-          <a routerLink="/admin/packages" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">🏷️</span>
-            <span>Quản lý Gói tập</span>
-          </a>
-
-          <a routerLink="/admin/payments" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">💳</span>
-            <span>Quản lý Thanh toán</span>
-          </a>
-
-          <!-- ADMIN ONLY SECTION -->
-          <ng-container *ngIf="auth.isAdmin()">
-            <div class="nav-section-title">QUẢN TRỊ CAO CẤP (ADMIN)</div>
-
-            <a routerLink="/admin/accounts" routerLinkActive="active" class="nav-item">
-              <span class="nav-icon">🔐</span>
-              <span>Quản lý Tài khoản</span>
-            </a>
-
-            <a routerLink="/admin/staff" routerLinkActive="active" class="nav-item">
-              <span class="nav-icon">👔</span>
-              <span>Quản lý Nhân viên</span>
-            </a>
-
-            <a routerLink="/admin/reports" routerLinkActive="active" class="nav-item">
-              <span class="nav-icon">📈</span>
-              <span>Thống kê & Báo cáo</span>
+      <!-- Admin / Employee Navigation -->
+      <nav class="gp-nav" *ngIf="!auth.isMember()" [attr.aria-label]="'navigation.adminNavAria' | t">
+        <div class="gp-nav-group" *ngFor="let group of staffNavGroups">
+          <div class="gp-nav-group-title" *ngIf="group.titleKey && hasVisibleItems(group)">
+            {{ group.titleKey | t }}
+          </div>
+          <ng-container *ngFor="let item of group.items">
+            <a
+              *ngIf="!item.adminOnly || auth.isAdmin()"
+              [routerLink]="item.route"
+              routerLinkActive="active"
+              class="gp-nav-item"
+              (click)="closeMobile.emit()"
+            >
+              <app-gp-icon [name]="item.icon" [size]="18" class="gp-nav-icon"></app-gp-icon>
+              <span>{{ item.labelKey | t }}</span>
             </a>
           </ng-container>
-        </ng-container>
-
-        <!-- MEMBER NAVIGATION -->
-        <ng-container *ngIf="auth.isMember()">
-          <div class="nav-section-title">HỘI VIÊN PORTAL</div>
-
-          <a routerLink="/portal/dashboard" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">⚡</span>
-            <span>Tổng quan Cá nhân</span>
-          </a>
-
-          <a routerLink="/portal/my-qr" routerLinkActive="active" class="nav-item highlight-checkin">
-            <span class="nav-icon">🪪</span>
-            <span>Thẻ & Mã QR Check-in</span>
-          </a>
-
-          <div class="nav-section-title">LỊCH TRÌNH & ĐẶT CHỖ</div>
-
-          <a routerLink="/portal/booking" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">🗓️</span>
-            <span>Đặt Lịch Tập (Lớp & PT)</span>
-          </a>
-
-          <a routerLink="/portal/history" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">📖</span>
-            <span>Xem Lịch Sử Tập</span>
-          </a>
-
-          <div class="nav-section-title">THANH TOÁN & GÓI TẬP</div>
-
-          <a routerLink="/portal/payment" routerLinkActive="active" class="nav-item">
-            <span class="nav-icon">💸</span>
-            <span>Thanh Toán Trực Tuyến</span>
-            <span class="nav-badge vietqr">VietQR</span>
-          </a>
-        </ng-container>
-
-        <!-- GENERAL / ASSISTANT SECTION -->
-        <div class="nav-section-title">TRỢ LÝ THÔNG MINH</div>
-        <a routerLink="/ai-coach" routerLinkActive="active" class="nav-item ai-item">
-          <span class="nav-icon">🤖</span>
-          <span>Chatbot AI Tư Vấn</span>
-          <span class="nav-badge ai">AI Coach</span>
-        </a>
+        </div>
       </nav>
 
-      <!-- Sidebar Footer -->
-      <div class="sidebar-footer">
-        <div class="club-chip">
-          <span class="chip-dot"></span>
-          <span>Hệ thống Apex OS 2026.1</span>
+      <!-- Member Navigation -->
+      <nav class="gp-nav" *ngIf="auth.isMember()" [attr.aria-label]="'navigation.memberNavAria' | t">
+        <div class="gp-nav-group">
+          <div class="gp-nav-group-title">{{ 'navigation.groupPortal' | t }}</div>
+          <a
+            *ngFor="let item of memberNavItems"
+            [routerLink]="item.route"
+            routerLinkActive="active"
+            class="gp-nav-item"
+            (click)="closeMobile.emit()"
+          >
+            <app-gp-icon [name]="item.icon" [size]="18" class="gp-nav-icon"></app-gp-icon>
+            <span>{{ item.labelKey | t }}</span>
+          </a>
         </div>
+      </nav>
+
+      <!-- User Footer Card -->
+      <div class="gp-sidebar-footer">
+        <div class="gp-user-mini">
+          <div class="gp-user-avatar">{{ userInitials() }}</div>
+          <div class="gp-user-meta">
+            <div class="gp-user-name">{{ auth.currentUser()?.fullName || ('common.roles.userFallback' | t) }}</div>
+            <div class="gp-user-role">{{ roleLabel() }}</div>
+          </div>
+        </div>
+        <button type="button" class="gp-logout-btn" (click)="auth.logout()" [attr.title]="'navigation.logout' | t">
+          <app-gp-icon name="logout" [size]="15"></app-gp-icon>
+          <span>{{ 'navigation.logout' | t }}</span>
+        </button>
       </div>
     </aside>
   `,
   styles: [`
-    .apex-sidebar {
-      width: 260px;
-      background-color: #0b1326;
-      border-right: 1px solid rgba(255, 255, 255, 0.08);
-      display: flex;
-      flex-direction: column;
-      padding: 24px 16px;
+    .gp-sidebar-backdrop {
+      display: none;
+    }
+
+    .gp-sidebar {
+      width: 256px;
       flex-shrink: 0;
       height: 100vh;
       position: sticky;
       top: 0;
-      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      background: var(--gp-primary-dark);
+      color: #c8daf2;
+      border-right: 1px solid rgba(255, 255, 255, 0.06);
+      z-index: 40;
+      user-select: none;
     }
 
-    .sidebar-brand {
+    .gp-sidebar-brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 72px;
+      padding: 0 20px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .gp-brand-link {
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-bottom: 24px;
-      padding-left: 8px;
+      text-decoration: none;
+      color: inherit;
     }
-    .brand-icon {
+
+    .gp-brand-icon {
       width: 38px;
       height: 38px;
-      border-radius: 10px;
-      background: linear-gradient(135deg, #16a34a 0%, #22c55e 100%);
-      color: #060e20;
-      display: flex;
+      border-radius: 11px;
+      background: var(--gp-primary);
+      color: #ffffff;
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 4px 12px rgba(34, 197, 94, 0.3);
-    }
-    .brand-icon svg {
-      width: 22px;
-      height: 22px;
-    }
-    .brand-name {
-      font-weight: 800;
-      font-size: 1.15rem;
-      letter-spacing: 0.04em;
-      display: block;
-      color: #f1f5f9;
-    }
-    .brand-sub {
-      font-size: 0.65rem;
-      color: #22c55e;
-      letter-spacing: 0.12em;
-      font-weight: 700;
-      display: block;
+      flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(22, 133, 232, 0.35);
     }
 
-    .sidebar-nav {
+    .gp-brand-text-wrap {
       display: flex;
       flex-direction: column;
-      gap: 4px;
-      flex: 1;
+      gap: 2px;
     }
 
-    .nav-section-title {
-      font-size: 0.65rem;
-      font-weight: 800;
-      color: #64748b;
+    .gp-brand-name {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+      line-height: 1.15;
+    }
+
+    .gp-staff-sub {
+      font-size: 11.5px;
+      color: #82a3cc;
+      font-weight: 500;
+    }
+
+    .gp-drawer-close {
+      display: none;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      color: #c8daf2;
+      width: 32px;
+      height: 32px;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .gp-nav {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .gp-nav::-webkit-scrollbar {
+      width: 5px;
+    }
+    .gp-nav::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 4px;
+    }
+
+    .gp-nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .gp-nav-group-title {
+      font-size: 10.5px;
+      font-weight: 700;
       letter-spacing: 0.08em;
-      padding: 12px 12px 6px 12px;
+      color: #6d8fb8;
+      padding: 2px 12px 6px;
       text-transform: uppercase;
     }
 
-    .nav-item {
+    .gp-nav-item {
       display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 10px 14px;
+      gap: 11px;
+      height: 40px;
+      padding: 0 12px;
       border-radius: 10px;
-      color: #94a3b8;
-      text-decoration: none;
-      font-size: 0.88rem;
+      font-size: 13.5px;
       font-weight: 500;
-      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-      position: relative;
+      color: #bfd3ee;
+      text-decoration: none;
+      transition: background var(--gp-transition), color var(--gp-transition);
     }
-    .nav-item:hover {
-      color: #f1f5f9;
-      background: rgba(255, 255, 255, 0.04);
-      transform: translateX(2px);
+
+    .gp-nav-item:hover {
+      background: rgba(255, 255, 255, 0.07);
+      color: #ffffff;
     }
-    .nav-item.active {
-      color: #22c55e;
-      background: rgba(34, 197, 94, 0.12);
+
+    .gp-nav-item.active {
+      background: var(--gp-primary);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: 0 4px 14px rgba(22, 133, 232, 0.32);
+    }
+
+    .gp-nav-icon {
+      opacity: 0.88;
+      transition: opacity var(--gp-transition);
+    }
+
+    .gp-nav-item:hover .gp-nav-icon,
+    .gp-nav-item.active .gp-nav-icon {
+      opacity: 1;
+    }
+
+    .gp-sidebar-footer {
+      padding: 14px 16px 16px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .gp-user-mini {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .gp-user-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: rgba(85, 182, 245, 0.2);
+      border: 1px solid rgba(85, 182, 245, 0.38);
+      color: #ffffff;
+      font-size: 12px;
       font-weight: 700;
-      border-left: 3px solid #22c55e;
-    }
-    .nav-icon {
-      font-size: 1rem;
-      width: 20px;
       display: flex;
       align-items: center;
       justify-content: center;
+      flex-shrink: 0;
     }
 
-    .highlight-checkin {
-      border: 1px dashed rgba(34, 197, 94, 0.3);
-      background: rgba(34, 197, 94, 0.05);
-    }
-    .highlight-checkin:hover {
-      border-color: #22c55e;
-      background: rgba(34, 197, 94, 0.1);
+    .gp-user-meta {
+      min-width: 0;
+      flex: 1;
     }
 
-    .ai-item {
-      background: linear-gradient(90deg, rgba(168, 85, 247, 0.08) 0%, transparent 100%);
-      border: 1px solid rgba(168, 85, 247, 0.2);
-    }
-    .ai-item.active {
-      color: #a855f7;
-      border-color: #a855f7;
-      border-left: 3px solid #a855f7;
-      background: rgba(168, 85, 247, 0.15);
+    .gp-user-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
-    .nav-badge {
-      margin-left: auto;
-      font-size: 0.65rem;
-      font-weight: 800;
-      padding: 2px 6px;
-      border-radius: 4px;
-      letter-spacing: 0.04em;
-    }
-    .nav-badge.live {
-      background: #22c55e;
-      color: #060e20;
-    }
-    .nav-badge.vietqr {
-      background: #3b82f6;
-      color: #fff;
-    }
-    .nav-badge.ai {
-      background: #a855f7;
-      color: #fff;
+    .gp-user-role {
+      font-size: 11.5px;
+      color: #82a3cc;
     }
 
-    .sidebar-footer {
-      padding-top: 16px;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-    }
-    .club-chip {
-      display: flex;
+    .gp-logout-btn {
+      width: 100%;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
       align-items: center;
-      gap: 8px;
-      font-size: 0.72rem;
-      color: #64748b;
-      padding: 6px 10px;
-      background: #131b2e;
-      border-radius: 6px;
+      justify-content: center;
+      gap: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: #d6e4f7;
+      transition: all var(--gp-transition);
     }
-    .chip-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: #22c55e;
+
+    .gp-logout-btn:hover {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+    }
+
+    @media (max-width: 1024px) {
+      .gp-sidebar-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(11, 40, 82, 0.48);
+        backdrop-filter: blur(2px);
+        z-index: 45;
+      }
+
+      .gp-sidebar {
+        position: fixed;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        z-index: 50;
+        transform: translateX(-100%);
+        transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+
+      .gp-sidebar.mobile-open {
+        transform: translateX(0);
+      }
+
+      .gp-drawer-close {
+        display: inline-flex;
+      }
     }
   `]
 })
 export class SidebarComponent {
-  auth = inject(AuthService);
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+
+  mobileOpen = input<boolean>(false);
+  closeMobile = output<void>();
+
+  readonly staffNavGroups: NavGroup[] = [
+    {
+      titleKey: 'navigation.groupMain',
+      items: [
+        { labelKey: 'navigation.overview', route: '/admin/dashboard', icon: 'overview' },
+        { labelKey: 'navigation.members', route: '/admin/members', icon: 'users' },
+        { labelKey: 'navigation.employees', route: '/admin/staff', icon: 'employees', adminOnly: true },
+        { labelKey: 'navigation.trainers', route: '/admin/trainers', icon: 'dumbbell' },
+        { labelKey: 'navigation.packages', route: '/admin/packages', icon: 'package' },
+        { labelKey: 'navigation.memberships', route: '/admin/memberships', icon: 'membership' },
+        { labelKey: 'navigation.payments', route: '/admin/payments', icon: 'payments' },
+        { labelKey: 'navigation.analytics', route: '/admin/reports', icon: 'analytics', adminOnly: true },
+        { labelKey: 'navigation.settings', route: '/admin/accounts', icon: 'settings', adminOnly: true }
+      ]
+    },
+    {
+      titleKey: 'navigation.groupOperations',
+      items: [
+        { labelKey: 'navigation.schedules', route: '/admin/schedule', icon: 'calendar' },
+        { labelKey: 'navigation.bookings', route: '/admin/bookings', icon: 'bookings' },
+        { labelKey: 'navigation.qrCheckin', route: '/admin/qr-checkin', icon: 'qr' },
+        { labelKey: 'navigation.rooms', route: '/admin/rooms', icon: 'rooms' },
+        { labelKey: 'navigation.aiCoach', route: '/ai-coach', icon: 'sparkles' }
+      ]
+    }
+  ];
+
+  readonly memberNavItems: NavItem[] = [
+    { labelKey: 'navigation.portalHome', route: '/portal/dashboard', icon: 'home' },
+    { labelKey: 'navigation.portalPayment', route: '/portal/payment', icon: 'payments' },
+    { labelKey: 'navigation.portalBooking', route: '/portal/booking', icon: 'calendar' },
+    { labelKey: 'navigation.portalHistory', route: '/portal/history', icon: 'history' },
+    { labelKey: 'navigation.portalMyQr', route: '/portal/my-qr', icon: 'qr' },
+    { labelKey: 'navigation.aiCoach', route: '/ai-coach', icon: 'sparkles' },
+    { labelKey: 'navigation.portalProfile', route: '/portal/profile', icon: 'user' }
+  ];
+
+  hasVisibleItems(group: NavGroup): boolean {
+    return group.items.some((i) => !i.adminOnly || this.auth.isAdmin());
+  }
+
+  userInitials(): string {
+    const name = this.auth.currentUser()?.fullName || 'GP';
+    const parts = name.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+
+  roleLabel(): string {
+    const role = this.auth.userRole();
+    if (role === 'ADMIN') return this.i18n.t('common.roles.ADMIN');
+    if (role === 'EMPLOYEE') return this.i18n.t('common.roles.staffOps');
+    return this.i18n.t('common.roles.gymMember');
+  }
 }

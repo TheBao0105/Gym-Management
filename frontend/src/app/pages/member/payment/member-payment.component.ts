@@ -1,552 +1,573 @@
-import { Component, inject, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { RouterModule, Router } from '@angular/router';
-import { GymDataService } from '../../../core/services/gym-data.service';
-import { AuthService } from '../../../core/services/auth.service';
+import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
+import { CommonModule, isPlatformBrowser } from '@angular/common';
+import { GymApiService } from '../../../core/services/gym-api.service';
 import { ToastService } from '../../../core/services/toast.service';
-import { GymPackage, Invoice } from '../../../core/models/gym.model';
+import {
+  MembershipDto,
+  PackageDto,
+  PaymentDto,
+  PaymentMethod,
+  PaymentStatus
+} from '../../../core/models/api.models';
+import { forkJoin, finalize } from 'rxjs';
 
 @Component({
   selector: 'app-member-payment',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [CommonModule],
   template: `
-    <div class="online-payment-page">
-      <div class="page-header">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Cổng Thanh Toán Trực Tuyến & Gia Hạn Gói</h2>
-          <p class="subtitle">Thanh toán an toàn qua chuẩn VietQR NAPAS 24/7, Cổng VNPay và Ví điện tử MoMo</p>
-        </div>
-        <div class="secure-badge">
-          <span>🔒 BẢO MẬT SSL 256-BIT • LIÊN KẾT BANKING API</span>
+          <h1 class="gp-page-title">Gói tập & Thanh toán</h1>
+          <p class="gp-page-subtitle">Quản lý gói tập hiện tại, đăng ký gói mới hoặc gia hạn bằng VietQR</p>
         </div>
       </div>
 
-      <!-- MAIN PAYMENT WORKFLOW -->
-      <div class="payment-grid" *ngIf="!isSuccess()">
-        <!-- LEFT: PACKAGE SELECTION -->
-        <div class="panel">
-          <div class="panel-header">
-            <h3>1. Chọn Gói Tập Hoặc Dịch Vụ Gia Hạn</h3>
-            <span class="badge badge-success">ƯU ĐÃI THÁNG NÀY</span>
-          </div>
+      <!-- Loading -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>Đang tải thông tin gói tập & thanh toán...</h3>
+      </div>
 
-          <div class="packages-list">
-            <div 
-              *ngFor="let p of gymData.packages()" 
-              class="pkg-select-card"
-              [class.selected]="selectedPackageId() === p.id"
-              (click)="selectedPackageId.set(p.id)"
-            >
-              <div class="select-radio">
-                <input type="radio" [checked]="selectedPackageId() === p.id" name="pkgOption" />
-              </div>
-              <div class="pkg-info">
-                <strong>{{ p.name }} ({{ p.durationMonths }} Tháng)</strong>
-                <p>{{ p.description }}</p>
-                <div class="pkg-perks">
-                  <span *ngIf="p.ptSessionsIncluded > 0">✓ Tặng {{ p.ptSessionsIncluded }} buổi PT</span>
-                  <span *ngIf="p.allowSauna">✓ Sauna thảo dược</span>
-                </div>
-              </div>
-              <div class="pkg-price">
-                <strong class="font-mono text-primary">{{ p.price | number }} đ</strong>
-                <small *ngIf="p.originalPrice" class="orig font-mono">{{ p.originalPrice | number }} đ</small>
-              </div>
-            </div>
-          </div>
+      <!-- Error -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>Không thể tải dữ liệu</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadAll()">Thử lại</button>
+      </div>
 
-          <!-- PROMO CODE BOX -->
-          <div class="promo-box">
-            <label class="form-label">Mã giảm giá / Khuyến mãi (Voucher):</label>
-            <div class="promo-input-row">
-              <input type="text" [(ngModel)]="voucherCode" placeholder="Nhập APEX2026 (-500k)..." class="form-control" />
-              <button class="btn btn-secondary" (click)="applyVoucher()">Áp dụng</button>
+      <ng-container *ngIf="!loading() && !error()">
+        <!-- Pending Membership Banner -->
+        <div class="gp-alert gp-alert-warning" *ngIf="pendingMembership() as pend" style="margin-bottom: 18px;">
+          <div style="flex:1;">
+            <strong>Bạn có đơn đăng ký đang chờ thanh toán:</strong>
+            {{ pend.packageName }} ({{ pend.priceAtPurchase | number:'1.0-0' }} đ).
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" [disabled]="creatingQr()" (click)="payMembershipQr(pend)">
+            {{ creatingQr() ? 'Đang tạo QR...' : 'Thanh toán VietQR ngay' }}
+          </button>
+        </div>
+
+        <!-- Active Membership Card -->
+        <div class="gp-card gp-card-pad" style="margin-bottom: 20px;" *ngIf="activeMembership() as act">
+          <div class="gp-active-ms-row">
+            <div>
+              <span class="gp-badge gp-badge-success">Gói đang hiệu lực</span>
+              <h2 style="font-size:1.25rem;font-weight:700;color:var(--gp-heading);margin-top:8px;">
+                {{ act.packageName }}
+              </h2>
+              <p class="gp-ms-dates tabular-nums">
+                Từ {{ act.startDate }} đến <strong>{{ act.endDate }}</strong> · Giá {{ act.priceAtPurchase | number:'1.0-0' }} đ
+              </p>
             </div>
-            <small *ngIf="discount() > 0" class="text-primary font-mono">
-              ✓ Đã áp dụng mã APEX2026: Giảm ngay 500.000 VNĐ
-            </small>
+            <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="renewActive(act)">
+              Gia hạn thêm {{ act.durationDays }} ngày
+            </button>
           </div>
         </div>
 
-        <!-- RIGHT: PAYMENT GATEWAY & VIETQR SCANNER -->
-        <div class="panel payment-gateway-panel">
-          <div class="panel-header">
-            <h3>2. Phương Thức Thanh Toán Trực Tuyến</h3>
-            <span class="font-mono text-amber">⏳ Hết hạn sau: {{ countdownText() }}</span>
-          </div>
-
-          <!-- Method Tabs -->
-          <div class="gateway-tabs">
-            <button [class.active]="selectedMethod() === 'VIETQR'" (click)="selectedMethod.set('VIETQR')">
-              ⚡ VietQR 24/7
-            </button>
-            <button [class.active]="selectedMethod() === 'VNPAY'" (click)="selectedMethod.set('VNPAY')">
-              💳 Cổng VNPay
-            </button>
-            <button [class.active]="selectedMethod() === 'MOMO'" (click)="selectedMethod.set('MOMO')">
-              📱 Ví MoMo
-            </button>
-          </div>
-
-          <!-- VIETQR DISPLAY -->
-          <div class="vietqr-box" *ngIf="selectedMethod() === 'VIETQR'">
-            <div class="qr-container">
-              <img 
-                [src]="vietQrUrl()" 
-                alt="Mã VietQR" 
-                class="vietqr-canvas"
-              />
-              <span class="qr-scan-hint">Mở app Ngân hàng bất kỳ để quét mã NAPAS 24/7</span>
+        <!-- Package Catalog (ME-02) -->
+        <h2 class="gp-section-heading">Bảng giá gói tập GymPro</h2>
+        <div class="gp-pkg-grid" style="margin-bottom: 24px;">
+          <div class="gp-card gp-pkg-card" *ngFor="let p of packages()" [class.is-popular]="p.popular">
+            <div class="gp-pkg-head">
+              <span class="gp-badge gp-badge-neutral">{{ p.category || 'STANDARD' }}</span>
+              <span class="gp-badge gp-badge-info" *ngIf="p.popular">Phổ biến nhất</span>
             </div>
 
-            <!-- Transfer Details -->
-            <div class="transfer-info-card">
-              <div class="t-row">
-                <span>Ngân hàng thụ hưởng:</span>
-                <strong>VietinBank (ICB)</strong>
+            <h3 class="gp-pkg-name">{{ p.name }}</h3>
+            <div class="gp-pkg-price tabular-nums">
+              <strong>{{ p.price | number:'1.0-0' }} đ</strong>
+              <span *ngIf="p.originalPrice" class="gp-pkg-orig">{{ p.originalPrice | number:'1.0-0' }} đ</span>
+              <span class="gp-pkg-dur">/ {{ p.durationDays }} ngày</span>
+            </div>
+
+            <p class="gp-pkg-desc" *ngIf="p.description">{{ p.description }}</p>
+
+            <ul class="gp-pkg-benefits">
+              <li *ngFor="let b of p.benefits">✓ {{ b }}</li>
+              <li *ngIf="p.ptSessionsIncluded > 0">✓ Tặng {{ p.ptSessionsIncluded }} buổi PT 1-1</li>
+              <li *ngIf="p.allowSauna">✓ Sử dụng Sauna & Steam</li>
+            </ul>
+
+            <button
+              type="button"
+              class="btn btn-primary"
+              style="width:100%;margin-top:auto;"
+              [disabled]="submitting() || creatingQr()"
+              (click)="registerPackage(p)"
+            >
+              Đăng ký & Thanh toán QR
+            </button>
+          </div>
+        </div>
+
+        <!-- Personal Payment History (ME-06) -->
+        <div class="gp-card">
+          <div class="gp-card-pad" style="border-bottom:1px solid var(--gp-border);">
+            <h3 style="font-size:1rem;font-weight:700;color:var(--gp-heading);">Lịch sử giao dịch của bạn</h3>
+          </div>
+
+          <div class="gp-state-box" *ngIf="payments().length === 0" style="padding:36px 20px;">
+            <h3>Chưa có giao dịch thanh toán nào</h3>
+          </div>
+
+          <div class="gp-table-wrap" *ngIf="payments().length > 0">
+            <table class="gp-table">
+              <thead>
+                <tr>
+                  <th>Mã GD</th>
+                  <th>Gói tập</th>
+                  <th>Số tiền</th>
+                  <th>Phương thức</th>
+                  <th>Trạng thái</th>
+                  <th>Thời gian</th>
+                  <th class="text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let pay of payments()">
+                  <td class="mono">{{ pay.paymentCode }}</td>
+                  <td>{{ pay.packageName }}</td>
+                  <td class="tabular-nums"><strong>{{ pay.amount | number:'1.0-0' }} đ</strong></td>
+                  <td>{{ methodLabel(pay.method) }}</td>
+                  <td>
+                    <span class="gp-badge" [ngClass]="statusClass(pay.status)">
+                      {{ statusLabel(pay.status) }}
+                    </span>
+                    <div class="gp-cell-reason" *ngIf="pay.failureReason && (pay.status === 'FAILED' || pay.status === 'REVIEW_REQUIRED')">
+                      {{ pay.failureReason }}
+                    </div>
+                  </td>
+                  <td class="tabular-nums">{{ formatDateTime(pay.paidAt || pay.createdAt) }}</td>
+                  <td class="text-right">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      *ngIf="canOpenQr(pay)"
+                      (click)="openQrModal(pay)"
+                    >
+                      Mở QR
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </ng-container>
+
+      <!-- VietQR Modal with Real Status Polling -->
+      <div class="gp-modal-backdrop" *ngIf="activeQrPayment() as qr" (click)="closeQrModal()">
+        <div class="gp-modal" style="max-width:480px;" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>Thanh toán chuyển khoản MB Bank VietQR</h3>
+            <button type="button" class="gp-modal-close" (click)="closeQrModal()">✕</button>
+          </div>
+          <div class="gp-modal-body" style="text-align:center;">
+            <img
+              *ngIf="qr.qrImageUrl && qr.status === 'PENDING' && !isQrExpired(qr)"
+              [src]="qr.qrImageUrl"
+              alt="MB Bank VietQR Payment"
+              style="width:240px;max-width:100%;border-radius:12px;border:1px solid var(--gp-border);margin:0 auto 14px;"
+            />
+
+            <div class="gp-alert gp-alert-success" *ngIf="qr.status === 'SUCCESS'" style="margin-bottom:14px;text-align:left;">
+              <strong>Thanh toán thành công!</strong> Giao dịch đã được xác nhận tự động và gói tập của bạn đã kích hoạt.
+            </div>
+
+            <div class="gp-alert gp-alert-warning" *ngIf="qr.status === 'EXPIRED' || (qr.status === 'PENDING' && isQrExpired(qr))" style="margin-bottom:14px;text-align:left;">
+              <strong>Mã QR đã hết hạn thanh toán.</strong> Vui lòng đóng cửa sổ và tạo mã QR mới để tiếp tục thanh toán.
+            </div>
+
+            <div class="gp-alert gp-alert-danger" *ngIf="qr.status === 'FAILED'" style="margin-bottom:14px;text-align:left;">
+              <strong>Giao dịch thất bại / đã hủy.</strong> {{ qr.failureReason || 'Vui lòng tạo lại mã QR nếu bạn vẫn muốn đăng ký gói tập.' }}
+            </div>
+
+            <div class="gp-alert gp-alert-warning" *ngIf="qr.status === 'REVIEW_REQUIRED'" style="margin-bottom:14px;text-align:left;">
+              <strong>Giao dịch đang chờ đối soát:</strong> {{ qr.failureReason || 'Hệ thống đã ghi nhận chuyển khoản và đang kiểm tra thủ công.' }}
+            </div>
+
+            <div class="gp-qr-details">
+              <div><span>Ngân hàng nhận:</span> <strong>{{ bankDisplayName(qr.bankCode) }}</strong></div>
+              <div><span>Số tài khoản:</span> <strong class="mono">{{ qr.bankAccountNo || 'Theo mã QR' }}</strong></div>
+              <div *ngIf="qr.bankAccountName"><span>Chủ tài khoản:</span> <strong>{{ qr.bankAccountName }}</strong></div>
+              <div><span>Số tiền:</span> <strong class="tabular-nums">{{ qr.amount | number:'1.0-0' }} đ</strong></div>
+              <div><span>Nội dung CK:</span> <strong class="mono">{{ qr.transferContent || qr.paymentCode }}</strong></div>
+              <div *ngIf="qr.expiresAt && qr.status === 'PENDING'">
+                <span>Hiệu lực còn lại:</span>
+                <strong class="tabular-nums">{{ remainingTimeText() }}</strong>
               </div>
-              <div class="t-row">
-                <span>Số tài khoản:</span>
-                <div class="copy-cell">
-                  <strong class="font-mono">108876543210</strong>
-                  <button class="btn-copy" (click)="copyText('108876543210', 'Số tài khoản')">Sao chép</button>
-                </div>
-              </div>
-              <div class="t-row">
-                <span>Tên chủ tài khoản:</span>
-                <strong>APEX GYM FITNESS OS</strong>
-              </div>
-              <div class="t-row">
-                <span>Số tiền thanh toán:</span>
-                <strong class="font-mono text-primary fs-lg">{{ finalAmount() | number }} VNĐ</strong>
-              </div>
-              <div class="t-row highlight-row">
-                <span>Nội dung chuyển khoản:</span>
-                <div class="copy-cell">
-                  <strong class="font-mono text-cyan">{{ transferCode() }}</strong>
-                  <button class="btn-copy" (click)="copyText(transferCode(), 'Nội dung chuyển khoản')">Sao chép</button>
-                </div>
+              <div>
+                <span>Trạng thái:</span>
+                <span class="gp-badge" [ngClass]="statusClass(effectiveQrStatus(qr))">{{ statusLabel(effectiveQrStatus(qr)) }}</span>
               </div>
             </div>
 
-            <!-- Action Button -->
-            <button class="btn btn-primary btn-confirm-pay" (click)="simulatePaid()">
-              ⚡ Xác Nhận Đã Chuyển Khoản Thành Công
-            </button>
-            <p class="auto-note">
-              * Hệ thống webhook tự động kiểm tra biến động số dư ngân hàng và kích hoạt gói sau 3-5 giây.
+            <p class="gp-polling-hint" *ngIf="qr.status === 'PENDING' && !isQrExpired(qr)">
+              Hệ thống tự động xác nhận qua SePay Webhook (kiểm tra mỗi 4 giây). Vui lòng giữ đúng số tiền và nội dung chuyển khoản.
             </p>
           </div>
-
-          <!-- VNPAY VIEW -->
-          <div class="vnpay-box" *ngIf="selectedMethod() === 'VNPAY'">
-            <div class="vnpay-logo-badge">VNPAY GATEWAY</div>
-            <p>Hỗ trợ thanh toán quét mã QR trên 35+ ứng dụng ngân hàng và ví điện tử VNPAY.</p>
-            <div class="amount-badge font-mono">{{ finalAmount() | number }} VNĐ</div>
-            <button class="btn btn-primary btn-confirm-pay" (click)="simulatePaid()">
-              Mở Cổng Thanh Toán VNPay Sandbox →
+          <div class="gp-modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              *ngIf="qr.status === 'PENDING'"
+              (click)="checkQrNow()"
+            >
+              Kiểm tra trạng thái
             </button>
-          </div>
-
-          <!-- MOMO VIEW -->
-          <div class="momo-box" *ngIf="selectedMethod() === 'MOMO'">
-            <div class="momo-logo-badge">MOMO E-WALLET</div>
-            <p>Quét mã bằng ứng dụng Ví điện tử MoMo để hoàn tất thanh toán tức thì.</p>
-            <div class="amount-badge font-mono">{{ finalAmount() | number }} VNĐ</div>
-            <button class="btn btn-primary btn-confirm-pay" (click)="simulatePaid()">
-              Xác Nhận Thanh Toán Bằng MoMo →
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- SUCCESS MODAL SCREEN -->
-      <div class="payment-success-screen" *ngIf="isSuccess()">
-        <div class="success-card">
-          <div class="success-icon-bubble">✓</div>
-          <h2>THANH TOÁN THÀNH CÔNG!</h2>
-          <p class="success-msg">
-            Chúc mừng bạn đã gia hạn thành công gói <strong>{{ currentPackage()?.name }}</strong>!
-          </p>
-
-          <div class="receipt-box font-mono">
-            <div class="r-row"><span>MÃ HÓA ĐƠN:</span> <strong class="text-cyan">{{ successInvoice()?.invoiceCode }}</strong></div>
-            <div class="r-row"><span>SỐ TIỀN ĐÃ THANH TOÁN:</span> <strong class="text-primary">{{ successInvoice()?.finalAmount | number }} đ</strong></div>
-            <div class="r-row"><span>MÃ GIAO DỊCH NAPAS:</span> <strong>{{ successInvoice()?.transactionRef }}</strong></div>
-            <div class="r-row"><span>THỜI HẠN GÓI MỚI:</span> <strong class="text-amber">{{ newExpiryDate() }}</strong></div>
-          </div>
-
-          <div class="success-actions">
-            <button routerLink="/portal/dashboard" class="btn btn-primary">
-              Về Trang Tổng Quan Hội Viên
-            </button>
-            <button routerLink="/portal/my-qr" class="btn btn-outline">
-              Xem Thẻ & Mã QR Check-in
-            </button>
+            <button type="button" class="btn btn-primary" (click)="closeQrModal()">Đóng</button>
           </div>
         </div>
       </div>
     </div>
   `,
   styles: [`
-    .online-payment-page {
+    .gp-active-ms-row {
       display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    .page-header {
-      display: flex;
-      align-items: center;
       justify-content: space-between;
+      align-items: center;
+      gap: 16px;
       flex-wrap: wrap;
-      gap: 16px;
     }
-    .page-header h2 { font-size: 1.5rem; }
-    .subtitle { font-size: 0.85rem; color: #94a3b8; }
-    .secure-badge {
-      font-size: 0.72rem;
-      color: #22c55e;
-      font-weight: 800;
-      background: rgba(34, 197, 94, 0.12);
-      border: 1px solid rgba(34, 197, 94, 0.3);
-      padding: 6px 12px;
-      border-radius: 9999px;
-    }
-
-    .payment-grid {
+    .gp-ms-dates { font-size: 0.875rem; color: var(--gp-muted); margin-top: 4px; }
+    .gp-section-heading { font-size: 1.0625rem; font-weight: 700; color: var(--gp-heading); margin-bottom: 14px; }
+    .gp-pkg-grid {
       display: grid;
-      grid-template-columns: 1.1fr 1fr;
-      gap: 20px;
-    }
-    @media (max-width: 1024px) {
-      .payment-grid { grid-template-columns: 1fr; }
-    }
-
-    .packages-list {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      margin-bottom: 20px;
-    }
-    .pkg-select-card {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 14px 16px;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-    .pkg-select-card:hover { border-color: rgba(34, 197, 94, 0.3); }
-    .pkg-select-card.selected {
-      border-color: #22c55e;
-      background: rgba(34, 197, 94, 0.08);
-    }
-    .pkg-info { flex: 1; }
-    .pkg-info strong { display: block; font-size: 0.92rem; margin-bottom: 2px; }
-    .pkg-info p { font-size: 0.75rem; color: #94a3b8; margin-bottom: 6px; }
-    .pkg-perks { display: flex; gap: 8px; font-size: 0.7rem; color: #22c55e; }
-    .pkg-price { text-align: right; }
-    .pkg-price strong { display: block; font-size: 1.1rem; }
-    .orig { font-size: 0.75rem; color: #64748b; text-decoration: line-through; }
-
-    .promo-box {
-      background: #131b2e;
-      padding: 16px;
-      border-radius: 12px;
-    }
-    .promo-input-row {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 6px;
-    }
-
-    /* Gateway */
-    .gateway-tabs {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 18px;
-    }
-    .gateway-tabs button {
-      flex: 1;
-      padding: 10px;
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #94a3b8;
-      border-radius: 8px;
-      font-size: 0.85rem;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .gateway-tabs button.active {
-      background: #22c55e;
-      color: #060e20;
-      border-color: #22c55e;
-    }
-
-    .vietqr-box {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      align-items: center;
-    }
-    .qr-container {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-    }
-    .vietqr-canvas {
-      width: 240px;
-      height: 240px;
-      background: #fff;
-      border-radius: 12px;
-      padding: 8px;
-      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
-    }
-    .qr-scan-hint {
-      font-size: 0.75rem;
-      color: #22c55e;
-      font-weight: 600;
-    }
-
-    .transfer-info-card {
-      width: 100%;
-      background: #131b2e;
-      border-radius: 12px;
-      padding: 14px 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      font-size: 0.82rem;
-    }
-    .t-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .t-row span { color: #94a3b8; }
-    .copy-cell {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .btn-copy {
-      background: #1c263d;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      color: #94a3b8;
-      font-size: 0.68rem;
-      padding: 2px 6px;
-      border-radius: 4px;
-      cursor: pointer;
-    }
-    .btn-copy:hover { color: #fff; border-color: #22c55e; }
-    .fs-lg { font-size: 1.15rem; }
-    .highlight-row {
-      background: rgba(6, 182, 212, 0.08);
-      padding: 6px 10px;
-      border-radius: 6px;
-      border: 1px solid rgba(6, 182, 212, 0.2);
-    }
-
-    .btn-confirm-pay {
-      width: 100%;
-      padding: 14px;
-      font-size: 1rem;
-    }
-    .auto-note {
-      font-size: 0.72rem;
-      color: #64748b;
-      text-align: center;
-    }
-
-    .vnpay-box, .momo-box {
-      text-align: center;
-      padding: 40px 20px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
+      grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
       gap: 16px;
     }
-    .vnpay-logo-badge {
-      font-weight: 800;
-      font-size: 1.4rem;
-      color: #3b82f6;
-      letter-spacing: 0.08em;
-    }
-    .momo-logo-badge {
-      font-weight: 800;
-      font-size: 1.4rem;
-      color: #ec4899;
-      letter-spacing: 0.08em;
-    }
-    .amount-badge {
-      font-size: 1.8rem;
-      color: #22c55e;
-      font-weight: 800;
-    }
-
-    /* Success */
-    .payment-success-screen {
-      display: flex;
-      justify-content: center;
-      padding: 30px 0;
-    }
-    .success-card {
-      background: #0b1326;
-      border: 1px solid rgba(34, 197, 94, 0.4);
-      border-radius: 20px;
-      padding: 36px 32px;
-      text-align: center;
-      max-width: 540px;
-      width: 100%;
-      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.7);
-    }
-    .success-icon-bubble {
-      width: 64px;
-      height: 64px;
-      background: #22c55e;
-      color: #060e20;
-      font-size: 2rem;
-      font-weight: 800;
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 0 auto 16px;
-      box-shadow: 0 0 25px rgba(34, 197, 94, 0.4);
-    }
-    .success-card h2 { font-size: 1.5rem; margin-bottom: 6px; }
-    .success-msg { font-size: 0.9rem; color: #cbd5e1; margin-bottom: 24px; }
-    .receipt-box {
-      background: #131b2e;
-      border-radius: 12px;
-      padding: 16px;
-      text-align: left;
+    .gp-pkg-card {
+      padding: 22px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      font-size: 0.82rem;
-      margin-bottom: 24px;
-    }
-    .r-row { display: flex; justify-content: space-between; }
-    .r-row span { color: #64748b; }
-    .success-actions {
-      display: flex;
       gap: 12px;
-      justify-content: center;
     }
+    .gp-pkg-card.is-popular {
+      border-color: #2563eb;
+      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.12);
+    }
+    .gp-pkg-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .gp-pkg-name { font-size: 1.125rem; font-weight: 700; color: var(--gp-heading); }
+    .gp-pkg-price { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+    .gp-pkg-price strong { font-size: 1.375rem; font-weight: 700; color: #2563eb; }
+    .gp-pkg-orig { font-size: 0.85rem; color: var(--gp-subtle); text-decoration: line-through; }
+    .gp-pkg-dur { font-size: 0.85rem; color: var(--gp-muted); }
+    .gp-pkg-desc { font-size: 0.8125rem; color: var(--gp-muted); }
+    .gp-pkg-benefits {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.8125rem;
+      color: var(--gp-text);
+      margin-bottom: 8px;
+    }
+    .gp-qr-details {
+      text-align: left;
+      background: #f8fafc;
+      border: 1px solid var(--gp-border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 0.875rem;
+    }
+    .gp-qr-details div { display: flex; justify-content: space-between; gap: 8px; }
+    .gp-polling-hint { margin-top: 12px; font-size: 0.78rem; color: var(--gp-muted); }
+    .gp-cell-reason { font-size: 0.75rem; color: var(--gp-muted); margin-top: 3px; max-width: 240px; }
+    .text-right { text-align: right; }
   `]
 })
-export class MemberPaymentComponent {
-  gymData = inject(GymDataService);
-  auth = inject(AuthService);
-  toast = inject(ToastService);
-  router = inject(Router);
+export class MemberPaymentComponent implements OnInit, OnDestroy {
+  private readonly gymApi = inject(GymApiService);
+  private readonly toast = inject(ToastService);
+  private readonly platformId = inject(PLATFORM_ID);
 
-  selectedPackageId = signal<string>('PKG-03');
-  selectedMethod = signal<'VIETQR' | 'VNPAY' | 'MOMO'>('VIETQR');
-  voucherCode = '';
-  discount = signal<number>(0);
+  loading = signal(true);
+  error = signal<string | null>(null);
+  submitting = signal(false);
+  creatingQr = signal(false);
 
-  isSuccess = signal(false);
-  successInvoice = signal<Invoice | null>(null);
-  newExpiryDate = signal<string>('');
+  packages = signal<PackageDto[]>([]);
+  memberships = signal<MembershipDto[]>([]);
+  payments = signal<PaymentDto[]>([]);
 
-  transferCode = signal<string>('APX-PAY-' + Math.floor(1000 + Math.random() * 9000));
-  countdownSeconds = signal<number>(600); // 10 minutes
+  activeMembership = signal<MembershipDto | null>(null);
+  pendingMembership = signal<MembershipDto | null>(null);
+  activeQrPayment = signal<PaymentDto | null>(null);
+  remainingSeconds = signal<number>(0);
 
-  constructor() {
-    setInterval(() => {
-      if (this.countdownSeconds() > 0) {
-        this.countdownSeconds.update(s => s - 1);
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private countdownTimer: ReturnType<typeof setInterval> | null = null;
+
+  ngOnInit(): void {
+    this.loadAll();
+  }
+
+  ngOnDestroy(): void {
+    this.stopPolling();
+  }
+
+  loadAll(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    forkJoin({
+      pkgs: this.gymApi.getPackages({ status: 'ACTIVE', page: 0, size: 50 }),
+      ms: this.gymApi.getMyMemberships({ page: 0, size: 20 }),
+      pay: this.gymApi.getPaymentHistory({ page: 0, size: 20 })
+    })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: ({ pkgs, ms, pay }) => {
+          this.packages.set(pkgs.content || []);
+          const list = ms.content || [];
+          const today = this.todayIsoDate();
+          this.memberships.set(list);
+          this.activeMembership.set(
+            list.find((m) => m.status === 'ACTIVE' && m.validForUse) ||
+            list.find((m) => m.status === 'ACTIVE' && (!m.endDate || m.endDate >= today)) ||
+            null
+          );
+          this.pendingMembership.set(list.find((m) => m.status === 'PENDING') || null);
+          this.payments.set(pay.content || []);
+        },
+        error: (err) => this.error.set(err?.error?.message || 'Không thể tải dữ liệu gói tập.')
+      });
+  }
+
+  registerPackage(pkg: PackageDto): void {
+    this.submitting.set(true);
+    this.gymApi
+      .createMembership({ packageId: pkg.id })
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: (ms) => {
+          this.payMembershipQr(ms);
+          this.loadAll();
+        },
+        error: (err) => this.toast.error('Không thể đăng ký gói', err?.error?.message || 'Kiểm tra lại đơn hiện có.')
+      });
+  }
+
+  renewActive(ms: MembershipDto): void {
+    this.submitting.set(true);
+    this.gymApi
+      .renewMembership(ms.id, { packageId: ms.packageId })
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: (newMs) => {
+          this.payMembershipQr(newMs);
+          this.loadAll();
+        },
+        error: (err) => this.toast.error('Gia hạn thất bại', err?.error?.message || 'Không thể tạo đơn gia hạn.')
+      });
+  }
+
+  payMembershipQr(ms: MembershipDto): void {
+    const existingValidQr = this.payments().find(
+      (p) => p.membershipId === ms.id && this.canOpenQr(p)
+    );
+    if (existingValidQr) {
+      this.openQrModal(existingValidQr);
+      return;
+    }
+
+    this.creatingQr.set(true);
+    this.gymApi
+      .createQrPayment({ membershipId: ms.id })
+      .pipe(finalize(() => this.creatingQr.set(false)))
+      .subscribe({
+        next: (pay) => {
+          this.openQrModal(pay);
+          this.loadAll();
+        },
+        error: (err) => this.toast.error('Không thể tạo VietQR', err?.error?.message || 'Thử lại sau.')
+      });
+  }
+
+  isQrMethod(method: PaymentMethod | string | null | undefined): boolean {
+    return method === 'MB_BANK' || method === 'VIETQR';
+  }
+
+  isQrExpired(pay: PaymentDto | null | undefined, nowMs: number = Date.now()): boolean {
+    if (!pay || !pay.expiresAt) return false;
+    return new Date(pay.expiresAt).getTime() <= nowMs;
+  }
+
+  effectiveQrStatus(pay: PaymentDto): PaymentStatus {
+    if (pay.status === 'PENDING' && this.isQrExpired(pay)) {
+      return 'EXPIRED';
+    }
+    return pay.status;
+  }
+
+  canOpenQr(pay: PaymentDto): boolean {
+    if (!pay || !this.isQrMethod(pay.method) || pay.status !== 'PENDING') return false;
+    if (pay.membershipStatus && pay.membershipStatus !== 'PENDING') return false;
+    if (this.isQrExpired(pay)) return false;
+    return true;
+  }
+
+  openQrModal(pay: PaymentDto): void {
+    if (!this.canOpenQr(pay)) {
+      this.toast.warning('Giao dịch không khả dụng', 'Chỉ có thể mở mã VietQR cho giao dịch đang chờ thanh toán và còn hiệu lực.');
+      return;
+    }
+    this.activeQrPayment.set(pay);
+    this.syncRemainingSeconds(pay);
+    this.startPolling();
+    this.startCountdown();
+    if (!pay.qrImageUrl) {
+      this.checkQrNow();
+    }
+  }
+
+  closeQrModal(): void {
+    this.stopPolling();
+    this.activeQrPayment.set(null);
+  }
+
+  checkQrNow(): void {
+    const cur = this.activeQrPayment();
+    if (!cur) return;
+    this.gymApi.getPaymentById(cur.id).subscribe({
+      next: (fresh) => {
+        this.activeQrPayment.set(fresh);
+        this.syncRemainingSeconds(fresh);
+        if (fresh.status === 'SUCCESS') {
+          this.stopPolling();
+          this.toast.success('Thanh toán thành công', 'Gói tập của bạn đã được kích hoạt!');
+          this.loadAll();
+        } else if (fresh.status === 'EXPIRED' || fresh.status === 'FAILED' || fresh.status === 'REVIEW_REQUIRED') {
+          this.stopPolling();
+          this.loadAll();
+        }
+      }
+    });
+  }
+
+  private startPolling(): void {
+    this.stopPolling();
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.pollTimer = setInterval(() => {
+      const cur = this.activeQrPayment();
+      if (!cur || cur.status !== 'PENDING') {
+        this.stopPolling();
+        return;
+      }
+      this.checkQrNow();
+    }, 4000);
+  }
+
+  private startCountdown(): void {
+    if (this.countdownTimer) {
+      clearInterval(this.countdownTimer);
+      this.countdownTimer = null;
+    }
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.countdownTimer = setInterval(() => {
+      const cur = this.activeQrPayment();
+      if (!cur || cur.status !== 'PENDING') {
+        if (this.countdownTimer) {
+          clearInterval(this.countdownTimer);
+          this.countdownTimer = null;
+        }
+        return;
+      }
+      this.syncRemainingSeconds(cur);
+      if (this.remainingSeconds() <= 0) {
+        if (this.countdownTimer) {
+          clearInterval(this.countdownTimer);
+          this.countdownTimer = null;
+        }
+        this.checkQrNow();
       }
     }, 1000);
   }
 
-  currentMember = computed(() => {
-    const usr = this.auth.currentUser();
-    if (usr?.memberId) {
-      return this.gymData.members().find(m => m.id === usr.memberId) || this.gymData.members()[0];
+  private syncRemainingSeconds(pay: PaymentDto | null): void {
+    if (!pay || !pay.expiresAt) {
+      this.remainingSeconds.set(0);
+      return;
     }
-    return this.gymData.members()[0];
-  });
+    const diffSec = Math.max(0, Math.floor((new Date(pay.expiresAt).getTime() - Date.now()) / 1000));
+    this.remainingSeconds.set(diffSec);
+  }
 
-  currentPackage = computed(() => {
-    return this.gymData.packages().find(p => p.id === this.selectedPackageId());
-  });
+  remainingTimeText(): string {
+    const total = this.remainingSeconds();
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
 
-  finalAmount = computed(() => {
-    const base = this.currentPackage()?.price || 0;
-    return Math.max(0, base - this.discount());
-  });
-
-  countdownText = computed(() => {
-    const min = Math.floor(this.countdownSeconds() / 60);
-    const sec = this.countdownSeconds() % 60;
-    return `${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
-  });
-
-  vietQrUrl = computed(() => {
-    const amount = this.finalAmount();
-    const info = this.transferCode();
-    return `https://img.vietqr.io/image/970415-108876543210-compact2.png?amount=${amount}&addInfo=${info}&accountName=APEX%20GYM%20FITNESS`;
-  });
-
-  applyVoucher() {
-    if (this.voucherCode.trim().toUpperCase() === 'APEX2026') {
-      this.discount.set(500000);
-      this.toast.success('Mã giảm giá hợp lệ', 'Đã giảm 500.000 VNĐ vào tổng đơn hàng!');
-    } else {
-      this.toast.error('Không hợp lệ', 'Mã giảm giá không tồn tại hoặc đã hết hạn.');
+  private stopPolling(): void {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.countdownTimer) {
+      clearInterval(this.countdownTimer);
+      this.countdownTimer = null;
     }
   }
 
-  copyText(text: string, label: string) {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(text);
-      this.toast.info('Đã sao chép', `Đã chép ${label} vào bộ nhớ tạm!`);
+  bankDisplayName(bankCode?: string | null): string {
+    if (!bankCode || bankCode.toUpperCase() === 'MBBANK' || bankCode.toUpperCase() === 'MB_BANK' || bankCode === '970422') {
+      return 'MB Bank (BIN 970422)';
     }
+    return bankCode;
   }
 
-  simulatePaid() {
-    const mem = this.currentMember();
-    const pkg = this.currentPackage();
-    if (!mem || !pkg) return;
+  methodLabel(m: PaymentMethod): string {
+    if (m === 'MB_BANK') return 'MB Bank QR';
+    if (m === 'VIETQR') return 'VietQR';
+    if (m === 'CASH') return 'Tiền mặt';
+    if (m === 'BANK_TRANSFER') return 'Chuyển khoản';
+    return m;
+  }
 
-    // Issue invoice
-    const inv = this.gymData.createInvoice({
-      memberId: mem.id,
-      memberName: mem.fullName,
-      memberPhone: mem.phone,
-      packageId: pkg.id,
-      packageName: pkg.name,
-      amount: pkg.price,
-      discount: this.discount(),
-      finalAmount: this.finalAmount(),
-      paymentMethod: this.selectedMethod(),
-      status: 'PAID',
-      cashierName: 'Hệ Thống Banking API 24/7',
-      notes: `Thanh toán trực tuyến mã chuyển khoản ${this.transferCode()}`,
-      transactionRef: 'NAPAS-' + Math.floor(10000000 + Math.random() * 90000000)
-    });
+  statusLabel(s: PaymentStatus): string {
+    const map: Record<PaymentStatus, string> = {
+      SUCCESS: 'Thành công',
+      PENDING: 'Chờ thanh toán',
+      EXPIRED: 'Hết hạn',
+      FAILED: 'Thất bại',
+      REVIEW_REQUIRED: 'Cần đối soát',
+      REFUNDED: 'Đã hoàn tiền'
+    };
+    return map[s] || s;
+  }
 
-    // Renew member
-    this.gymData.renewMemberPackage(mem.id, pkg.id, pkg.durationMonths);
+  statusClass(s: PaymentStatus): string {
+    if (s === 'SUCCESS') return 'gp-badge-success';
+    if (s === 'PENDING' || s === 'REVIEW_REQUIRED') return 'gp-badge-warning';
+    if (s === 'EXPIRED' || s === 'REFUNDED') return 'gp-badge-neutral';
+    return 'gp-badge-danger';
+  }
 
-    // Calculate new expiry
-    const curExp = new Date(mem.expiryDate > new Date().toISOString() ? mem.expiryDate : new Date());
-    curExp.setMonth(curExp.getMonth() + pkg.durationMonths);
-    const dateStr = curExp.toISOString().split('T')[0];
+  private todayIsoDate(): string {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    return `${year}-${month}-${day}`;
+  }
 
-    this.newExpiryDate.set(dateStr);
-    this.successInvoice.set(inv);
-    this.isSuccess.set(true);
-
-    this.toast.success('Thanh toán hoàn tất', `Gói ${pkg.name} đã được kích hoạt thành công!`);
+  formatDateTime(iso: string): string {
+    try {
+      return new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+    } catch {
+      return iso;
+    }
   }
 }

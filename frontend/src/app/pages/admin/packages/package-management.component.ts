@@ -1,383 +1,525 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { GymApiService } from '../../../core/services/gym-api.service';
+import { AuthService } from '../../../core/services/auth.service';
+import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
-import { GymPackage } from '../../../core/models/gym.model';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import {
+  PackageCategory,
+  PackageDto,
+  PackageStatus
+} from '../../../core/models/api.models';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-package-management',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   template: `
-    <div class="packages-page">
-      <div class="page-header">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Quản Lý Gói Tập & Bảng Giá Apex</h2>
-          <p class="subtitle">Cấu hình các hạng thẻ thành viên, quyền lợi sauna, buổi PT và khuyến mãi</p>
+          <h1 class="gp-page-title">{{ 'package.title' | t }}</h1>
+          <p class="gp-page-subtitle">{{ 'package.subtitle' | t }}</p>
         </div>
-        <button class="btn btn-primary" (click)="showAddModal.set(true)">
-          + Thêm Gói Tập Mới
+        <button type="button" class="btn btn-primary" *ngIf="auth.isAdmin()" (click)="openCreateModal()">
+          {{ 'package.addBtn' | t }}
         </button>
       </div>
 
-      <!-- PACKAGES GRID -->
-      <div class="packages-grid">
-        <div 
-          *ngFor="let p of gymData.packages()" 
-          class="package-card"
-          [class.popular]="p.isPopular"
-        >
-          <div class="popular-badge" *ngIf="p.isPopular">PHỔ BIẾN NHẤT ★</div>
-
-          <div class="pkg-header">
-            <span class="category-tag font-mono">{{ p.category }}</span>
-            <span class="duration-tag">{{ p.durationMonths }} Tháng</span>
+      <!-- Filter -->
+      <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
+        <div class="gp-toolbar">
+          <div class="gp-search-box">
+            <input
+              type="text"
+              class="gp-input"
+              [(ngModel)]="keyword"
+              (keyup.enter)="search()"
+              [placeholder]="'package.searchPlaceholder' | t"
+            />
           </div>
-
-          <h3 class="pkg-name">{{ p.name }}</h3>
-          <p class="pkg-desc">{{ p.description }}</p>
-
-          <div class="price-box">
-            <span class="price-val font-mono">{{ p.price | number }} <small>đ</small></span>
-            <span class="orig-price font-mono" *ngIf="p.originalPrice">{{ p.originalPrice | number }} đ</span>
-          </div>
-
-          <!-- Feature Perks -->
-          <div class="perks-list">
-            <div *ngFor="let f of p.features" class="perk-item">
-              <span class="check-icon">✓</span>
-              <span>{{ f }}</span>
-            </div>
-          </div>
-
-          <div class="extra-tags">
-            <span class="extra-pill" *ngIf="p.ptSessionsIncluded > 0">
-              🏋️ Tặng {{ p.ptSessionsIncluded }} Buổi PT 1-1
-            </span>
-            <span class="extra-pill" *ngIf="p.allowSauna">
-              🧖 Xông hơi Sauna
-            </span>
-            <span class="extra-pill" *ngIf="p.allowGuests">
-              👥 Dẫn theo 1 bạn
-            </span>
-          </div>
-
-          <div class="card-footer">
-            <span class="status-indicator" [class.inactive]="p.status === 'INACTIVE'">
-              ● {{ p.status === 'ACTIVE' ? 'Đang áp dụng' : 'Tạm dừng' }}
-            </span>
-            <div class="card-actions">
-              <button class="btn-icon text-red" (click)="deletePackage(p.id)" title="Xóa gói">🗑️</button>
-            </div>
-          </div>
+          <select class="gp-select" style="width: 170px;" [(ngModel)]="categoryFilter" (change)="search()">
+            <option value="">{{ 'package.allCategories' | t }}</option>
+            <option value="BASIC">BASIC</option>
+            <option value="SILVER">SILVER</option>
+            <option value="GOLD">GOLD</option>
+            <option value="DIAMOND">DIAMOND</option>
+            <option value="PT_ONLY">PT_ONLY</option>
+          </select>
+          <select class="gp-select" style="width: 170px;" [(ngModel)]="statusFilter" (change)="search()">
+            <option value="">{{ 'common.allStatuses' | t }}</option>
+            <option value="ACTIVE">{{ 'package.statusActiveOpt' | t }}</option>
+            <option value="INACTIVE">{{ 'package.statusInactiveOpt' | t }}</option>
+          </select>
+          <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.filter' | t }}</button>
         </div>
       </div>
 
-      <!-- MODAL: ADD PACKAGE -->
-      <div class="modal-backdrop" *ngIf="showAddModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Thêm Gói Tập Mới</h3>
-            <button class="btn-icon" (click)="showAddModal.set(false)">✕</button>
+      <!-- Loading -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>{{ 'package.loading' | t }}</h3>
+      </div>
+
+      <!-- Error -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>{{ 'package.errorTitle' | t }}</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadPackages()">{{ 'common.retry' | t }}</button>
+      </div>
+
+      <!-- Empty -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && packages().length === 0">
+        <h3>{{ 'package.emptyTitle' | t }}</h3>
+        <p>{{ 'package.emptyDesc' | t }}</p>
+      </div>
+
+      <!-- Table -->
+      <div class="gp-card" *ngIf="!loading() && !error() && packages().length > 0">
+        <div class="gp-table-wrap">
+          <table class="gp-table">
+            <thead>
+              <tr>
+                <th>{{ 'package.colCode' | t }}</th>
+                <th>{{ 'package.colName' | t }}</th>
+                <th>{{ 'package.colCategory' | t }}</th>
+                <th>{{ 'package.colPrice' | t }}</th>
+                <th>{{ 'package.colDuration' | t }}</th>
+                <th>{{ 'package.colBenefits' | t }}</th>
+                <th>{{ 'common.status' | t }}</th>
+                <th class="text-right">{{ 'common.actions' | t }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let p of packages()">
+                <td class="mono">{{ p.code }}</td>
+                <td>
+                  <div class="gp-cell-title">
+                    {{ p.name }}
+                    <span class="gp-badge gp-badge-info" *ngIf="p.popular" style="margin-left:6px;">{{ 'package.popularBadge' | t }}</span>
+                  </div>
+                  <div class="gp-cell-sub">{{ p.description || '—' }}</div>
+                </td>
+                <td>
+                  <span class="gp-badge gp-badge-neutral">{{ p.category || 'STANDARD' }}</span>
+                </td>
+                <td class="tabular-nums">
+                  <strong>{{ p.price | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</strong>
+                  <div class="gp-cell-sub line-through" *ngIf="p.originalPrice">
+                    {{ p.originalPrice | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}
+                  </div>
+                </td>
+                <td class="tabular-nums">{{ 'package.durationSummary' | t: { days: p.durationDays, months: p.durationMonths } }}</td>
+                <td>
+                  <div class="gp-cell-sub">
+                    {{ 'package.ptBenefitSummary' | t: { sessions: p.ptSessionsIncluded } }} ·
+                    {{ (p.allowSauna ? 'package.hasSauna' : 'package.noSauna') | t }}
+                  </div>
+                </td>
+                <td>
+                  <span class="gp-badge" [ngClass]="p.status === 'ACTIVE' ? 'gp-badge-success' : 'gp-badge-neutral'">
+                    {{ (p.status === 'ACTIVE' ? 'package.statusActive' : 'package.statusInactive') | t }}
+                  </span>
+                </td>
+                <td class="text-right">
+                  <div class="gp-row-actions" *ngIf="auth.isAdmin()">
+                    <button type="button" class="btn btn-secondary btn-sm" (click)="openEditModal(p)">{{ 'common.edit' | t }}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" (click)="toggleStatus(p)">
+                      {{ (p.status === 'ACTIVE' ? 'package.stopSellingBtn' : 'package.startSellingBtn') | t }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm"
+                      (click)="askDelete(p)"
+                    >
+                      {{ 'common.delete' | t }}
+                    </button>
+                  </div>
+                  <span *ngIf="!auth.isAdmin()" class="gp-cell-sub">{{ 'common.viewOnly' | t }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <app-pagination
+          [page]="page()"
+          [size]="size"
+          [totalElements]="totalElements()"
+          [totalPages]="totalPages()"
+          (pageChange)="onPageChange($event)"
+        ></app-pagination>
+      </div>
+
+      <!-- Create / Edit Modal -->
+      <div class="gp-modal-backdrop" *ngIf="modalOpen()" (click)="closeModal()">
+        <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ (editingPkg() ? 'package.editModalTitle' : 'package.createModalTitle') | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModal()">✕</button>
           </div>
-          <div class="modal-body">
-            <form (ngSubmit)="savePackage()">
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Tên gói tập *</label>
-                  <input type="text" class="form-control" [(ngModel)]="newForm.name" name="name" required placeholder="ví dụ: VIP Platinum Athletics" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Mã gói (Code)</label>
-                  <input type="text" class="form-control" [(ngModel)]="newForm.code" name="code" placeholder="PLT-12M" />
-                </div>
+          <form (ngSubmit)="savePackage()">
+            <div class="gp-modal-body gp-modal-form-grid">
+              <div class="gp-field" *ngIf="!editingPkg()">
+                <label class="gp-label">{{ 'package.codeLabel' | t }}</label>
+                <input type="text" class="gp-input mono" [(ngModel)]="form.code" name="code" placeholder="PKG-GOLD-03" required />
               </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Thời hạn (Tháng)</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.durationMonths" name="durationMonths" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Phân hạng</label>
-                  <select class="form-control" [(ngModel)]="newForm.category" name="category">
-                    <option value="BASIC">BASIC</option>
-                    <option value="SILVER">SILVER</option>
-                    <option value="GOLD">GOLD</option>
-                    <option value="DIAMOND">DIAMOND</option>
-                    <option value="PT_ONLY">PT CHUYÊN BIỆT</option>
-                  </select>
-                </div>
+              <div class="gp-field" [class.gp-col-span-2]="!!editingPkg()">
+                <label class="gp-label">{{ 'package.nameLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="form.name" name="name" required />
               </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Giá niêm yết (VNĐ) *</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.price" name="price" required />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Giá gốc (Gạch ngang nếu có)</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.originalPrice" name="originalPrice" />
-                </div>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'package.categoryLabel' | t }}</label>
+                <select class="gp-select" [(ngModel)]="form.category" name="category">
+                  <option value="BASIC">BASIC</option>
+                  <option value="SILVER">SILVER</option>
+                  <option value="GOLD">GOLD</option>
+                  <option value="DIAMOND">DIAMOND</option>
+                  <option value="PT_ONLY">PT_ONLY</option>
+                </select>
               </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Số buổi PT 1-1 tặng kèm</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.ptSessionsIncluded" name="ptSessionsIncluded" />
-                </div>
-                <div class="form-group checkbox-row">
-                  <label><input type="checkbox" [(ngModel)]="newForm.allowSauna" name="allowSauna" /> Có Sauna</label>
-                  <label><input type="checkbox" [(ngModel)]="newForm.allowGuests" name="allowGuests" /> Dẫn bạn bè</label>
-                </div>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'package.priceLabel' | t }}</label>
+                <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.price" name="price" min="0" required />
               </div>
 
-              <div class="form-group">
-                <label class="form-label">Các đặc quyền (mỗi dòng 1 quyền lợi)</label>
-                <textarea class="form-control" rows="3" [(ngModel)]="newForm.featuresText" name="featuresText" placeholder="Tập không giới hạn giờ&#10;Miễn phí khăn tập"></textarea>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'package.originalPriceLabel' | t }}</label>
+                <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.originalPrice" name="originalPrice" min="0" />
               </div>
 
-              <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" (click)="showAddModal.set(false)">Hủy</button>
-                <button type="submit" class="btn btn-primary">Lưu Gói Tập</button>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'package.durationDaysLabel' | t }}</label>
+                <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.durationDays" name="durationDays" min="1" required />
               </div>
-            </form>
-          </div>
+
+              <div class="gp-field">
+                <label class="gp-label">{{ 'package.durationMonthsLabel' | t }}</label>
+                <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.durationMonths" name="durationMonths" min="1" required />
+              </div>
+
+              <div class="gp-field">
+                <label class="gp-label">{{ 'package.ptSessionsLabel' | t }}</label>
+                <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.ptSessionsIncluded" name="ptSessionsIncluded" min="0" />
+              </div>
+
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'package.shortDescLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="form.description" name="description" />
+              </div>
+
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'package.benefitsLabel' | t }}</label>
+                <textarea class="gp-textarea" rows="3" [(ngModel)]="benefitsText" name="benefitsText" [placeholder]="'package.benefitsPlaceholder' | t"></textarea>
+              </div>
+
+              <div class="gp-field gp-col-span-2 gp-checkboxes">
+                <label class="gp-checkbox-row">
+                  <input type="checkbox" [(ngModel)]="form.allowSauna" name="allowSauna" />
+                  <span>{{ 'package.allowSaunaCheck' | t }}</span>
+                </label>
+                <label class="gp-checkbox-row">
+                  <input type="checkbox" [(ngModel)]="form.allowGuests" name="allowGuests" />
+                  <span>{{ 'package.allowGuestsCheck' | t }}</span>
+                </label>
+                <label class="gp-checkbox-row">
+                  <input type="checkbox" [(ngModel)]="form.popular" name="popular" />
+                  <span>{{ 'package.popularCheck' | t }}</span>
+                </label>
+              </div>
+            </div>
+            <div class="gp-modal-footer">
+              <button type="button" class="btn btn-secondary" (click)="closeModal()" [disabled]="submitting()">{{ 'common.cancel' | t }}</button>
+              <button type="submit" class="btn btn-primary" [disabled]="submitting()">
+                {{ (submitting() ? 'common.saving' : (editingPkg() ? 'common.saveChanges' : 'package.createSubmit')) | t }}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
+
+      <app-confirm-dialog
+        [open]="deleteDialogOpen()"
+        [title]="'package.deleteTitle' | t"
+        [message]="'package.deleteMessage' | t: { name: deletingPkg()?.name || '' }"
+        [confirmText]="'package.deleteConfirm' | t"
+        variant="danger"
+        [loading]="submitting()"
+        (cancelled)="deleteDialogOpen.set(false)"
+        (confirmed)="confirmDelete()"
+      ></app-confirm-dialog>
     </div>
   `,
   styles: [`
-    .packages-page {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
+    .gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+    .gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .line-through { text-decoration: line-through; }
+    .gp-row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+    .text-right { text-align: right; }
+    .gp-modal-lg { max-width: 680px; }
+    .gp-modal-form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
     }
-    .page-header {
+    .gp-col-span-2 { grid-column: span 2; }
+    .gp-checkboxes {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
       flex-wrap: wrap;
       gap: 16px;
     }
-    .subtitle {
-      font-size: 0.85rem;
-      color: #94a3b8;
-    }
-
-    .packages-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-      gap: 20px;
-    }
-    .package-card {
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 18px;
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      position: relative;
-      transition: all 0.2s;
-    }
-    .package-card:hover {
-      transform: translateY(-3px);
-      border-color: rgba(34, 197, 94, 0.4);
-    }
-    .package-card.popular {
-      border-color: #22c55e;
-      background: linear-gradient(180deg, #0f1c2d 0%, #0b1326 100%);
-      box-shadow: 0 10px 30px rgba(34, 197, 94, 0.15);
-    }
-
-    .popular-badge {
-      position: absolute;
-      top: -12px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: #22c55e;
-      color: #060e20;
-      font-size: 0.68rem;
-      font-weight: 800;
-      padding: 4px 12px;
-      border-radius: 9999px;
-      letter-spacing: 0.06em;
-    }
-
-    .pkg-header {
+    .gp-checkbox-row {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      margin-top: 4px;
-    }
-    .category-tag {
-      font-size: 0.72rem;
-      font-weight: 800;
-      color: #22c55e;
-      background: rgba(34, 197, 94, 0.12);
-      padding: 3px 8px;
-      border-radius: 4px;
-    }
-    .duration-tag {
-      font-size: 0.75rem;
-      color: #94a3b8;
-      font-weight: 700;
-    }
-
-    .pkg-name {
-      font-size: 1.25rem;
-    }
-    .pkg-desc {
-      font-size: 0.8rem;
-      color: #94a3b8;
-      line-height: 1.4;
-    }
-
-    .price-box {
-      display: flex;
-      align-items: baseline;
-      gap: 10px;
-      margin: 4px 0;
-    }
-    .price-val {
-      font-size: 1.8rem;
-      font-weight: 800;
-      color: #f1f5f9;
-    }
-    .price-val small {
-      font-size: 0.9rem;
-      color: #94a3b8;
-    }
-    .orig-price {
-      font-size: 0.85rem;
-      color: #64748b;
-      text-decoration: line-through;
-    }
-
-    .perks-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      background: #131b2e;
-      padding: 14px;
-      border-radius: 12px;
-      font-size: 0.8rem;
-    }
-    .perk-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      line-height: 1.35;
-    }
-    .check-icon {
-      color: #22c55e;
-      font-weight: 800;
-    }
-
-    .extra-tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .extra-pill {
-      font-size: 0.7rem;
-      padding: 4px 8px;
-      background: rgba(6, 182, 212, 0.12);
-      color: #06b6d4;
-      border-radius: 6px;
-      border: 1px solid rgba(6, 182, 212, 0.25);
-    }
-
-    .card-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-top: auto;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
-      padding-top: 14px;
-    }
-    .status-indicator {
-      font-size: 0.75rem;
-      color: #22c55e;
-      font-weight: 700;
-    }
-    .status-indicator.inactive {
-      color: #ef4444;
-    }
-
-    .form-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
-    }
-    .checkbox-row {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      margin-top: 28px;
-    }
-    .checkbox-row label {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 0.82rem;
+      gap: 7px;
+      font-size: 0.875rem;
       cursor: pointer;
+    }
+    @media (max-width: 640px) {
+      .gp-modal-form-grid { grid-template-columns: 1fr; }
+      .gp-col-span-2 { grid-column: span 1; }
     }
   `]
 })
-export class PackageManagementComponent {
-  gymData = inject(GymDataService);
-  toast = inject(ToastService);
+export class PackageManagementComponent implements OnInit {
+  private readonly gymApi = inject(GymApiService);
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+  private readonly toast = inject(ToastService);
 
-  showAddModal = signal(false);
+  packages = signal<PackageDto[]>([]);
+  loading = signal(true);
+  error = signal<string | null>(null);
+  submitting = signal(false);
 
-  newForm = {
-    name: '',
+  page = signal(0);
+  readonly size = 10;
+  totalElements = signal(0);
+  totalPages = signal(0);
+
+  keyword = '';
+  categoryFilter: PackageCategory | '' = '';
+  statusFilter: PackageStatus | '' = '';
+
+  modalOpen = signal(false);
+  editingPkg = signal<PackageDto | null>(null);
+  deleteDialogOpen = signal(false);
+  deletingPkg = signal<PackageDto | null>(null);
+
+  form: {
+    code: string;
+    name: string;
+    description: string;
+    category: PackageCategory;
+    price: number;
+    originalPrice: number | null;
+    durationDays: number;
+    durationMonths: number;
+    ptSessionsIncluded: number;
+    allowSauna: boolean;
+    allowGuests: boolean;
+    popular: boolean;
+  } = {
     code: '',
-    durationMonths: 6,
-    category: 'GOLD' as GymPackage['category'],
-    price: 5000000,
-    originalPrice: 6500000,
-    ptSessionsIncluded: 3,
-    allowSauna: true,
+    name: '',
+    description: '',
+    category: 'GOLD',
+    price: 1200000,
+    originalPrice: null,
+    durationDays: 30,
+    durationMonths: 1,
+    ptSessionsIncluded: 0,
+    allowSauna: false,
     allowGuests: false,
-    featuresText: 'Tập luyện toàn diện khung giờ\nTham gia các lớp Yoga, HIIT'
+    popular: false
   };
+  benefitsText = '';
 
-  savePackage() {
-    if (!this.newForm.name || !this.newForm.price) {
-      this.toast.warning('Thiếu thông tin', 'Vui lòng nhập tên và giá gói tập!');
+  ngOnInit(): void {
+    this.loadPackages();
+  }
+
+  loadPackages(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getPackages({
+        keyword: this.keyword.trim() || undefined,
+        category: this.categoryFilter || undefined,
+        status: this.statusFilter || undefined,
+        page: this.page(),
+        size: this.size
+      })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.packages.set(res.content || []);
+          this.totalElements.set(res.totalElements || 0);
+          this.totalPages.set(res.totalPages || 0);
+        },
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('package.errorFallback'))
+      });
+  }
+
+  search(): void {
+    this.page.set(0);
+    this.loadPackages();
+  }
+
+  onPageChange(p: number): void {
+    this.page.set(p);
+    this.loadPackages();
+  }
+
+  openCreateModal(): void {
+    this.editingPkg.set(null);
+    this.form = {
+      code: '',
+      name: '',
+      description: '',
+      category: 'GOLD',
+      price: 1200000,
+      originalPrice: null,
+      durationDays: 30,
+      durationMonths: 1,
+      ptSessionsIncluded: 0,
+      allowSauna: false,
+      allowGuests: false,
+      popular: false
+    };
+    this.benefitsText = '';
+    this.modalOpen.set(true);
+  }
+
+  openEditModal(p: PackageDto): void {
+    this.editingPkg.set(p);
+    this.form = {
+      code: p.code,
+      name: p.name,
+      description: p.description || '',
+      category: p.category || 'GOLD',
+      price: p.price,
+      originalPrice: p.originalPrice,
+      durationDays: p.durationDays,
+      durationMonths: p.durationMonths,
+      ptSessionsIncluded: p.ptSessionsIncluded || 0,
+      allowSauna: p.allowSauna,
+      allowGuests: p.allowGuests,
+      popular: p.popular
+    };
+    this.benefitsText = (p.benefits || []).join('\n');
+    this.modalOpen.set(true);
+  }
+
+  closeModal(): void {
+    if (!this.submitting()) this.modalOpen.set(false);
+  }
+
+  savePackage(): void {
+    if (!this.form.name.trim() || (!this.editingPkg() && !this.form.code.trim())) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.packageCodeAndNameRequired'));
       return;
     }
 
-    const feats = this.newForm.featuresText.split('\n').map(f => f.trim()).filter(f => !!f);
+    const benefits = this.benefitsText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
 
-    this.gymData.addPackage({
-      name: this.newForm.name,
-      code: this.newForm.code || 'PKG-CUSTOM',
-      durationMonths: this.newForm.durationMonths,
-      category: this.newForm.category,
-      price: this.newForm.price,
-      originalPrice: this.newForm.originalPrice,
-      description: 'Gói thành viên chất lượng cao tại Apex Gym.',
-      features: feats.length ? feats : ['Tập luyện thiết bị tạ & Cardio'],
-      isPopular: false,
-      status: 'ACTIVE',
-      ptSessionsIncluded: this.newForm.ptSessionsIncluded,
-      allowSauna: this.newForm.allowSauna,
-      allowGuests: this.newForm.allowGuests
-    });
-
-    this.toast.success('Thành công', `Đã thêm gói tập ${this.newForm.name}!`);
-    this.showAddModal.set(false);
+    this.submitting.set(true);
+    const editing = this.editingPkg();
+    if (editing) {
+      this.gymApi
+        .updatePackage(editing.id, {
+          name: this.form.name.trim(),
+          description: this.form.description.trim() || null,
+          benefits,
+          price: Number(this.form.price),
+          originalPrice: this.form.originalPrice ? Number(this.form.originalPrice) : null,
+          durationDays: Number(this.form.durationDays),
+          durationMonths: Number(this.form.durationMonths),
+          category: this.form.category,
+          ptSessionsIncluded: Number(this.form.ptSessionsIncluded || 0),
+          allowSauna: this.form.allowSauna,
+          allowGuests: this.form.allowGuests,
+          popular: this.form.popular
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            this.modalOpen.set(false);
+            this.toast.success(this.i18n.t('package.toastUpdated'));
+            this.loadPackages();
+          },
+          error: (err) => this.toast.error(this.i18n.t('member.toastUpdateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+        });
+    } else {
+      this.gymApi
+        .createPackage({
+          code: this.form.code.trim(),
+          name: this.form.name.trim(),
+          description: this.form.description.trim() || undefined,
+          benefits,
+          price: Number(this.form.price),
+          originalPrice: this.form.originalPrice ? Number(this.form.originalPrice) : undefined,
+          durationDays: Number(this.form.durationDays),
+          durationMonths: Number(this.form.durationMonths),
+          category: this.form.category,
+          ptSessionsIncluded: Number(this.form.ptSessionsIncluded || 0),
+          allowSauna: this.form.allowSauna,
+          allowGuests: this.form.allowGuests,
+          popular: this.form.popular
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            this.modalOpen.set(false);
+            this.toast.success(this.i18n.t('package.toastCreated'));
+            this.loadPackages();
+          },
+          error: (err) => this.toast.error(this.i18n.t('package.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+        });
+    }
   }
 
-  deletePackage(id: string) {
-    if (confirm('Bạn có chắc chắn muốn xóa gói tập này?')) {
-      this.gymData.deletePackage(id);
-      this.toast.info('Đã xóa', 'Gói tập đã được xóa khỏi bảng giá.');
-    }
+  toggleStatus(p: PackageDto): void {
+    const next: PackageStatus = p.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    this.gymApi.updatePackageStatus(p.id, next).subscribe({
+      next: () => {
+        this.toast.success(this.i18n.t('package.toastStatusChanged'), `${p.name} → ${next}`);
+        this.loadPackages();
+      },
+      error: (err) => this.toast.error(this.i18n.t('notification.actionFailed'), err?.error?.message || this.i18n.t('notification.actionFailed'))
+    });
+  }
+
+  askDelete(p: PackageDto): void {
+    this.deletingPkg.set(p);
+    this.deleteDialogOpen.set(true);
+  }
+
+  confirmDelete(): void {
+    const target = this.deletingPkg();
+    if (!target) return;
+    this.submitting.set(true);
+    this.gymApi
+      .deletePackage(target.id)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.deleteDialogOpen.set(false);
+          this.toast.success(this.i18n.t('package.toastDeleted'));
+          this.loadPackages();
+        },
+        error: (err) => this.toast.error(this.i18n.t('notification.deleteFailed'), err?.error?.message || this.i18n.t('notification.deleteFailed'))
+      });
   }
 }

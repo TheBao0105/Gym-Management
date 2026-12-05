@@ -1,331 +1,427 @@
-import { Component, inject, signal, computed } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { GymApiService } from '../../../core/services/gym-api.service';
+import { AuthService } from '../../../core/services/auth.service';
+import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
-import { User, UserRole } from '../../../core/models/gym.model';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import { AccountStatus, UserDto } from '../../../core/models/api.models';
+import { UserRole } from '../../../core/models/gym.model';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-account-management',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PaginationComponent, TranslatePipe],
   template: `
-    <div class="accounts-page">
-      <div class="page-header">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Quản Lý Tài Khoản Hệ Thống (Admin Only)</h2>
-          <p class="subtitle">Phân quyền vai trò Quản trị viên, Nhân viên và Hội viên đăng nhập hệ thống OS</p>
+          <h1 class="gp-page-title">{{ 'user.title' | t }}</h1>
+          <p class="gp-page-subtitle">{{ 'user.subtitle' | t }}</p>
         </div>
-        <button class="btn btn-primary" (click)="showAddModal.set(true)">
-          + Tạo Tài Khoản Mới
+        <button type="button" class="btn btn-primary" *ngIf="activeTab() === 'users'" (click)="openCreateModal()">
+          {{ 'user.addBtn' | t }}
         </button>
       </div>
 
-      <!-- FILTERS -->
-      <div class="filters-bar">
-        <div class="search-box">
-          <input 
-            type="text" 
-            [(ngModel)]="searchQuery" 
-            placeholder="Tìm tài khoản theo tên, email, username..." 
-          />
-        </div>
-
-        <div class="role-tabs">
-          <button [class.active]="roleFilter() === 'ALL'" (click)="roleFilter.set('ALL')">Tất cả</button>
-          <button [class.active]="roleFilter() === 'ADMIN'" (click)="roleFilter.set('ADMIN')">Admin</button>
-          <button [class.active]="roleFilter() === 'STAFF'" (click)="roleFilter.set('STAFF')">Nhân viên</button>
-          <button [class.active]="roleFilter() === 'MEMBER'" (click)="roleFilter.set('MEMBER')">Hội viên</button>
-        </div>
+      <div class="gp-tabs" style="margin-bottom: 18px;">
+        <button type="button" class="gp-tab" [class.active]="activeTab() === 'users'" (click)="activeTab.set('users')">
+          {{ 'user.tabUsers' | t }}
+        </button>
+        <button type="button" class="gp-tab" [class.active]="activeTab() === 'security'" (click)="activeTab.set('security')">
+          {{ 'user.tabSecurity' | t }}
+        </button>
       </div>
 
-      <!-- ACCOUNTS TABLE -->
-      <div class="data-table-container">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>NGƯỜI DÙNG</th>
-              <th>TÊN ĐĂNG NHẬP</th>
-              <th>VAI TRÒ</th>
-              <th>SỐ ĐIỆN THOẠI</th>
-              <th>NGÀY TẠO</th>
-              <th>TRẠNG THÁI</th>
-              <th style="text-align: right;">THAO TÁC</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr *ngFor="let u of filteredUsers()">
-              <td>
-                <div class="user-meta">
-                  <div class="u-avatar">{{ u.avatar }}</div>
-                  <div>
-                    <strong>{{ u.fullName }}</strong>
-                    <small>{{ u.email }}</small>
-                  </div>
-                </div>
-              </td>
-              <td><span class="font-mono text-cyan">{{ u.username }}</span></td>
-              <td>
-                <span 
-                  class="badge"
-                  [ngClass]="{
-                    'badge-danger': u.role === 'ADMIN',
-                    'badge-info': u.role === 'STAFF',
-                    'badge-success': u.role === 'MEMBER'
-                  }"
-                >
-                  {{ u.role }}
-                </span>
-              </td>
-              <td class="font-mono">{{ u.phone }}</td>
-              <td class="font-mono text-dim">{{ u.createdAt }}</td>
-              <td>
-                <span 
-                  class="badge"
-                  [ngClass]="u.status === 'ACTIVE' ? 'badge-success' : 'badge-danger'"
-                >
-                  {{ u.status === 'ACTIVE' ? 'Hoạt động' : 'Đã khóa' }}
-                </span>
-              </td>
-              <td style="text-align: right;">
-                <div class="actions">
-                  <button 
-                    class="btn btn-sm"
-                    [ngClass]="u.status === 'ACTIVE' ? 'btn-danger' : 'btn-secondary'"
-                    (click)="toggleStatus(u)"
-                    title="Khóa hoặc Mở khóa"
-                  >
-                    {{ u.status === 'ACTIVE' ? 'Khóa' : 'Mở' }}
-                  </button>
-                  <button class="btn-icon text-red" (click)="deleteUser(u)" title="Xóa tài khoản">🗑️</button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <!-- TAB 1: USERS -->
+      <ng-container *ngIf="activeTab() === 'users'">
+        <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
+          <div class="gp-toolbar">
+            <div class="gp-search-box">
+              <input
+                type="text"
+                class="gp-input"
+                [(ngModel)]="keyword"
+                (keyup.enter)="search()"
+                [placeholder]="'user.searchPlaceholder' | t"
+              />
+            </div>
+            <select class="gp-select" style="width: 160px;" [(ngModel)]="roleFilter" (change)="search()">
+              <option value="">{{ 'common.allRoles' | t }}</option>
+              <option value="ADMIN">ADMIN</option>
+              <option value="EMPLOYEE">EMPLOYEE</option>
+              <option value="MEMBER">MEMBER</option>
+            </select>
+            <select class="gp-select" style="width: 160px;" [(ngModel)]="statusFilter" (change)="search()">
+              <option value="">{{ 'common.allStatuses' | t }}</option>
+              <option value="ACTIVE">{{ 'user.statusActiveOpt' | t }}</option>
+              <option value="LOCKED">{{ 'user.statusLockedOpt' | t }}</option>
+            </select>
+            <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.search' | t }}</button>
+          </div>
+        </div>
+
+        <div class="gp-card gp-state-box" *ngIf="loading()">
+          <div class="gp-spinner"></div>
+          <h3>{{ 'user.loading' | t }}</h3>
+        </div>
+
+        <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+          <h3>{{ 'user.errorTitle' | t }}</h3>
+          <p>{{ error() }}</p>
+          <button type="button" class="btn btn-primary" (click)="loadUsers()">{{ 'common.retry' | t }}</button>
+        </div>
+
+        <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && users().length === 0">
+          <h3>{{ 'user.emptyTitle' | t }}</h3>
+        </div>
+
+        <div class="gp-card" *ngIf="!loading() && !error() && users().length > 0">
+          <div class="gp-table-wrap">
+            <table class="gp-table">
+              <thead>
+                <tr>
+                  <th>{{ 'user.colNameEmail' | t }}</th>
+                  <th>{{ 'user.colPhone' | t }}</th>
+                  <th>{{ 'user.colRole' | t }}</th>
+                  <th>{{ 'common.status' | t }}</th>
+                  <th>{{ 'user.colLastLogin' | t }}</th>
+                  <th class="text-right">{{ 'common.actions' | t }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let u of users()">
+                  <td>
+                    <div class="gp-cell-title">{{ u.fullName }}</div>
+                    <div class="gp-cell-sub">{{ u.email }}</div>
+                  </td>
+                  <td class="tabular-nums">{{ u.phone || '—' }}</td>
+                  <td>
+                    <span class="gp-badge" [ngClass]="roleBadge(u.role)">{{ u.role }}</span>
+                  </td>
+                  <td>
+                    <span class="gp-badge" [ngClass]="u.status === 'ACTIVE' ? 'gp-badge-success' : 'gp-badge-danger'">
+                      {{ (u.status === 'ACTIVE' ? 'user.statusActive' : 'user.statusLocked') | t }}
+                    </span>
+                  </td>
+                  <td class="tabular-nums">{{ u.lastLoginAt ? formatDateTime(u.lastLoginAt) : ('user.neverLoggedIn' | t) }}</td>
+                  <td class="text-right">
+                    <div class="gp-row-actions">
+                      <button type="button" class="btn btn-secondary btn-sm" (click)="openEditModal(u)">{{ 'common.edit' | t }}</button>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        [ngClass]="u.status === 'ACTIVE' ? 'btn-danger' : 'btn-primary'"
+                        (click)="toggleLock(u)"
+                      >
+                        {{ (u.status === 'ACTIVE' ? 'user.lockBtn' : 'user.unlockBtn') | t }}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <app-pagination
+            [page]="page()"
+            [size]="size"
+            [totalElements]="totalElements()"
+            [totalPages]="totalPages()"
+            (pageChange)="onPageChange($event)"
+          ></app-pagination>
+        </div>
+      </ng-container>
+
+      <!-- TAB 2: PROFILE & CHANGE PASSWORD -->
+      <div class="gp-card gp-card-pad" style="max-width:520px;" *ngIf="activeTab() === 'security'">
+        <h3 style="font-size:1.05rem;font-weight:700;color:var(--gp-heading);margin-bottom:6px;">
+          {{ 'settings.adminAccountInfo' | t }}
+        </h3>
+        <p style="font-size:0.875rem;color:var(--gp-muted);margin-bottom:16px;">
+          {{ auth.currentUser()?.fullName }} · {{ auth.currentUser()?.email }}
+        </p>
+
+        <div class="gp-alert gp-alert-danger" *ngIf="displayPwdError()" style="margin-bottom:14px;">
+          {{ displayPwdError() }}
+        </div>
+
+        <form (ngSubmit)="submitChangePassword()" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="gp-field">
+            <label class="gp-label">{{ 'settings.currentPasswordLabel' | t }}</label>
+            <input type="password" class="gp-input" [(ngModel)]="pwdForm.currentPassword" name="currentPassword" required />
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'settings.newPasswordLabel' | t }}</label>
+            <input type="password" class="gp-input" [(ngModel)]="pwdForm.newPassword" name="newPassword" required />
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'settings.confirmPasswordLabel' | t }}</label>
+            <input type="password" class="gp-input" [(ngModel)]="pwdForm.confirmPassword" name="confirmPassword" required />
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="submit" class="btn btn-primary" [disabled]="savingPwd()">
+              {{ (savingPwd() ? 'common.updating' : 'settings.changePasswordBtn') | t }}
+            </button>
+          </div>
+        </form>
       </div>
 
-      <!-- MODAL: ADD ACCOUNT -->
-      <div class="modal-backdrop" *ngIf="showAddModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Tạo Tài Khoản Hệ Thống Mới</h3>
-            <button class="btn-icon" (click)="showAddModal.set(false)">✕</button>
+      <!-- Create / Edit User Modal -->
+      <div class="gp-modal-backdrop" *ngIf="modalOpen()" (click)="closeModal()">
+        <div class="gp-modal" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ (editingUser() ? 'user.editModalTitle' : 'user.createModalTitle') | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModal()">✕</button>
           </div>
-          <div class="modal-body">
-            <form (ngSubmit)="saveUser()">
-              <div class="form-group">
-                <label class="form-label">Họ và tên *</label>
-                <input type="text" class="form-control" [(ngModel)]="newForm.fullName" name="fullName" required placeholder="Trần Văn B" />
+          <form (ngSubmit)="saveUser()">
+            <div class="gp-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.fullNameLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="userForm.fullName" name="fullName" required />
               </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Tên đăng nhập (Username) *</label>
-                  <input type="text" class="form-control" [(ngModel)]="newForm.username" name="username" required placeholder="tranvanb" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Email *</label>
-                  <input type="email" class="form-control" [(ngModel)]="newForm.email" name="email" required placeholder="vanb@apex.gym" />
-                </div>
+              <div class="gp-field" *ngIf="!editingUser()">
+                <label class="gp-label">{{ 'member.emailLabel' | t }}</label>
+                <input type="email" class="gp-input" [(ngModel)]="userForm.email" name="email" required />
               </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Vai trò (Role) *</label>
-                  <select class="form-control" [(ngModel)]="newForm.role" name="role">
-                    <option value="ADMIN">Quản Trị Viên (ADMIN)</option>
-                    <option value="STAFF">Nhân Viên (STAFF)</option>
-                    <option value="MEMBER">Hội Viên (MEMBER)</option>
-                  </select>
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Số điện thoại</label>
-                  <input type="tel" class="form-control" [(ngModel)]="newForm.phone" name="phone" placeholder="0988112233" />
-                </div>
+              <div class="gp-field" *ngIf="!editingUser()">
+                <label class="gp-label">{{ 'user.passwordLabel' | t }}</label>
+                <input type="password" class="gp-input" [(ngModel)]="userForm.password" name="password" required />
               </div>
-
-              <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" (click)="showAddModal.set(false)">Hủy</button>
-                <button type="submit" class="btn btn-primary">Tạo Tài Khoản</button>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.phoneLabel' | t }}</label>
+                <input type="tel" class="gp-input" [(ngModel)]="userForm.phone" name="phone" />
               </div>
-            </form>
-          </div>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'user.roleLabel' | t }}</label>
+                <select class="gp-select" [(ngModel)]="userForm.role" name="role">
+                  <option value="ADMIN">{{ 'user.roleAdminOpt' | t }}</option>
+                  <option value="EMPLOYEE">{{ 'user.roleEmployeeOpt' | t }}</option>
+                  <option value="MEMBER">{{ 'user.roleMemberOpt' | t }}</option>
+                </select>
+              </div>
+            </div>
+            <div class="gp-modal-footer">
+              <button type="button" class="btn btn-secondary" (click)="closeModal()">{{ 'common.cancel' | t }}</button>
+              <button type="submit" class="btn btn-primary" [disabled]="submitting()">
+                {{ (submitting() ? 'common.saving' : (editingUser() ? 'common.saveUpdate' : 'user.createSubmit')) | t }}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </div>
   `,
   styles: [`
-    .accounts-page {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-    .subtitle {
-      font-size: 0.85rem;
-      color: #94a3b8;
-    }
-
-    .filters-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 12px 16px;
-    }
-    .search-box input {
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      padding: 9px 14px;
-      color: #f1f5f9;
-      font-size: 0.85rem;
-      width: 320px;
-      outline: none;
-    }
-    .search-box input:focus {
-      border-color: #22c55e;
-    }
-
-    .role-tabs {
-      display: flex;
-      gap: 6px;
-      background: #131b2e;
-      padding: 4px;
-      border-radius: 8px;
-    }
-    .role-tabs button {
-      background: transparent;
-      border: none;
-      color: #94a3b8;
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-size: 0.78rem;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .role-tabs button.active {
-      background: #22c55e;
-      color: #060e20;
-    }
-
-    .user-meta {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .u-avatar {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      background: #1c263d;
-      color: #22c55e;
-      font-weight: 800;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.75rem;
-    }
-    .user-meta strong {
-      display: block;
-      font-size: 0.85rem;
-    }
-    .user-meta small {
-      font-size: 0.7rem;
-      color: #64748b;
-    }
-
-    .actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 6px;
-    }
-
-    .form-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
-    }
+    .gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+    .gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .gp-row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
+    .text-right { text-align: right; }
   `]
 })
-export class AccountManagementComponent {
-  gymData = inject(GymDataService);
-  toast = inject(ToastService);
+export class AccountManagementComponent implements OnInit {
+  private readonly gymApi = inject(GymApiService);
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+  private readonly toast = inject(ToastService);
 
-  searchQuery = '';
-  roleFilter = signal<string>('ALL');
-  showAddModal = signal(false);
+  activeTab = signal<'users' | 'security'>('users');
+  users = signal<UserDto[]>([]);
+  loading = signal(true);
+  error = signal<string | null>(null);
+  submitting = signal(false);
 
-  newForm = {
-    fullName: '',
-    username: '',
-    email: '',
-    phone: '',
-    role: 'STAFF' as UserRole
-  };
+  page = signal(0);
+  readonly size = 10;
+  totalElements = signal(0);
+  totalPages = signal(0);
 
-  filteredUsers = computed(() => {
-    let list = this.gymData.users();
+  keyword = '';
+  roleFilter: UserRole | '' = '';
+  statusFilter: AccountStatus | '' = '';
 
-    if (this.roleFilter() !== 'ALL') {
-      list = list.filter(u => u.role === this.roleFilter());
-    }
+  modalOpen = signal(false);
+  editingUser = signal<UserDto | null>(null);
+  userForm: {
+    fullName: string;
+    email: string;
+    password: string;
+    phone: string;
+    role: UserRole;
+  } = { fullName: '', email: '', password: '', phone: '', role: 'EMPLOYEE' };
 
-    if (this.searchQuery.trim()) {
-      const q = this.searchQuery.toLowerCase();
-      list = list.filter(u =>
-        u.fullName.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.username.toLowerCase().includes(q) ||
-        u.phone.includes(q)
-      );
-    }
+  pwdForm = { currentPassword: '', newPassword: '', confirmPassword: '' };
+  savingPwd = signal(false);
+  pwdErrorKey = signal<string | null>(null);
+  pwdError = signal<string | null>(null);
 
-    return list;
-  });
+  ngOnInit(): void {
+    this.loadUsers();
+  }
 
-  saveUser() {
-    if (!this.newForm.fullName || !this.newForm.username || !this.newForm.email) {
-      this.toast.warning('Thiếu thông tin', 'Vui lòng điền họ tên, tên đăng nhập và email!');
+  loadUsers(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getUsers({
+        keyword: this.keyword.trim() || undefined,
+        role: this.roleFilter || undefined,
+        status: this.statusFilter || undefined,
+        page: this.page(),
+        size: this.size
+      })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.users.set(res.content || []);
+          this.totalElements.set(res.totalElements || 0);
+          this.totalPages.set(res.totalPages || 0);
+        },
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('user.errorFallback'))
+      });
+  }
+
+  search(): void {
+    this.page.set(0);
+    this.loadUsers();
+  }
+
+  onPageChange(p: number): void {
+    this.page.set(p);
+    this.loadUsers();
+  }
+
+  openCreateModal(): void {
+    this.editingUser.set(null);
+    this.userForm = { fullName: '', email: '', password: '', phone: '', role: 'EMPLOYEE' };
+    this.modalOpen.set(true);
+  }
+
+  openEditModal(u: UserDto): void {
+    this.editingUser.set(u);
+    this.userForm = { fullName: u.fullName, email: u.email, password: '', phone: u.phone || '', role: u.role };
+    this.modalOpen.set(true);
+  }
+
+  closeModal(): void {
+    if (!this.submitting()) this.modalOpen.set(false);
+  }
+
+  saveUser(): void {
+    if (!this.userForm.fullName.trim()) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.fullNameRequired'));
       return;
     }
 
-    const initials = this.newForm.fullName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
-
-    this.gymData.addUser({
-      fullName: this.newForm.fullName,
-      username: this.newForm.username,
-      email: this.newForm.email,
-      phone: this.newForm.phone || '0900000000',
-      role: this.newForm.role,
-      avatar: initials,
-      status: 'ACTIVE'
-    });
-
-    this.toast.success('Thành công', `Đã tạo tài khoản cho ${this.newForm.fullName} (${this.newForm.role})!`);
-    this.showAddModal.set(false);
-  }
-
-  toggleStatus(u: User) {
-    this.gymData.toggleUserStatus(u.id);
-    this.toast.info('Cập nhật trạng thái', `Đã ${u.status === 'ACTIVE' ? 'khóa' : 'mở khóa'} tài khoản ${u.username}!`);
-  }
-
-  deleteUser(u: User) {
-    if (confirm(`Bạn có chắc chắn muốn xóa tài khoản "${u.username}"?`)) {
-      this.gymData.deleteUser(u.id);
-      this.toast.info('Đã xóa', 'Tài khoản đã được xóa khỏi hệ thống.');
+    this.submitting.set(true);
+    const editing = this.editingUser();
+    if (editing) {
+      this.gymApi
+        .updateUser(editing.id, {
+          fullName: this.userForm.fullName.trim(),
+          phone: this.userForm.phone.trim() || null
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            if (this.userForm.role !== editing.role) {
+              this.gymApi.updateUserRole(editing.id, this.userForm.role).subscribe({
+                next: () => {
+                  this.modalOpen.set(false);
+                  this.toast.success(this.i18n.t('user.toastUpdatedWithRole'));
+                  this.loadUsers();
+                }
+              });
+            } else {
+              this.modalOpen.set(false);
+              this.toast.success(this.i18n.t('user.toastUpdated'));
+              this.loadUsers();
+            }
+          },
+          error: (err) => this.toast.error(this.i18n.t('notification.updateFailed'), err?.error?.message || this.i18n.t('notification.actionFailed'))
+        });
+    } else {
+      if (!this.userForm.email.trim() || this.userForm.password.length < 6) {
+        this.submitting.set(false);
+        this.toast.warning(this.i18n.t('validation.invalidDataTitle'), this.i18n.t('validation.emailAndPasswordMin6'));
+        return;
+      }
+      this.gymApi
+        .createUser({
+          fullName: this.userForm.fullName.trim(),
+          email: this.userForm.email.trim(),
+          password: this.userForm.password,
+          phone: this.userForm.phone.trim() || undefined,
+          role: this.userForm.role
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            this.modalOpen.set(false);
+            this.toast.success(this.i18n.t('user.toastCreated'));
+            this.loadUsers();
+          },
+          error: (err) => this.toast.error(this.i18n.t('user.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+        });
     }
+  }
+
+  toggleLock(u: UserDto): void {
+    const next: AccountStatus = u.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE';
+    this.gymApi.updateUserStatus(u.id, next).subscribe({
+      next: () => {
+        this.toast.success(this.i18n.t(next === 'LOCKED' ? 'user.toastLocked' : 'user.toastUnlocked'));
+        this.loadUsers();
+      },
+      error: (err) => this.toast.error(this.i18n.t('notification.actionFailed'), err?.error?.message || this.i18n.t('notification.actionFailed'))
+    });
+  }
+
+  displayPwdError(): string | null {
+    const key = this.pwdErrorKey();
+    return key ? this.i18n.t(key) : this.pwdError();
+  }
+
+  submitChangePassword(): void {
+    this.pwdErrorKey.set(null);
+    this.pwdError.set(null);
+    if (!this.pwdForm.currentPassword || this.pwdForm.newPassword.length < 6) {
+      this.pwdErrorKey.set('validation.currentAndNewPasswordMin6');
+      return;
+    }
+    if (this.pwdForm.newPassword !== this.pwdForm.confirmPassword) {
+      this.pwdErrorKey.set('validation.passwordMismatch');
+      return;
+    }
+    this.savingPwd.set(true);
+    this.auth
+      .changePassword(this.pwdForm.currentPassword, this.pwdForm.newPassword)
+      .pipe(finalize(() => this.savingPwd.set(false)))
+      .subscribe({
+        next: () => {
+          this.pwdForm = { currentPassword: '', newPassword: '', confirmPassword: '' };
+          this.toast.success(this.i18n.t('settings.toastPasswordChangedShort'));
+        },
+        error: (err) => {
+          if (err?.error?.message) {
+            this.pwdError.set(err.error.message);
+          } else {
+            this.pwdErrorKey.set('validation.wrongCurrentPasswordFallback');
+          }
+        }
+      });
+  }
+
+  roleBadge(r: UserRole): string {
+    if (r === 'ADMIN') return 'gp-badge-info';
+    if (r === 'EMPLOYEE') return 'gp-badge-warning';
+    return 'gp-badge-neutral';
+  }
+
+  formatDateTime(iso: string): string {
+    return this.i18n.formatDateTime(iso);
   }
 }

@@ -1,657 +1,1552 @@
-import { Component, inject } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterModule, Router } from '@angular/router';
-import { FormsModule } from '@angular/forms';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { RouterLink } from '@angular/router';
+import { catchError, finalize, forkJoin, of } from 'rxjs';
+import { GymApiService } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { I18nService } from '../../../core/services/i18n.service';
+import { GpIconComponent } from '../../../shared/components/icon/gp-icon.component';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import {
+  CheckInStatisticsDto,
+  DashboardStatisticsDto,
+  MemberStatisticsDto,
+  MembershipDto,
+  ScheduleDto,
+  TrainerDto
+} from '../../../core/models/api.models';
+
+interface GrowthPoint {
+  key: string;
+  label: string;
+  subLabel: string;
+  count: number;
+  x: number;
+  y: number;
+}
+
+interface AttendanceBar {
+  dateKey: string;
+  dayLabel: string;
+  shortDate: string;
+  count: number;
+  heightPct: number;
+  isToday: boolean;
+}
+
+interface RankedTrainer {
+  id: number;
+  fullName: string;
+  initials: string;
+  specialty: string;
+  experienceYears: number;
+  classCount: number;
+  bookedTotal: number;
+  utilizationPct: number;
+}
 
 @Component({
   selector: 'app-admin-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterModule, FormsModule],
+  imports: [CommonModule, RouterLink, GpIconComponent, TranslatePipe],
   template: `
-    <div class="dashboard-container">
-      <!-- WELCOME HERO BANNER -->
-      <section class="welcome-banner">
-        <div>
-          <div class="badge-row">
-            <span class="sub-badge">APEX FLAGSHIP Q.1</span>
-            <span class="tram-id">ID TRẠM: #APX-HCM-01</span>
-          </div>
-
-          <h1 class="welcome-title">Xin chào, {{ auth.currentUser()?.fullName }} 👋</h1>
-          <p class="welcome-desc">Báo cáo vận hành CLB Apex Center - Ca trực: 06:00 - 22:30</p>
+    <div class="gp-dash">
+      <!-- Top Quick Action Strip -->
+      <div class="gp-dash-topbar">
+        <div class="gp-dash-welcome">
+          <h1 class="gp-dash-heading">{{ 'dashboard.heading' | t }}</h1>
+          <p class="gp-dash-desc">
+            {{ 'dashboard.description' | t }}
+          </p>
         </div>
-
-        <div class="banner-cta">
-          <button routerLink="/admin/qr-checkin" class="btn btn-primary">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="3" width="6" height="6" />
-              <rect x="15" y="3" width="6" height="6" />
-              <rect x="3" y="15" width="6" height="6" />
-              <path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2v2h-2z" />
-            </svg>
-            Quét mã Check-in tức thì
+        <div class="gp-dash-actions">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            [disabled]="loading()"
+            (click)="loadDashboardData()"
+          >
+            <app-gp-icon name="refresh" [size]="15"></app-gp-icon>
+            <span>{{ 'common.refresh' | t }}</span>
           </button>
-
-          <button routerLink="/admin/members" class="btn btn-secondary">+ Thêm hội viên mới</button>
-          <button routerLink="/admin/payments" class="btn btn-outline">+ Lập hóa đơn bán gói</button>
-        </div>
-      </section>
-
-      <!-- KPI METRICS GRID -->
-      <section class="kpi-grid">
-        <!-- Metric 1: Currently on gym floor -->
-        <div class="kpi-card">
-          <div class="kpi-header">
-            <span>HỘI VIÊN ĐANG TẬP</span>
-            <span class="kpi-icon">🏋️</span>
-          </div>
-          <div class="kpi-value">84 <small>/150 người</small></div>
-          <div class="progress-bar">
-            <div class="fill" style="width: 56%"></div>
-          </div>
-          <div class="kpi-footer">
-            Công suất sàn: <strong>56%</strong>
-            <span class="trend-up">+8 vs 1h trước</span>
-          </div>
-        </div>
-
-        <!-- Metric 2: Today Check-ins -->
-        <div class="kpi-card">
-          <div class="kpi-header">
-            <span>CHECK-IN HÔM NAY</span>
-            <span class="live-pill">Live</span>
-          </div>
-          <div class="kpi-value">{{ gymData.todayCheckinsCount() + 245 }} <small>lượt</small></div>
-          <div class="kpi-footer">
-            Mục tiêu: 320 lượt
-            <span class="trend-up">+14.2% so với hôm qua</span>
-          </div>
-        </div>
-
-        <!-- Metric 3: Total Revenue -->
-        <div class="kpi-card">
-          <div class="kpi-header">
-            <span>DOANH THU ĐÃ THU</span>
-            <span class="kpi-icon">💳</span>
-          </div>
-          <div class="kpi-value">{{ gymData.totalRevenue() | number }} <small>đ</small></div>
-          <div class="kpi-footer">
-            Tỷ lệ đạt kế hoạch tháng: <strong>88.5%</strong>
-            <span class="trend-up">+18.5%</span>
-          </div>
-        </div>
-
-        <!-- Metric 4: Expiring Members -->
-        <div class="kpi-card alert-card">
-          <div class="kpi-header">
-            <span>GÓI SẮP HẾT HẠN (≤3 NGÀY)</span>
-            <span class="warning-icon">⚠️</span>
-          </div>
-          <div class="kpi-value text-amber">1 <small>hội viên</small></div>
-          <div class="kpi-footer">
-            Trần Hoàng Nam (#APX-5412)
-            <a routerLink="/admin/members" class="link-warn">XEM & GIA HẠN →</a>
-          </div>
-        </div>
-      </section>
-
-      <!-- 2-COLUMN DASHBOARD SPLIT -->
-      <div class="split-view">
-        <!-- LEFT: ANALYTICS & TIMETABLE -->
-        <div class="left-col">
-          <!-- HOURLY PEAK CHART -->
-          <div class="panel">
-            <div class="panel-header">
-              <h3>Mật độ sàn tập & Giờ cao điểm hôm nay (Peak Hours)</h3>
-              <div class="legend">
-                <span class="legend-item"><span class="dot normal"></span> Giờ thường</span>
-                <span class="legend-item"><span class="dot peak"></span> Giờ cao điểm (17:30 - 20:30)</span>
-              </div>
-            </div>
-
-            <!-- Bar Chart Component -->
-            <div class="bar-chart">
-              <div class="bar-group"><div class="bar" style="height: 25%"></div><span>06h</span></div>
-              <div class="bar-group"><div class="bar" style="height: 38%"></div><span>08h</span></div>
-              <div class="bar-group"><div class="bar" style="height: 32%"></div><span>10h</span></div>
-              <div class="bar-group"><div class="bar" style="height: 48%"></div><span>12h</span></div>
-              <div class="bar-group"><div class="bar" style="height: 42%"></div><span>14h</span></div>
-              <div class="bar-group"><div class="bar" style="height: 60%"></div><span>16h</span></div>
-              <div class="bar-group current"><div class="bar highlight" style="height: 92%"></div><span>18h*</span></div>
-              <div class="bar-group"><div class="bar peak-bar" style="height: 85%"></div><span>19h</span></div>
-              <div class="bar-group"><div class="bar highlight" style="height: 78%"></div><span>20h</span></div>
-              <div class="bar-group"><div class="bar" style="height: 30%"></div><span>21h</span></div>
-            </div>
-
-            <div class="alert-box">
-              <span class="alert-icon">⚠️</span>
-              <p>
-                <strong>CẢNH BÁO ĐIỀU PHỐI:</strong> Khung giờ 18:00 - 19:30 dự kiến đạt 95% công suất sàn. 
-                Khuyến nghị bố trí thêm 2 HLV hỗ trợ khu Free-Weights và mở thêm quạt thông gió Studio.
-              </p>
-            </div>
-          </div>
-
-          <!-- SCHEDULE TABLE -->
-          <div class="panel">
-            <div class="panel-header">
-              <h3>Lịch lớp học & Huấn luyện PT đang diễn ra & sắp tới</h3>
-              <div class="panel-actions">
-                <button routerLink="/admin/schedule" class="btn btn-outline btn-sm">Xem toàn bộ lịch</button>
-                <button routerLink="/admin/schedule" class="btn btn-primary btn-sm">+ Xếp ca mới</button>
-              </div>
-            </div>
-
-            <div class="schedule-list">
-              <div 
-                *ngFor="let cls of gymData.classes()" 
-                class="schedule-item"
-                [class.active-session]="cls.currentParticipants >= cls.maxParticipants"
-              >
-                <div class="time-col">{{ cls.startTime }}</div>
-                <div class="desc-col">
-                  <strong>{{ cls.title }}</strong>
-                  <span>{{ cls.trainerName }} • Phòng {{ cls.roomName }} • {{ cls.dayOfWeek }}</span>
-                </div>
-                <div class="status-col">
-                  <span 
-                    class="badge"
-                    [ngClass]="cls.currentParticipants >= cls.maxParticipants ? 'badge-danger' : 'badge-success'"
-                  >
-                    {{ cls.currentParticipants }}/{{ cls.maxParticipants }} Chỗ
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- RIGHT: QUICK CHECK-IN & RECENT FEED -->
-        <div class="right-col">
-          <!-- QUICK CHECK-IN WIDGET -->
-          <div class="panel checkin-desk">
-            <div class="panel-header">
-              <h3>Trạm Check-in Tức thì</h3>
-              <span class="badge badge-success">READY</span>
-            </div>
-
-            <div class="qr-scanner-box">
-              <div class="scanner-frame">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/>
-                  <rect x="7" y="7" width="10" height="10"/>
-                </svg>
-              </div>
-              <p>
-                Đầu quét mã QR Cổng A đang bật<br/>
-                <small>Đưa thẻ Apex ID hoặc mã QR ứng dụng vào camera</small>
-              </p>
-            </div>
-
-            <div class="input-action-row">
-              <input 
-                type="text" 
-                [(ngModel)]="quickScanInput" 
-                (keyup.enter)="handleQuickCheckIn()"
-                placeholder="Nhập mã thẻ #APX hoặc SĐT..." 
-              />
-              <button class="btn btn-primary" (click)="handleQuickCheckIn()">Xác nhận vào sàn</button>
-            </div>
-
-            <div class="quick-test-pills">
-              <small>Thử nhanh:</small>
-              <button (click)="testCheckIn('APX-8821')">#APX-8821 (VIP)</button>
-              <button (click)="testCheckIn('APX-5412')">#APX-5412 (Hết hạn)</button>
-              <button (click)="testCheckIn('APX-9902')">#APX-9902 (Bảo lưu)</button>
-            </div>
-          </div>
-
-          <!-- RECENT CHECK-INS FEED -->
-          <div class="panel">
-            <div class="panel-header">
-              <h3>Vừa Check-in gần nhất</h3>
-              <button routerLink="/admin/qr-checkin" class="btn btn-outline btn-sm">Xem tất cả</button>
-            </div>
-
-            <div class="feed-list">
-              <div *ngFor="let att of gymData.attendances().slice(0, 5)" class="feed-item">
-                <div class="avatar-tag">{{ att.memberAvatar }}</div>
-                <div class="feed-info">
-                  <strong>{{ att.memberName }} <span class="tag-pkg">{{ att.packageName }}</span></strong>
-                  <small>{{ att.checkInTime }} • {{ att.gate }} ({{ att.method }})</small>
-                </div>
-                <span 
-                  class="badge"
-                  [ngClass]="{
-                    'badge-success': att.status === 'VALID',
-                    'badge-warning': att.status === 'WARNING',
-                    'badge-danger': att.status === 'EXPIRED'
-                  }"
-                >
-                  {{ att.status === 'VALID' ? 'Hợp lệ' : (att.status === 'WARNING' ? 'Sắp hết' : 'Hết hạn') }}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <!-- NOTICE / LOGS -->
-          <div class="panel notice-card">
-            <h4>Thông báo vận hành nhanh</h4>
-            <ul>
-              <li>🔧 <strong>Bảo trì máy Treadmill #04:</strong> Lên lịch kiểm tra motor lúc 22:30 tối nay.</li>
-              <li>📑 <strong>Yêu cầu bảo lưu thẻ:</strong> 01 hội viên gửi đơn xin bảo lưu, đã được phê duyệt.</li>
-            </ul>
-          </div>
+          <a routerLink="/admin/payments" class="btn btn-outline btn-sm">
+            <app-gp-icon name="payments" [size]="15"></app-gp-icon>
+            <span>{{ 'dashboard.managePayments' | t }}</span>
+          </a>
+          <a routerLink="/admin/qr-checkin" class="btn btn-primary btn-sm">
+            <app-gp-icon name="qr" [size]="15"></app-gp-icon>
+            <span>{{ 'dashboard.scanQrCheckin' | t }}</span>
+          </a>
         </div>
       </div>
+
+      <!-- Loading Skeleton -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>{{ 'dashboard.loadingTitle' | t }}</h3>
+        <p>{{ 'dashboard.loadingDesc' | t }}</p>
+      </div>
+
+      <!-- Error State -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>{{ 'dashboard.errorTitle' | t }}</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadDashboardData()">{{ 'common.retry' | t }}</button>
+      </div>
+
+      <!-- DASHBOARD CONTENT -->
+      <ng-container *ngIf="!loading() && !error() && stats()">
+        <!-- 1. FOUR OVERVIEW STAT CARDS -->
+        <section class="gp-stat-grid" [attr.aria-label]="'dashboard.kpiAria' | t">
+          <!-- Stat 1: Total Members -->
+          <a routerLink="/admin/members" class="gp-stat-card">
+            <div class="gp-stat-top">
+              <span class="gp-stat-label">{{ 'dashboard.totalMembers' | t }}</span>
+              <span class="gp-icon-tile">
+                <app-gp-icon name="users" [size]="19"></app-gp-icon>
+              </span>
+            </div>
+            <div class="gp-stat-value tabular-nums">{{ kpiTotalMembers() | number:'1.0-0' }}</div>
+            <div class="gp-stat-foot">
+              <span class="gp-stat-pill">
+                <app-gp-icon name="trend-up" [size]="13"></app-gp-icon>
+                {{ 'dashboard.newThisMonth' | t: { count: memberStats()?.newMembersThisMonth ?? 0 } }}
+              </span>
+              <span class="gp-stat-sub tabular-nums">{{ 'dashboard.activeCount' | t: { count: kpiActiveMembers() } }}</span>
+            </div>
+          </a>
+
+          <!-- Stat 2: Active Memberships -->
+          <a routerLink="/admin/memberships" class="gp-stat-card">
+            <div class="gp-stat-top">
+              <span class="gp-stat-label">{{ 'dashboard.activeMemberships' | t }}</span>
+              <span class="gp-icon-tile">
+                <app-gp-icon name="membership" [size]="19"></app-gp-icon>
+              </span>
+            </div>
+            <div class="gp-stat-value tabular-nums">{{ kpiActiveMemberships() | number:'1.0-0' }}</div>
+            <div class="gp-stat-foot">
+              <span class="gp-stat-pill">
+                {{ 'dashboard.activeRatio' | t: { pct: activeMembershipRatio() } }}
+              </span>
+              <span class="gp-stat-sub tabular-nums">
+                {{ 'dashboard.pendingCount' | t: { count: memberStats()?.pendingMemberships ?? 0 } }}
+              </span>
+            </div>
+          </a>
+
+          <!-- Stat 3: Monthly Revenue (Admin) / Today's Classes (Employee) -->
+          <a
+            *ngIf="stats()?.admin as adm; else empThirdCard"
+            routerLink="/admin/payments"
+            class="gp-stat-card"
+          >
+            <div class="gp-stat-top">
+              <span class="gp-stat-label">{{ 'dashboard.monthlyRevenue' | t }}</span>
+              <span class="gp-icon-tile">
+                <app-gp-icon name="revenue" [size]="19"></app-gp-icon>
+              </span>
+            </div>
+            <div class="gp-stat-value tabular-nums">{{ formatCompactVnd(adm.monthlyRevenue) }}</div>
+            <div class="gp-stat-foot">
+              <span class="gp-stat-pill">{{ 'dashboard.thisMonth' | t }}</span>
+              <span class="gp-stat-sub tabular-nums">
+                {{ 'dashboard.totalRevenueSub' | t: { amount: formatCompactVnd(adm.totalRevenue) } }}
+              </span>
+            </div>
+          </a>
+          <ng-template #empThirdCard>
+            <a routerLink="/admin/schedule" class="gp-stat-card">
+              <div class="gp-stat-top">
+                <span class="gp-stat-label">{{ 'dashboard.todayClasses' | t }}</span>
+                <span class="gp-icon-tile">
+                  <app-gp-icon name="calendar" [size]="19"></app-gp-icon>
+                </span>
+              </div>
+              <div class="gp-stat-value tabular-nums">{{ stats()?.employee?.todaySchedulesCount ?? 0 }}</div>
+              <div class="gp-stat-foot">
+                <span class="gp-stat-pill">{{ 'dashboard.todaySchedulePill' | t }}</span>
+                <span class="gp-stat-sub tabular-nums">
+                  {{ 'dashboard.upcomingClassesSub' | t: { count: stats()?.employee?.upcomingSchedulesCount ?? 0 } }}
+                </span>
+              </div>
+            </a>
+          </ng-template>
+
+          <!-- Stat 4: Today's Check-ins -->
+          <a routerLink="/admin/qr-checkin" class="gp-stat-card">
+            <div class="gp-stat-top">
+              <span class="gp-stat-label">{{ 'dashboard.todayCheckins' | t }}</span>
+              <span class="gp-icon-tile">
+                <app-gp-icon name="activity" [size]="19"></app-gp-icon>
+              </span>
+            </div>
+            <div class="gp-stat-value tabular-nums">{{ kpiTodayCheckIns() | number:'1.0-0' }}</div>
+            <div class="gp-stat-foot">
+              <span class="gp-stat-pill">
+                {{ 'dashboard.inClubCount' | t: { count: checkInStats()?.currentlyCheckedIn ?? stats()?.employee?.currentlyCheckedInCount ?? 0 } }}
+              </span>
+              <span class="gp-stat-sub tabular-nums">
+                {{ 'dashboard.sevenDaysCheckins' | t: { count: weeklyTotalCheckIns() } }}
+              </span>
+            </div>
+          </a>
+        </section>
+
+        <!-- 2. MIDDLE ROW: MEMBERSHIP GROWTH CHART + TOP TRAINERS -->
+        <section class="gp-mid-grid">
+          <!-- Membership Growth Card -->
+          <div class="gp-card gp-panel">
+            <div class="gp-panel-head">
+              <div>
+                <h2 class="gp-panel-title">{{ 'dashboard.membershipGrowth' | t }}</h2>
+                <p class="gp-panel-sub">
+                  {{ 'dashboard.membershipGrowthSub' | t: { months: growthRange() } }}
+                </p>
+              </div>
+              <div class="gp-tabs">
+                <button
+                  type="button"
+                  class="gp-tab"
+                  [class.active]="growthRange() === 6"
+                  (click)="setGrowthRange(6)"
+                >
+                  {{ 'dashboard.range6M' | t }}
+                </button>
+                <button
+                  type="button"
+                  class="gp-tab"
+                  [class.active]="growthRange() === 12"
+                  (click)="setGrowthRange(12)"
+                >
+                  {{ 'dashboard.range12M' | t }}
+                </button>
+              </div>
+            </div>
+
+            <div class="gp-growth-summary">
+              <div class="gp-growth-metric">
+                <span class="gp-growth-k">{{ 'dashboard.periodTotal' | t }}</span>
+                <strong class="gp-growth-v tabular-nums">{{ 'dashboard.packagesUnit' | t: { count: totalGrowthCount() } }}</strong>
+              </div>
+              <div class="gp-growth-divider"></div>
+              <div class="gp-growth-metric">
+                <span class="gp-growth-k">{{ 'dashboard.currentMonth' | t }}</span>
+                <strong class="gp-growth-v tabular-nums">{{ 'dashboard.packagesUnit' | t: { count: currentMonthGrowthCount() } }}</strong>
+              </div>
+              <div class="gp-growth-divider"></div>
+              <div class="gp-growth-metric">
+                <span class="gp-growth-k">{{ 'dashboard.activeNow' | t }}</span>
+                <strong class="gp-growth-v is-blue tabular-nums">{{ 'dashboard.packagesUnit' | t: { count: kpiActiveMemberships() } }}</strong>
+              </div>
+            </div>
+
+            <!-- SVG Smooth Blue Ocean Line & Area Chart -->
+            <div class="gp-line-chart-wrap">
+              <svg
+                class="gp-line-svg"
+                viewBox="0 0 640 220"
+                preserveAspectRatio="none"
+                role="img"
+                [attr.aria-label]="'dashboard.growthChartAria' | t"
+              >
+                <defs>
+                  <linearGradient id="gpBlueOceanArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#1685E8" stop-opacity="0.20" />
+                    <stop offset="100%" stop-color="#55B6F5" stop-opacity="0.01" />
+                  </linearGradient>
+                </defs>
+
+                <!-- Horizontal subtle grid lines -->
+                <line x1="28" y1="26" x2="616" y2="26" class="gp-grid-line" />
+                <line x1="28" y1="78" x2="616" y2="78" class="gp-grid-line" />
+                <line x1="28" y1="130" x2="616" y2="130" class="gp-grid-line" />
+                <line x1="28" y1="182" x2="616" y2="182" class="gp-grid-baseline" />
+
+                <!-- Area fill -->
+                <path *ngIf="growthAreaPath()" [attr.d]="growthAreaPath()" fill="url(#gpBlueOceanArea)" />
+
+                <!-- Smooth curve line -->
+                <path
+                  *ngIf="growthLinePath()"
+                  [attr.d]="growthLinePath()"
+                  fill="none"
+                  stroke="#1685E8"
+                  stroke-width="2.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+
+                <!-- Data points -->
+                <g *ngFor="let pt of growthPoints(); let idx = index">
+                  <circle
+                    [attr.cx]="pt.x"
+                    [attr.cy]="pt.y"
+                    [attr.r]="hoveredGrowthIndex() === idx ? 6 : 4.2"
+                    fill="#FFFFFF"
+                    stroke="#1685E8"
+                    stroke-width="2.6"
+                    class="gp-chart-dot"
+                    (mouseenter)="hoveredGrowthIndex.set(idx)"
+                    (mouseleave)="hoveredGrowthIndex.set(null)"
+                  />
+                </g>
+              </svg>
+
+              <!-- Interactive Tooltip Pill -->
+              <div
+                class="gp-chart-tooltip tabular-nums"
+                *ngIf="activeGrowthPoint() as activePt"
+              >
+                <span>{{ activePt.subLabel }}:</span>
+                <strong>{{ 'dashboard.registrationsUnit' | t: { count: activePt.count } }}</strong>
+              </div>
+
+              <!-- X-Axis Month Labels -->
+              <div
+                class="gp-x-labels"
+                [style.grid-template-columns]="'repeat(' + growthPoints().length + ', minmax(0, 1fr))'"
+              >
+                <button
+                  type="button"
+                  class="gp-x-label-btn"
+                  *ngFor="let pt of growthPoints(); let idx = index"
+                  [class.is-active]="hoveredGrowthIndex() === idx"
+                  (mouseenter)="hoveredGrowthIndex.set(idx)"
+                  (mouseleave)="hoveredGrowthIndex.set(null)"
+                >
+                  <span class="gp-x-val tabular-nums">{{ pt.count }}</span>
+                  <span class="gp-x-mo">{{ pt.label }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Top Trainers Card -->
+          <div class="gp-card gp-panel">
+            <div class="gp-panel-head">
+              <div>
+                <h2 class="gp-panel-title">{{ 'dashboard.topTrainers' | t }}</h2>
+                <p class="gp-panel-sub">{{ 'dashboard.topTrainersSub' | t }}</p>
+              </div>
+              <a routerLink="/admin/trainers" class="gp-view-link">
+                <span>{{ 'common.viewAll' | t }}</span>
+                <app-gp-icon name="arrow-right" [size]="14"></app-gp-icon>
+              </a>
+            </div>
+
+            <div class="gp-empty-inline" *ngIf="!topTrainers().length">
+              {{ 'dashboard.emptyTrainers' | t }}
+            </div>
+
+            <div class="gp-trainer-list" *ngIf="topTrainers().length">
+              <div class="gp-trainer-row" *ngFor="let tr of topTrainers(); let i = index">
+                <div class="gp-trainer-avatar" [class.is-top]="i === 0">
+                  {{ tr.initials }}
+                </div>
+
+                <div class="gp-trainer-info">
+                  <div class="gp-trainer-name-row">
+                    <span class="gp-trainer-name">{{ tr.fullName }}</span>
+                    <span class="gp-trainer-exp tabular-nums" *ngIf="tr.experienceYears > 0">
+                      {{ 'common.yearsExp' | t: { years: tr.experienceYears } }}
+                    </span>
+                  </div>
+                  <div class="gp-trainer-spec">{{ tr.specialty }}</div>
+                  <div class="gp-trainer-bar-track">
+                    <div
+                      class="gp-trainer-bar-fill"
+                      [style.width.%]="tr.utilizationPct"
+                    ></div>
+                  </div>
+                </div>
+
+                <div class="gp-trainer-stats tabular-nums">
+                  <strong class="gp-trainer-booked">{{ 'dashboard.trainerBookedCount' | t: { count: tr.bookedTotal } }}</strong>
+                  <span class="gp-trainer-classes">{{ 'dashboard.trainerClassCount' | t: { count: tr.classCount } }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. BOTTOM ROW: CLASS/MEMBER ATTENDANCE + TODAY'S SCHEDULE -->
+        <section class="gp-bot-grid">
+          <!-- Class / Member Attendance Card -->
+          <div class="gp-card gp-panel">
+            <div class="gp-panel-head">
+              <div>
+                <h2 class="gp-panel-title">{{ 'dashboard.attendanceTitle' | t }}</h2>
+                <p class="gp-panel-sub">{{ 'dashboard.attendanceSub' | t }}</p>
+              </div>
+              <a
+                *ngIf="auth.isAdmin()"
+                routerLink="/admin/reports"
+                class="gp-view-link"
+              >
+                <span>{{ 'dashboard.analyticsLink' | t }}</span>
+                <app-gp-icon name="arrow-right" [size]="14"></app-gp-icon>
+              </a>
+            </div>
+
+            <!-- 7-Day Blue Ocean Column Chart -->
+            <div class="gp-att-chart">
+              <div class="gp-att-col" *ngFor="let bar of attendanceBars()">
+                <span class="gp-att-count tabular-nums">{{ bar.count }}</span>
+                <div class="gp-att-track">
+                  <div
+                    class="gp-att-fill"
+                    [class.is-today]="bar.isToday"
+                    [style.height.%]="bar.heightPct"
+                  ></div>
+                </div>
+                <span class="gp-att-day" [class.is-today]="bar.isToday">{{ bar.dayLabel }}</span>
+                <span class="gp-att-date tabular-nums">{{ bar.shortDate }}</span>
+              </div>
+            </div>
+
+            <!-- Utilization Footer Box -->
+            <div class="gp-util-box">
+              <div class="gp-util-row">
+                <div>
+                  <div class="gp-util-title">{{ 'dashboard.utilizationTitle' | t }}</div>
+                  <div class="gp-util-sub tabular-nums">
+                    {{ 'dashboard.utilizationSub' | t: { classes: totalUpcomingClasses(), checkins: weeklyTotalCheckIns() } }}
+                  </div>
+                </div>
+                <span class="gp-util-pct tabular-nums">{{ utilizationRate() | number:'1.0-1' }}%</span>
+              </div>
+              <div class="gp-progress-track">
+                <div
+                  class="gp-progress-bar"
+                  [style.width.%]="utilizationRate() > 100 ? 100 : utilizationRate()"
+                ></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Today's Schedule Card -->
+          <div class="gp-card gp-panel">
+            <div class="gp-panel-head">
+              <div>
+                <div class="gp-title-with-pill">
+                  <h2 class="gp-panel-title">{{ 'dashboard.todaySchedule' | t }}</h2>
+                  <span class="gp-badge gp-badge-info tabular-nums">
+                    {{ displayedSchedules().length }} {{ 'common.classes' | t }}
+                  </span>
+                </div>
+                <p class="gp-panel-sub">
+                  {{ (showingUpcomingFallback() ? 'dashboard.scheduleFallbackSub' : 'dashboard.scheduleTodaySub') | t }}
+                </p>
+              </div>
+              <a routerLink="/admin/schedule" class="btn btn-outline btn-sm">
+                <app-gp-icon name="calendar" [size]="14"></app-gp-icon>
+                <span>{{ 'dashboard.manageSchedule' | t }}</span>
+              </a>
+            </div>
+
+            <div class="gp-empty-inline" *ngIf="!displayedSchedules().length">
+              {{ 'dashboard.emptySchedule' | t }}
+            </div>
+
+            <div class="gp-sched-list" *ngIf="displayedSchedules().length">
+              <div class="gp-sched-item" *ngFor="let s of displayedSchedules()">
+                <div class="gp-sched-time tabular-nums">
+                  <span class="gp-sched-start">{{ formatTime(s.startTime) }}</span>
+                  <span class="gp-sched-end">{{ formatTime(s.endTime) }}</span>
+                  <span class="gp-sched-day" *ngIf="showingUpcomingFallback()">
+                    {{ formatShortDate(s.startTime) }}
+                  </span>
+                </div>
+
+                <div class="gp-sched-main">
+                  <div class="gp-sched-title-row">
+                    <span class="gp-sched-title">{{ s.title }}</span>
+                    <span class="gp-sched-cat" *ngIf="s.category">{{ s.category }}</span>
+                  </div>
+                  <div class="gp-sched-meta">
+                    <span class="gp-sched-meta-item">
+                      <app-gp-icon name="dumbbell" [size]="13"></app-gp-icon>
+                      {{ s.trainerName || ('common.unknownTrainer' | t) }}
+                    </span>
+                    <span class="gp-sched-dot">·</span>
+                    <span class="gp-sched-meta-item">
+                      <app-gp-icon name="map-pin" [size]="13"></app-gp-icon>
+                      {{ s.roomName }}
+                    </span>
+                  </div>
+                </div>
+
+                <div class="gp-sched-cap tabular-nums">
+                  <div class="gp-sched-cap-top">
+                    <strong>{{ s.bookedCount }}/{{ s.capacity }}</strong>
+                    <span>{{ 'common.spots' | t }}</span>
+                  </div>
+                  <div class="gp-sched-mini-track">
+                    <div
+                      class="gp-sched-mini-fill"
+                      [style.width.%]="capacityPct(s)"
+                    ></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </ng-container>
     </div>
   `,
   styles: [`
-    .dashboard-container {
+    .gp-dash {
       display: flex;
       flex-direction: column;
-      gap: 24px;
+      gap: 20px;
+      max-width: 1440px;
+      margin: 0 auto;
     }
 
-    .welcome-banner {
+    .gp-dash-topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
       gap: 16px;
-      background: linear-gradient(135deg, #0b1326 0%, #131b2e 100%);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 16px;
-      padding: 24px 28px;
+      flex-wrap: wrap;
     }
-    .badge-row {
+
+    .gp-dash-heading {
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--gp-heading);
+      line-height: 1.25;
+    }
+
+    .gp-dash-desc {
+      font-size: 13.5px;
+      color: var(--gp-muted);
+      margin-top: 3px;
+    }
+
+    .gp-dash-actions {
       display: flex;
       align-items: center;
-      gap: 8px;
-      margin-bottom: 8px;
-    }
-    .sub-badge {
-      background: rgba(34, 197, 94, 0.15);
-      color: #22c55e;
-      font-size: 0.72rem;
-      font-weight: 800;
-      padding: 3px 8px;
-      border-radius: 4px;
-      letter-spacing: 0.05em;
-    }
-    .tram-id {
-      font-size: 0.72rem;
-      color: #94a3b8;
-      font-family: var(--font-mono);
-    }
-    .welcome-title {
-      font-size: 1.6rem;
-      margin-bottom: 4px;
-    }
-    .welcome-desc {
-      font-size: 0.88rem;
-      color: #94a3b8;
-    }
-    .banner-cta {
-      display: flex;
       gap: 10px;
       flex-wrap: wrap;
     }
 
-    /* KPI Grid */
-    .kpi-grid {
+    /* 1. FOUR STAT CARDS */
+    .gp-stat-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 18px;
     }
-    .kpi-card {
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 14px;
-      padding: 18px 20px;
+
+    .gp-stat-card {
+      background: var(--gp-surface);
+      border: 1px solid var(--gp-border);
+      border-radius: var(--gp-radius-lg);
+      padding: 20px 22px;
+      box-shadow: var(--gp-shadow-sm);
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
+      text-decoration: none;
+      color: inherit;
+      transition: transform var(--gp-transition), border-color var(--gp-transition), box-shadow var(--gp-transition);
+      min-width: 0;
     }
-    .kpi-header {
+
+    .gp-stat-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--gp-primary-border);
+      box-shadow: var(--gp-shadow-md);
+    }
+
+    .gp-stat-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 0.75rem;
+      gap: 12px;
+    }
+
+    .gp-stat-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--gp-muted);
+    }
+
+    .gp-stat-value {
+      font-size: 27px;
       font-weight: 700;
-      color: #94a3b8;
-      letter-spacing: 0.04em;
-    }
-    .live-pill {
-      background: #22c55e;
-      color: #060e20;
-      font-size: 0.65rem;
-      font-weight: 800;
-      padding: 2px 6px;
-      border-radius: 4px;
-    }
-    .kpi-value {
-      font-size: 1.8rem;
-      font-weight: 800;
-      font-family: var(--font-heading);
-      color: #f1f5f9;
-    }
-    .kpi-value small {
-      font-size: 0.85rem;
-      color: #94a3b8;
-      font-weight: normal;
-    }
-    .progress-bar {
-      width: 100%;
-      height: 6px;
-      background: #131b2e;
-      border-radius: 3px;
+      color: var(--gp-heading);
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
       overflow: hidden;
-      margin: 4px 0;
+      text-overflow: ellipsis;
     }
-    .progress-bar .fill {
-      height: 100%;
-      background: #22c55e;
-      border-radius: 3px;
-    }
-    .kpi-footer {
-      font-size: 0.78rem;
-      color: #94a3b8;
+
+    .gp-stat-foot {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-top: auto;
+      gap: 8px;
+      margin-top: 2px;
+      flex-wrap: wrap;
     }
-    .trend-up {
-      color: #22c55e;
+
+    .gp-stat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--gp-primary-soft);
+      color: var(--gp-primary);
+      font-size: 11.5px;
       font-weight: 600;
     }
-    .alert-card {
-      border-color: rgba(245, 158, 11, 0.3);
-    }
-    .link-warn {
-      color: #f59e0b;
-      font-weight: 700;
-      text-decoration: none;
+
+    .gp-stat-sub {
+      font-size: 12px;
+      color: var(--gp-muted);
     }
 
-    /* Split View */
-    .split-view {
-      display: grid;
-      grid-template-columns: 1.6fr 1fr;
-      gap: 20px;
-    }
-    @media (max-width: 1100px) {
-      .split-view {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .left-col, .right-col {
+    /* PANELS */
+    .gp-panel {
+      padding: 22px 24px;
       display: flex;
       flex-direction: column;
-      gap: 20px;
+      gap: 18px;
+      min-width: 0;
     }
 
-    .legend {
+    .gp-panel-head {
       display: flex;
-      gap: 16px;
-      font-size: 0.75rem;
-      color: #94a3b8;
-    }
-    .legend-item {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .dot.normal { width: 8px; height: 8px; background: #3b82f6; border-radius: 50%; }
-    .dot.peak { width: 8px; height: 8px; background: #22c55e; border-radius: 50%; }
-
-    .bar-chart {
-      display: flex;
-      align-items: flex-end;
+      align-items: flex-start;
       justify-content: space-between;
-      height: 160px;
-      padding: 16px 0 8px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-      gap: 8px;
-    }
-    .bar-group {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      height: 100%;
-      justify-content: flex-end;
-      gap: 6px;
-    }
-    .bar-group .bar {
-      width: 100%;
-      max-width: 28px;
-      background: #1c263d;
-      border-radius: 4px 4px 0 0;
-      transition: height 0.4s;
-    }
-    .bar-group .bar.highlight {
-      background: #22c55e;
-      box-shadow: 0 0 12px rgba(34, 197, 94, 0.4);
-    }
-    .bar-group .bar.peak-bar {
-      background: #16a34a;
-    }
-    .bar-group span {
-      font-size: 0.7rem;
-      color: #64748b;
-    }
-    .bar-group.current span {
-      color: #22c55e;
-      font-weight: 700;
-    }
-
-    .alert-box {
-      margin-top: 16px;
-      padding: 12px 14px;
-      background: rgba(245, 158, 11, 0.08);
-      border: 1px solid rgba(245, 158, 11, 0.2);
-      border-radius: 10px;
-      display: flex;
       gap: 12px;
-      font-size: 0.8rem;
-      color: #fde68a;
     }
 
-    /* Schedule list */
-    .schedule-list {
+    .gp-title-with-pill {
       display: flex;
-      flex-direction: column;
+      align-items: center;
       gap: 10px;
     }
-    .schedule-item {
+
+    .gp-panel-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--gp-heading);
+      line-height: 1.3;
+    }
+
+    .gp-panel-sub {
+      font-size: 12.5px;
+      color: var(--gp-muted);
+      margin-top: 3px;
+    }
+
+    .gp-view-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--gp-primary);
+      text-decoration: none;
+      padding: 4px 8px;
+      border-radius: 8px;
+      white-space: nowrap;
+      transition: background var(--gp-transition);
+    }
+
+    .gp-view-link:hover {
+      background: var(--gp-primary-soft);
+    }
+
+    /* 2. MIDDLE GRID */
+    .gp-mid-grid {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+
+    .gp-growth-summary {
       display: flex;
       align-items: center;
-      gap: 16px;
-      padding: 12px 14px;
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 10px;
+      gap: 18px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--gp-surface-subtle);
+      border: 1px solid var(--gp-border);
+      flex-wrap: wrap;
     }
-    .time-col {
-      font-size: 0.95rem;
-      font-weight: 800;
-      font-family: var(--font-mono);
-      color: #22c55e;
-      width: 55px;
-    }
-    .desc-col {
-      flex: 1;
+
+    .gp-growth-metric {
       display: flex;
       flex-direction: column;
       gap: 2px;
     }
-    .desc-col strong {
-      font-size: 0.88rem;
-      color: #f1f5f9;
-    }
-    .desc-col span {
-      font-size: 0.75rem;
-      color: #94a3b8;
+
+    .gp-growth-k {
+      font-size: 11.5px;
+      color: var(--gp-muted);
+      font-weight: 500;
     }
 
-    /* Quick Checkin Desk */
-    .qr-scanner-box {
-      text-align: center;
-      padding: 18px;
-      background: #131b2e;
-      border: 1px dashed rgba(255, 255, 255, 0.15);
-      border-radius: 12px;
-      margin-bottom: 14px;
-    }
-    .scanner-frame {
-      width: 48px;
-      height: 48px;
-      margin: 0 auto 8px;
-      color: #22c55e;
-    }
-    .scanner-frame svg {
-      width: 100%;
-      height: 100%;
-    }
-    .qr-scanner-box p {
-      font-size: 0.82rem;
-      color: #f1f5f9;
-    }
-    .qr-scanner-box small {
-      color: #94a3b8;
-      font-size: 0.72rem;
+    .gp-growth-v {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--gp-heading);
     }
 
-    .input-action-row {
-      display: flex;
-      gap: 8px;
-    }
-    .input-action-row input {
-      flex: 1;
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      padding: 9px 12px;
-      color: #fff;
-      font-size: 0.85rem;
-      outline: none;
-    }
-    .input-action-row input:focus {
-      border-color: #22c55e;
+    .gp-growth-v.is-blue {
+      color: var(--gp-primary);
     }
 
-    .quick-test-pills {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-top: 10px;
-      flex-wrap: wrap;
-    }
-    .quick-test-pills small {
-      color: #64748b;
-      font-size: 0.72rem;
-    }
-    .quick-test-pills button {
-      background: #1c263d;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #94a3b8;
-      border-radius: 4px;
-      padding: 3px 8px;
-      font-size: 0.72rem;
-      cursor: pointer;
-    }
-    .quick-test-pills button:hover {
-      color: #22c55e;
-      border-color: #22c55e;
+    .gp-growth-divider {
+      width: 1px;
+      height: 28px;
+      background: var(--gp-border);
     }
 
-    /* Feed */
-    .feed-list {
+    .gp-line-chart-wrap {
+      position: relative;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 8px;
+      flex: 1;
+      justify-content: flex-end;
     }
-    .feed-item {
+
+    .gp-line-svg {
+      width: 100%;
+      height: 196px;
+      overflow: visible;
+    }
+
+    .gp-grid-line {
+      stroke: var(--gp-border);
+      stroke-width: 1;
+      stroke-dasharray: 4 4;
+    }
+
+    .gp-grid-baseline {
+      stroke: var(--gp-border-strong);
+      stroke-width: 1;
+    }
+
+    .gp-chart-dot {
+      cursor: pointer;
+      transition: r 0.15s ease;
+    }
+
+    .gp-chart-tooltip {
+      position: absolute;
+      top: 6px;
+      right: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: var(--gp-primary-dark);
+      color: #ffffff;
+      font-size: 12px;
+      box-shadow: var(--gp-shadow-sm);
+      pointer-events: none;
+    }
+
+    .gp-chart-tooltip span {
+      color: #b7d2f4;
+    }
+
+    .gp-x-labels {
+      display: grid;
+      gap: 4px;
+      padding: 0 8px;
+    }
+
+    .gp-x-label-btn {
+      background: transparent;
+      border: none;
+      border-radius: 8px;
+      padding: 5px 2px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      cursor: pointer;
+      transition: background var(--gp-transition);
+    }
+
+    .gp-x-label-btn:hover,
+    .gp-x-label-btn.is-active {
+      background: var(--gp-primary-soft);
+    }
+
+    .gp-x-val {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--gp-heading);
+    }
+
+    .gp-x-mo {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--gp-muted);
+    }
+
+    /* TOP TRAINERS */
+    .gp-trainer-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .gp-trainer-row {
       display: flex;
       align-items: center;
       gap: 12px;
-      padding: 10px 12px;
-      background: #131b2e;
-      border-radius: 8px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      border: 1px solid var(--gp-border);
+      background: var(--gp-surface);
+      transition: border-color var(--gp-transition), background var(--gp-transition);
     }
-    .avatar-tag {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      background: rgba(34, 197, 94, 0.15);
-      color: #22c55e;
-      font-weight: 800;
+
+    .gp-trainer-row:hover {
+      background: var(--gp-primary-softer);
+      border-color: var(--gp-primary-border);
+    }
+
+    .gp-trainer-avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--gp-primary-soft);
+      color: var(--gp-primary);
+      font-size: 13px;
+      font-weight: 700;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 0.75rem;
       flex-shrink: 0;
     }
-    .feed-info {
-      flex: 1;
-    }
-    .feed-info strong {
-      display: block;
-      font-size: 0.82rem;
-    }
-    .tag-pkg {
-      font-size: 0.68rem;
-      color: #22c55e;
-      font-weight: normal;
-    }
-    .feed-info small {
-      font-size: 0.7rem;
-      color: #94a3b8;
+
+    .gp-trainer-avatar.is-top {
+      background: var(--gp-primary-dark);
+      color: #ffffff;
     }
 
-    .notice-card h4 {
-      font-size: 0.9rem;
-      margin-bottom: 12px;
+    .gp-trainer-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
     }
-    .notice-card ul {
-      list-style: none;
+
+    .gp-trainer-name-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .gp-trainer-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--gp-heading);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gp-trainer-exp {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--gp-primary);
+      background: var(--gp-primary-soft);
+      padding: 1px 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .gp-trainer-spec {
+      font-size: 12px;
+      color: var(--gp-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gp-trainer-bar-track {
+      height: 5px;
+      background: var(--gp-primary-soft);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 2px;
+    }
+
+    .gp-trainer-bar-fill {
+      height: 100%;
+      background: var(--gp-primary);
+      border-radius: 999px;
+    }
+
+    .gp-trainer-stats {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    .gp-trainer-booked {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--gp-heading);
+    }
+
+    .gp-trainer-classes {
+      font-size: 11.5px;
+      color: var(--gp-muted);
+    }
+
+    /* 3. BOTTOM GRID */
+    .gp-bot-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.35fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+
+    .gp-att-chart {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 10px;
+      align-items: end;
+      padding: 8px 4px 2px;
+      flex: 1;
+    }
+
+    .gp-att-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .gp-att-count {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--gp-muted);
+    }
+
+    .gp-att-track {
+      width: 100%;
+      max-width: 38px;
+      height: 148px;
+      background: var(--gp-primary-soft);
+      border-radius: 10px;
+      display: flex;
+      align-items: flex-end;
+      overflow: hidden;
+      padding: 3px;
+    }
+
+    .gp-att-fill {
+      width: 100%;
+      background: var(--gp-secondary);
+      border-radius: 7px;
+      min-height: 6px;
+      transition: height 0.35s ease, background var(--gp-transition);
+    }
+
+    .gp-att-fill.is-today,
+    .gp-att-col:hover .gp-att-fill {
+      background: var(--gp-primary);
+    }
+
+    .gp-att-day {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--gp-heading);
+    }
+
+    .gp-att-day.is-today {
+      color: var(--gp-primary);
+      font-weight: 700;
+    }
+
+    .gp-att-date {
+      font-size: 10.5px;
+      color: var(--gp-muted);
+      margin-top: -3px;
+    }
+
+    .gp-util-box {
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--gp-surface-subtle);
+      border: 1px solid var(--gp-border);
       display: flex;
       flex-direction: column;
       gap: 10px;
-      font-size: 0.82rem;
-      color: #94a3b8;
+    }
+
+    .gp-util-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .gp-util-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--gp-heading);
+    }
+
+    .gp-util-sub {
+      font-size: 11.5px;
+      color: var(--gp-muted);
+      margin-top: 2px;
+    }
+
+    .gp-util-pct {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--gp-primary);
+    }
+
+    /* TODAY'S SCHEDULE */
+    .gp-sched-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .gp-sched-item {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--gp-border);
+      background: var(--gp-surface);
+      transition: border-color var(--gp-transition), background var(--gp-transition);
+    }
+
+    .gp-sched-item:hover {
+      background: var(--gp-primary-softer);
+      border-color: var(--gp-primary-border);
+    }
+
+    .gp-sched-time {
+      min-width: 76px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--gp-primary-soft);
+      color: var(--gp-primary-dark);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.25;
+      flex-shrink: 0;
+    }
+
+    .gp-sched-start {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--gp-primary);
+    }
+
+    .gp-sched-end {
+      font-size: 11px;
+      color: var(--gp-muted);
+    }
+
+    .gp-sched-day {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--gp-primary-dark);
+      margin-top: 2px;
+    }
+
+    .gp-sched-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .gp-sched-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .gp-sched-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--gp-heading);
+    }
+
+    .gp-sched-cat {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: var(--gp-surface-subtle);
+      border: 1px solid var(--gp-border);
+      color: var(--gp-muted);
+    }
+
+    .gp-sched-meta {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--gp-muted);
+      flex-wrap: wrap;
+    }
+
+    .gp-sched-meta-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .gp-sched-meta-item app-gp-icon {
+      color: var(--gp-primary);
+    }
+
+    .gp-sched-dot {
+      color: var(--gp-subtle);
+    }
+
+    .gp-sched-cap {
+      width: 96px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .gp-sched-cap-top {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--gp-muted);
+    }
+
+    .gp-sched-cap-top strong {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--gp-heading);
+    }
+
+    .gp-sched-mini-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--gp-primary-soft);
+      overflow: hidden;
+    }
+
+    .gp-sched-mini-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--gp-primary);
+    }
+
+    @media (max-width: 1180px) {
+      .gp-stat-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .gp-mid-grid,
+      .gp-bot-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .gp-stat-grid {
+        grid-template-columns: 1fr;
+      }
+      .gp-panel {
+        padding: 18px 16px;
+      }
+      .gp-sched-item {
+        flex-wrap: wrap;
+      }
+      .gp-sched-cap {
+        width: 100%;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .gp-sched-mini-track {
+        max-width: 140px;
+      }
     }
   `]
 })
-export class AdminDashboardComponent {
-  gymData = inject(GymDataService);
-  auth = inject(AuthService);
-  toast = inject(ToastService);
-  router = inject(Router);
+export class AdminDashboardComponent implements OnInit {
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+  private readonly gymApi = inject(GymApiService);
 
-  quickScanInput = '';
+  loading = signal(true);
+  error = signal<string | null>(null);
 
-  handleQuickCheckIn() {
-    if (!this.quickScanInput.trim()) {
-      this.toast.warning('Chú ý', 'Vui lòng nhập mã thẻ (#APX) hoặc SĐT hội viên!');
-      return;
+  stats = signal<DashboardStatisticsDto | null>(null);
+  memberStats = signal<MemberStatisticsDto | null>(null);
+  checkInStats = signal<CheckInStatisticsDto | null>(null);
+  memberships = signal<MembershipDto[]>([]);
+  trainers = signal<TrainerDto[]>([]);
+  todaySchedules = signal<ScheduleDto[]>([]);
+  upcomingSchedules = signal<ScheduleDto[]>([]);
+
+  growthRange = signal<6 | 12>(6);
+  hoveredGrowthIndex = signal<number | null>(null);
+
+  /* KPI Computed Values */
+  readonly kpiTotalMembers = computed(() => {
+    const s = this.stats();
+    return s?.admin?.totalMembers ?? s?.employee?.totalMembers ?? this.memberStats()?.totalMembers ?? 0;
+  });
+
+  readonly kpiActiveMembers = computed(() => {
+    const s = this.stats();
+    return s?.admin?.activeMembers ?? s?.employee?.activeMembers ?? this.memberStats()?.activeMembers ?? 0;
+  });
+
+  readonly kpiActiveMemberships = computed(() => {
+    const s = this.stats();
+    return s?.admin?.activeMemberships ?? this.memberStats()?.activeMemberships ?? 0;
+  });
+
+  readonly activeMembershipRatio = computed(() => {
+    const total = this.kpiTotalMembers();
+    if (!total) return 0;
+    return Math.min(100, Math.round((this.kpiActiveMemberships() / total) * 100));
+  });
+
+  readonly kpiTodayCheckIns = computed(() => {
+    const s = this.stats();
+    return s?.admin?.todayCheckIns ?? s?.employee?.todayCheckInsCount ?? this.checkInStats()?.todaySuccessfulCheckIns ?? 0;
+  });
+
+  readonly utilizationRate = computed(() => {
+    const admRate = this.stats()?.admin?.roomUtilizationRate;
+    if (admRate !== undefined && admRate !== null) {
+      return admRate;
     }
-    this.testCheckIn(this.quickScanInput);
-    this.quickScanInput = '';
+    const list = this.displayedSchedules();
+    if (!list.length) return 0;
+    const sumCap = list.reduce((acc, item) => acc + (item.capacity || 0), 0);
+    const sumBooked = list.reduce((acc, item) => acc + (item.bookedCount || 0), 0);
+    return sumCap > 0 ? (sumBooked / sumCap) * 100 : 0;
+  });
+
+  readonly totalUpcomingClasses = computed(() => {
+    const s = this.stats();
+    return s?.admin?.upcomingSchedules ?? s?.employee?.upcomingSchedulesCount ?? this.upcomingSchedules().length;
+  });
+
+  /* Membership Growth Series */
+  readonly growthPoints = computed<GrowthPoint[]>(() => {
+    const monthsCount = this.growthRange();
+    const now = new Date();
+    const buckets: { key: string; label: string; subLabel: string; count: number }[] = [];
+    const indexByKey = new Map<string, number>();
+
+    for (let i = monthsCount - 1; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const y = d.getFullYear();
+      const m = d.getMonth() + 1;
+      const key = `${y}-${String(m).padStart(2, '0')}`;
+      indexByKey.set(key, buckets.length);
+      buckets.push({
+        key,
+        label: this.i18n.t('dashboard.monthShort', { month: m }),
+        subLabel: this.i18n.t('dashboard.monthYearFull', { month: m, year: y }),
+        count: 0
+      });
+    }
+
+    for (const ms of this.memberships()) {
+      if (ms.status === 'CANCELLED') continue;
+      const rawDate = ms.activatedAt || ms.startDate || ms.createdAt;
+      if (!rawDate) continue;
+      const parsed = new Date(rawDate);
+      if (Number.isNaN(parsed.getTime())) continue;
+      const key = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
+      const idx = indexByKey.get(key);
+      if (idx !== undefined) {
+        buckets[idx].count += 1;
+      }
+    }
+
+    const maxCount = Math.max(...buckets.map((b) => b.count), 4);
+    const leftX = 38;
+    const rightX = 606;
+    const topY = 30;
+    const bottomY = 178;
+    const spanX = buckets.length > 1 ? (rightX - leftX) / (buckets.length - 1) : 0;
+
+    return buckets.map((b, idx) => {
+      const x = Math.round((leftX + idx * spanX) * 10) / 10;
+      const ratio = b.count / maxCount;
+      const y = Math.round((bottomY - ratio * (bottomY - topY)) * 10) / 10;
+      return { ...b, x, y };
+    });
+  });
+
+  readonly growthLinePath = computed(() => {
+    const pts = this.growthPoints();
+    if (!pts.length) return '';
+    if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const cx = Math.round(((p0.x + p1.x) / 2) * 10) / 10;
+      d += ` C ${cx} ${p0.y}, ${cx} ${p1.y}, ${p1.x} ${p1.y}`;
+    }
+    return d;
+  });
+
+  readonly growthAreaPath = computed(() => {
+    const pts = this.growthPoints();
+    const line = this.growthLinePath();
+    if (!pts.length || !line) return '';
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    return `${line} L ${last.x} 182 L ${first.x} 182 Z`;
+  });
+
+  readonly activeGrowthPoint = computed<GrowthPoint | null>(() => {
+    const pts = this.growthPoints();
+    if (!pts.length) return null;
+    const idx = this.hoveredGrowthIndex();
+    if (idx !== null && pts[idx]) return pts[idx];
+    return pts[pts.length - 1];
+  });
+
+  readonly totalGrowthCount = computed(() =>
+    this.growthPoints().reduce((sum, p) => sum + p.count, 0)
+  );
+
+  readonly currentMonthGrowthCount = computed(() => {
+    const pts = this.growthPoints();
+    return pts.length ? pts[pts.length - 1].count : 0;
+  });
+
+  /* Top Trainers Ranked */
+  readonly topTrainers = computed<RankedTrainer[]>(() => {
+    const trainerList = this.trainers();
+    if (!trainerList.length) return [];
+
+    const allKnownSchedules = [...this.todaySchedules(), ...this.upcomingSchedules()];
+    const uniqueSchedules = new Map<number, ScheduleDto>();
+    for (const s of allKnownSchedules) {
+      uniqueSchedules.set(s.id, s);
+    }
+
+    const statsByTrainer = new Map<number, { classes: number; booked: number; cap: number }>();
+    for (const s of uniqueSchedules.values()) {
+      if (!s.trainerId || s.status === 'CANCELLED') continue;
+      const cur = statsByTrainer.get(s.trainerId) || { classes: 0, booked: 0, cap: 0 };
+      cur.classes += 1;
+      cur.booked += s.bookedCount || 0;
+      cur.cap += s.capacity || 0;
+      statsByTrainer.set(s.trainerId, cur);
+    }
+
+    const ranked = trainerList.map((t) => {
+      const st = statsByTrainer.get(t.id) || { classes: 0, booked: 0, cap: 0 };
+      const util = st.cap > 0 ? Math.min(100, Math.round((st.booked / st.cap) * 100)) : 0;
+      return {
+        id: t.id,
+        fullName: t.fullName,
+        initials: this.makeInitials(t.fullName),
+        specialty: t.specialties?.length ? t.specialties.slice(0, 2).join(' · ') : this.i18n.t('dashboard.defaultSpecialty'),
+        experienceYears: t.experienceYears || 0,
+        classCount: st.classes,
+        bookedTotal: st.booked,
+        utilizationPct: st.cap > 0 ? Math.max(12, util) : Math.min(85, 25 + (t.experienceYears || 1) * 10)
+      };
+    });
+
+    ranked.sort((a, b) => {
+      if (b.bookedTotal !== a.bookedTotal) return b.bookedTotal - a.bookedTotal;
+      if (b.classCount !== a.classCount) return b.classCount - a.classCount;
+      return b.experienceYears - a.experienceYears;
+    });
+
+    return ranked.slice(0, 4);
+  });
+
+  /* 7-Day Attendance Bars */
+  readonly attendanceBars = computed<AttendanceBar[]>(() => {
+    const breakdown = this.checkInStats()?.dailyBreakdown || [];
+    const countMap = new Map<string, number>();
+    for (const item of breakdown) {
+      countMap.set(item.date.slice(0, 10), item.successfulCount || 0);
+    }
+
+    const today = new Date();
+    const rawBars: Omit<AttendanceBar, 'heightPct'>[] = [];
+
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+      const key = this.toLocalDateString(d);
+      rawBars.push({
+        dateKey: key,
+        dayLabel: this.i18n.shortWeekday(d.getDay()),
+        shortDate: `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`,
+        count: countMap.get(key) ?? 0,
+        isToday: i === 0
+      });
+    }
+
+    const max = Math.max(...rawBars.map((b) => b.count), 1);
+    return rawBars.map((b) => ({
+      ...b,
+      heightPct: b.count === 0 ? 6 : Math.max(14, Math.round((b.count / max) * 100))
+    }));
+  });
+
+  readonly weeklyTotalCheckIns = computed(() =>
+    this.attendanceBars().reduce((sum, b) => sum + b.count, 0)
+  );
+
+  /* Today's Schedule (with graceful upcoming fallback if today has 0 classes) */
+  readonly showingUpcomingFallback = computed(() => {
+    return this.todaySchedules().length === 0 && this.upcomingSchedules().length > 0;
+  });
+
+  readonly displayedSchedules = computed<ScheduleDto[]>(() => {
+    const todayList = this.todaySchedules();
+    if (todayList.length > 0) {
+      return todayList.slice(0, 5);
+    }
+    return this.upcomingSchedules().slice(0, 5);
+  });
+
+  ngOnInit(): void {
+    this.loadDashboardData();
   }
 
-  testCheckIn(query: string) {
-    const res = this.gymData.processCheckIn(query);
-    if (res.success) {
-      this.toast.success('Hợp lệ ✓', res.message);
-    } else {
-      this.toast.error('Từ chối vào sàn ✕', res.message);
-    }
+  setGrowthRange(months: 6 | 12): void {
+    this.growthRange.set(months);
+    this.hoveredGrowthIndex.set(null);
+  }
+
+  loadDashboardData(): void {
+    this.loading.set(true);
+    this.error.set(null);
+
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+
+    forkJoin({
+      dash: this.gymApi.getDashboardStats(),
+      memStats: this.gymApi.getMemberStats().pipe(catchError(() => of(null))),
+      chkStats: this.gymApi.getCheckInStats(7).pipe(catchError(() => of(null))),
+      membershipsPage: this.gymApi
+        .getMemberships({ page: 0, size: 100 })
+        .pipe(catchError(() => of({ content: [] as MembershipDto[] }))),
+      trainersPage: this.gymApi
+        .getTrainers({ status: 'ACTIVE', page: 0, size: 20 })
+        .pipe(catchError(() => of({ content: [] as TrainerDto[] }))),
+      todaySchedPage: this.gymApi
+        .getSchedules({
+          status: 'SCHEDULED',
+          fromTime: this.toLocalIsoDateTime(startOfToday),
+          toTime: this.toLocalIsoDateTime(endOfToday),
+          page: 0,
+          size: 10,
+          sortBy: 'startTime',
+          sortDir: 'asc'
+        })
+        .pipe(catchError(() => of({ content: [] as ScheduleDto[] }))),
+      upcomingSchedPage: this.gymApi
+        .getSchedules({
+          status: 'SCHEDULED',
+          fromTime: this.toLocalIsoDateTime(now),
+          page: 0,
+          size: 30,
+          sortBy: 'startTime',
+          sortDir: 'asc'
+        })
+        .pipe(catchError(() => of({ content: [] as ScheduleDto[] })))
+    })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.stats.set(res.dash);
+          this.memberStats.set(res.memStats);
+          this.checkInStats.set(res.chkStats);
+          this.memberships.set(res.membershipsPage.content || []);
+          this.trainers.set(res.trainersPage.content || []);
+          const empToday = res.dash?.employee?.todaySchedules || [];
+          this.todaySchedules.set(
+            res.todaySchedPage.content?.length ? res.todaySchedPage.content : empToday
+          );
+          this.upcomingSchedules.set(res.upcomingSchedPage.content || []);
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message || this.i18n.t('dashboard.errorFallback'));
+        }
+      });
+  }
+
+  capacityPct(s: ScheduleDto): number {
+    if (!s.capacity || s.capacity <= 0) return 0;
+    return Math.min(100, Math.round(((s.bookedCount || 0) / s.capacity) * 100));
+  }
+
+  formatCompactVnd(amount: number | null | undefined): string {
+    return this.i18n.formatCurrencyVnd(amount);
+  }
+
+  formatTime(iso: string): string {
+    return this.i18n.formatTime(iso);
+  }
+
+  formatShortDate(iso: string): string {
+    return this.i18n.formatDate(iso, { day: '2-digit', month: '2-digit' });
+  }
+
+  private toLocalDateString(d: Date): string {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  private toLocalIsoDateTime(d: Date): string {
+    const datePart = this.toLocalDateString(d);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    return `${datePart}T${hh}:${mm}:${ss}`;
+  }
+
+  private makeInitials(fullName: string): string {
+    const parts = (fullName || 'PT').trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   }
 }

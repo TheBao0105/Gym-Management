@@ -1,637 +1,751 @@
-import { Component, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  Component,
+  ElementRef,
+  OnDestroy,
+  OnInit,
+  PLATFORM_ID,
+  ViewChild,
+  computed,
+  inject,
+  signal
+} from '@angular/core';
+import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { GymApiService } from '../../../core/services/gym-api.service';
+import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
-import { Member, AttendanceRecord } from '../../../core/models/gym.model';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import {
+  CheckInDto,
+  CheckInMethod,
+  CheckInStatus
+} from '../../../core/models/api.models';
+import { finalize } from 'rxjs';
+
+export interface DetectedBarcodeItem {
+  rawValue?: string;
+}
+
+export interface NativeBarcodeDetector {
+  detect(source: ImageBitmapSource): Promise<DetectedBarcodeItem[]>;
+}
+
+export type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => NativeBarcodeDetector;
+
+export interface CameraDeviceOption {
+  deviceId: string;
+  label: string;
+}
 
 @Component({
   selector: 'app-qr-checkin',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PaginationComponent, TranslatePipe],
   template: `
-    <div class="qr-checkin-page">
-      <!-- HEADER -->
-      <div class="page-title-row">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Trạm Quét Mã QR & Điểm Danh Hội Viên</h2>
-          <p class="subtitle">Kiểm soát cửa xoay Turnstile tự động Cổng A/B - Hệ thống Apex Live Gate</p>
-        </div>
-        <div class="gate-status-pill">
-          <span class="pulse-indicator"></span>
-          <span>CỔNG A • CẢM BIẾN QR SẴN SÀNG</span>
+          <h1 class="gp-page-title">{{ 'checkin.title' | t }}</h1>
+          <p class="gp-page-subtitle">{{ 'checkin.subtitle' | t }}</p>
         </div>
       </div>
 
-      <!-- MAIN SCANNER GRID -->
-      <div class="scanner-grid">
-        <!-- SCANNER VIEWFINDER CONSOLE -->
-        <div class="panel console-panel">
-          <div class="panel-header">
-            <h3>Camera Quét Mã QR</h3>
-            <span class="badge badge-success">SCANNER ACTIVE</span>
-          </div>
-
-          <div class="camera-viewport">
-            <div class="laser-scanner"></div>
-            <div class="target-bracket tl"></div>
-            <div class="target-bracket tr"></div>
-            <div class="target-bracket bl"></div>
-            <div class="target-bracket br"></div>
-
-            <div class="viewport-center-text">
-              <span class="icon-camera">📷</span>
-              <p>Đưa mã QR Hội Viên vào vùng quét</p>
-              <small>Tương thích mã QR ứng dụng & thẻ cứng RFID</small>
+      <div class="gp-checkin-grid">
+        <!-- Scanner / Input Card -->
+        <div class="gp-card gp-card-pad">
+          <div class="gp-scanner-head">
+            <div>
+              <h3 class="gp-card-title">{{ 'checkin.scannerCardTitle' | t }}</h3>
+              <p class="gp-card-sub" style="margin-bottom:0;">
+                {{ 'checkin.scannerCardSub' | t }}
+              </p>
             </div>
-          </div>
-
-          <!-- MANUAL CODE INPUT -->
-          <div class="scanner-input-box">
-            <label class="form-label">Hoặc nhập mã thẻ #APX / Số điện thoại hội viên:</label>
-            <div class="input-group">
-              <input 
-                type="text" 
-                class="form-control" 
-                [(ngModel)]="scanQuery" 
-                (keyup.enter)="handleManualScan()"
-                placeholder="ví dụ: APX-8821 hoặc 0987654321..."
-              />
-              <button class="btn btn-primary" (click)="handleManualScan()">
-                Xác nhận vào sàn
-              </button>
-            </div>
-          </div>
-
-          <!-- FAST TEST SCENARIOS -->
-          <div class="demo-test-section">
-            <span class="test-label">KỊCH BẢN THỬ NGHIỆM ĐIỂM DANH TỨC THÌ:</span>
-            <div class="test-buttons-grid">
-              <button class="btn-test test-valid" (click)="simulateScan('APX-MEMBER_APX-8821')">
-                <span class="indicator green">✓</span>
-                <div>
-                  <strong>Mã QR Hợp lệ (VIP Gold)</strong>
-                  <small>Nguyễn Minh Tâm (#APX-8821)</small>
-                </div>
-              </button>
-
-              <button class="btn-test test-warn" (click)="simulateScan('APX-5412')">
-                <span class="indicator amber">⚠️</span>
-                <div>
-                  <strong>Sắp hết hạn (≤ 3 ngày)</strong>
-                  <small>Trần Hoàng Nam (#APX-5412)</small>
-                </div>
-              </button>
-
-              <button class="btn-test test-expired" (click)="simulateScan('APX-3319')">
-                <span class="indicator red">✕</span>
-                <div>
-                  <strong>Gói tập Đã Hết Hạn</strong>
-                  <small>Đoàn Gia Huy (#APX-3319)</small>
-                </div>
-              </button>
-
-              <button class="btn-test test-frozen" (click)="simulateScan('APX-9902')">
-                <span class="indicator blue">❄️</span>
-                <div>
-                  <strong>Thẻ Bị Đóng Băng/Bảo Lưu</strong>
-                  <small>Phạm Bích Ngọc (#APX-9902)</small>
-                </div>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- LIVE RESULT CONSOLE -->
-        <div class="panel result-panel">
-          <div class="panel-header">
-            <h3>Kết Quả Nhận Diện Tức Thì</h3>
-            <span class="badge" [ngClass]="lastResult()?.success ? 'badge-success' : 'badge-danger'" *ngIf="lastResult()">
-              {{ lastResult()?.success ? 'HỢP LỆ' : 'TỪ CHỐI' }}
-            </span>
-          </div>
-
-          <!-- No Scan Yet State -->
-          <div class="empty-state" *ngIf="!lastResult()">
-            <div class="empty-icon">🪪</div>
-            <p>Chưa có dữ liệu quét</p>
-            <small>Vui lòng bấm nút kịch bản thử nghiệm hoặc quét mã QR ở ô bên trái</small>
-          </div>
-
-          <!-- Scan Success Result Card -->
-          <div class="result-card" *ngIf="lastResult()">
-            <div 
-              class="access-status-banner"
-              [ngClass]="lastResult()?.success ? 'banner-granted' : 'banner-denied'"
+            <button
+              type="button"
+              class="btn btn-sm"
+              [ngClass]="cameraActive() ? 'btn-danger' : 'btn-primary'"
+              [disabled]="startingCamera()"
+              (click)="toggleCamera()"
             >
-              <div class="banner-icon">{{ lastResult()?.success ? '✓' : '✕' }}</div>
-              <div>
-                <h4>{{ lastResult()?.success ? 'CHO PHÉP VÀO SÀN • ACCESS GRANTED' : 'TỪ CHỐI VÀO SÀN • ACCESS DENIED' }}</h4>
-                <p>{{ lastResult()?.message }}</p>
-              </div>
+              {{ (startingCamera() ? 'checkin.openingCamera' : (cameraActive() ? 'checkin.stopCameraBtn' : 'checkin.startCameraBtn')) | t }}
+            </button>
+          </div>
+
+          <!-- Browser Unsupported Notice -->
+          <div class="gp-alert gp-alert-warning" *ngIf="cameraUnsupportedMessage()" style="margin-top:12px;">
+            <span>{{ cameraUnsupportedMessage() }}</span>
+          </div>
+
+          <!-- Camera Permission / Device Error -->
+          <div class="gp-alert gp-alert-danger" *ngIf="cameraError()" style="margin-top:12px;">
+            <span>{{ cameraError() }}</span>
+          </div>
+
+          <!-- Live Camera Viewport -->
+          <div class="gp-camera-box" *ngIf="cameraActive()">
+            <div class="gp-camera-toolbar">
+              <select
+                *ngIf="availableCameras().length > 1"
+                class="gp-select gp-select-sm"
+                [(ngModel)]="selectedDeviceId"
+                name="selectedDeviceId"
+                (change)="onCameraDeviceChange()"
+              >
+                <option value="">{{ 'checkin.autoCameraOpt' | t: { mode: (facingMode() === 'environment' ? 'checkin.rearCamera' : 'checkin.frontCamera') | t } }}</option>
+                <option *ngFor="let cam of availableCameras()" [value]="cam.deviceId">
+                  {{ cam.label }}
+                </option>
+              </select>
+
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                (click)="switchFacingMode()"
+              >
+                {{ 'checkin.switchCameraBtn' | t: { mode: (facingMode() === 'environment' ? 'checkin.frontCamera' : 'checkin.rearCamera') | t } }}
+              </button>
             </div>
 
-            <!-- Member Info Card -->
-            <div class="member-detail-box" *ngIf="lastResult()?.member as mem">
-              <div class="member-profile-header">
-                <div class="avatar-large">{{ mem.avatar }}</div>
-                <div class="meta-col">
-                  <h3>{{ mem.fullName }}</h3>
-                  <span class="code-tag font-mono">{{ mem.code }}</span>
-                  <span 
-                    class="badge"
-                    [ngClass]="{
-                      'badge-success': mem.status === 'ACTIVE',
-                      'badge-warning': mem.status === 'FROZEN',
-                      'badge-danger': mem.status === 'EXPIRED'
-                    }"
-                  >
-                    {{ mem.status }}
-                  </span>
-                </div>
-              </div>
+            <div class="gp-video-wrap">
+              <video
+                #cameraVideo
+                autoplay
+                playsinline
+                muted
+                class="gp-camera-video"
+              ></video>
+              <div class="gp-scan-frame"></div>
+            </div>
+            <p class="gp-camera-hint">
+              {{ 'checkin.cameraHint' | t }}
+            </p>
+          </div>
 
-              <div class="detail-matrix">
-                <div class="detail-cell">
-                  <span>GÓI TẬP:</span>
-                  <strong>{{ mem.packageName }}</strong>
-                </div>
-                <div class="detail-cell">
-                  <span>HẠN SỬ DỤNG:</span>
-                  <strong class="font-mono text-primary">{{ mem.expiryDate }}</strong>
-                </div>
-                <div class="detail-cell">
-                  <span>BUỔI PT CÒN LẠI:</span>
-                  <strong class="text-cyan">{{ mem.remainingPtSessions }} Buổi</strong>
-                </div>
-                <div class="detail-cell">
-                  <span>SỐ ĐIỆN THOẠI:</span>
-                  <strong class="font-mono">{{ mem.phone }}</strong>
-                </div>
-              </div>
+          <div class="gp-divider-label">{{ 'checkin.manualDivider' | t }}</div>
 
-              <!-- Quick Action inside result -->
-              <div class="quick-renew-prompt" *ngIf="mem.status === 'EXPIRED'">
-                <span>⚠️ Hội viên đã hết hạn sử dụng</span>
-                <button class="btn btn-primary btn-sm" (click)="renewMemberDirectly(mem.id)">
-                  Gia Hạn 3 Tháng Ngay (2.400.000đ)
-                </button>
-              </div>
+          <form (ngSubmit)="submitScan()" class="gp-scan-form">
+            <div class="gp-field">
+              <label class="gp-label">{{ 'checkin.codeInputLabel' | t }}</label>
+              <input
+                #manualScanInput
+                type="text"
+                class="gp-input mono"
+                [(ngModel)]="scanCode"
+                name="scanCode"
+                [placeholder]="'checkin.codeInputPlaceholder' | t"
+                autofocus
+              />
+            </div>
 
-              <div class="turnstile-indicator" [class.open]="lastResult()?.success">
-                <span class="door-icon">{{ lastResult()?.success ? '🔓' : '🔒' }}</span>
-                <span>{{ lastResult()?.success ? 'CỬA XOAY ĐÃ MỞ (TỰ ĐÓNG SAU 5 GIÂY)' : 'CỬA XOAY KHÓA CHẶT' }}</span>
+            <div class="gp-scan-row">
+              <div class="gp-field" style="flex:1;">
+                <label class="gp-label">{{ 'checkin.methodLabel' | t }}</label>
+                <select class="gp-select" [(ngModel)]="scanMethod" name="scanMethod">
+                  <option value="QR">{{ 'checkin.methodQrOpt' | t }}</option>
+                  <option value="MANUAL">{{ 'checkin.methodManualOpt' | t }}</option>
+                </select>
               </div>
+              <button
+                type="submit"
+                class="btn btn-primary"
+                style="margin-top:20px;"
+                [disabled]="scanning() || !scanCode.trim()"
+              >
+                {{ (scanning() ? 'checkin.verifyingBtn' : 'checkin.verifyCheckinBtn') | t }}
+              </button>
+            </div>
+          </form>
+
+          <!-- Invalid / Forged QR Error Banner -->
+          <div class="gp-result-banner result-denied" *ngIf="scanErrorBanner()">
+            <div class="gp-result-header">
+              <span class="gp-result-pill">{{ 'checkin.deniedInvalidPill' | t }}</span>
+            </div>
+            <h4>{{ 'checkin.cannotVerifyMember' | t }}</h4>
+            <p>{{ 'checkin.reasonPrefix' | t }} <strong>{{ scanErrorBanner() }}</strong></p>
+          </div>
+
+          <!-- Result Banner -->
+          <div
+            class="gp-result-banner"
+            *ngIf="lastResult() as res"
+            [class.result-allowed]="res.allowed"
+            [class.result-denied]="!res.allowed"
+          >
+            <div class="gp-result-header">
+              <span class="gp-result-pill">
+                {{ (res.allowed ? 'checkin.allowedPill' : 'checkin.deniedPill') | t }}
+              </span>
+              <span class="mono">{{ res.memberCode }} · {{ res.method }}</span>
+            </div>
+            <h4>{{ res.memberName }}</h4>
+            <p *ngIf="res.allowed">
+              {{ 'checkin.packagePrefix' | t }} <strong>{{ res.packageName || ('membership.statusActive' | t) }}</strong> ·
+              {{ 'checkin.checkInTimePrefix' | t }} <span class="tabular-nums">{{ formatTime(res.checkInTime) }}</span>
+            </p>
+            <p *ngIf="!res.allowed">
+              {{ 'checkin.packagePrefix' | t }} <strong>{{ res.packageName || ('checkin.noValidPackage' | t) }}</strong><br />
+              {{ 'checkin.denialReasonPrefix' | t }} <strong>{{ res.denialReason || ('checkin.invalidCardFallback' | t) }}</strong>
+            </p>
+          </div>
+        </div>
+
+        <!-- History Table -->
+        <div class="gp-card">
+          <div class="gp-card-pad" style="border-bottom:1px solid var(--gp-border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <h3 class="gp-card-title" style="margin:0;">{{ 'checkin.historyTitle' | t }}</h3>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input
+                type="text"
+                class="gp-input"
+                style="width:200px;"
+                [(ngModel)]="keyword"
+                (keyup.enter)="search()"
+                [placeholder]="'checkin.historySearchPlaceholder' | t"
+              />
+              <select class="gp-select" style="width:155px;" [(ngModel)]="statusFilter" (change)="search()">
+                <option value="">{{ 'common.allStatuses' | t }}</option>
+                <option value="CHECKED_IN">{{ 'checkin.statusInOpt' | t }}</option>
+                <option value="CHECKED_OUT">{{ 'checkin.statusOutOpt' | t }}</option>
+                <option value="DENIED">{{ 'checkin.statusDeniedOpt' | t }}</option>
+              </select>
+              <button type="button" class="btn btn-secondary btn-sm" (click)="search()">{{ 'common.filter' | t }}</button>
             </div>
           </div>
-        </div>
-      </div>
 
-      <!-- TODAY CHECK-INS LOG TABLE -->
-      <div class="panel">
-        <div class="panel-header">
-          <div>
-            <h3>Nhật Ký Check-In Vào Sàn Hôm Nay</h3>
-            <p class="panel-subtitle">Tổng số: {{ gymData.attendances().length }} lượt check-in ghi nhận</p>
+          <div class="gp-state-box" *ngIf="loading()">
+            <div class="gp-spinner"></div>
+            <h3>{{ 'checkin.loadingHistory' | t }}</h3>
           </div>
-          <button class="btn btn-outline btn-sm" (click)="toast.info('Xuất file', 'Đã tải xuống file báo cáo Excel!')">
-            Xuất Excel Nhật Ký
-          </button>
-        </div>
 
-        <div class="data-table-container">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>HỘI VIÊN</th>
-                <th>MÃ THẺ</th>
-                <th>GÓI DỊCH VỤ</th>
-                <th>THỜI GIAN VÀO</th>
-                <th>CỔNG</th>
-                <th>PHƯƠNG THỨC</th>
-                <th>TRẠNG THÁI</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr *ngFor="let att of gymData.attendances()">
-                <td>
-                  <div class="table-member">
-                    <div class="tbl-avatar">{{ att.memberAvatar }}</div>
-                    <strong>{{ att.memberName }}</strong>
-                  </div>
-                </td>
-                <td class="font-mono">{{ att.memberCode }}</td>
-                <td>{{ att.packageName }}</td>
-                <td class="font-mono text-primary">{{ att.checkInTime }}</td>
-                <td>{{ att.gate }}</td>
-                <td>
-                  <span class="method-tag">{{ att.method === 'QR_SCAN' ? '📷 Quét QR' : '💳 Quẹt Thẻ' }}</span>
-                </td>
-                <td>
-                  <span 
-                    class="badge"
-                    [ngClass]="{
-                      'badge-success': att.status === 'VALID',
-                      'badge-warning': att.status === 'WARNING',
-                      'badge-danger': att.status === 'EXPIRED'
-                    }"
-                  >
-                    {{ att.status }}
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="gp-state-box" *ngIf="!loading() && error()">
+            <h3>{{ 'checkin.errorHistoryTitle' | t }}</h3>
+            <p>{{ error() }}</p>
+            <button type="button" class="btn btn-primary" (click)="loadHistory()">{{ 'common.retry' | t }}</button>
+          </div>
+
+          <div class="gp-state-box" *ngIf="!loading() && !error() && history().length === 0">
+            <h3>{{ 'checkin.emptyHistory' | t }}</h3>
+          </div>
+
+          <div class="gp-table-wrap" *ngIf="!loading() && !error() && history().length > 0">
+            <table class="gp-table">
+              <thead>
+                <tr>
+                  <th>{{ 'member.colMember' | t }}</th>
+                  <th>{{ 'member.colPackage' | t }}</th>
+                  <th>{{ 'checkin.colInOutTime' | t }}</th>
+                  <th>{{ 'common.status' | t }}</th>
+                  <th class="text-right">{{ 'common.actions' | t }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let c of history()">
+                  <td>
+                    <div class="gp-cell-title">{{ c.memberName }}</div>
+                    <div class="gp-cell-sub mono">{{ c.memberCode }} · {{ c.method }}</div>
+                  </td>
+                  <td>
+                    <div>{{ c.packageName || '—' }}</div>
+                    <div class="gp-cell-sub" *ngIf="c.denialReason">{{ c.denialReason }}</div>
+                  </td>
+                  <td class="tabular-nums">
+                    <div>{{ 'checkin.inPrefix' | t }} {{ formatDateTime(c.checkInTime) }}</div>
+                    <div class="gp-cell-sub" *ngIf="c.checkOutTime">{{ 'checkin.outPrefix' | t }} {{ formatTime(c.checkOutTime) }}</div>
+                  </td>
+                  <td>
+                    <span class="gp-badge" [ngClass]="statusClass(c.status)">
+                      {{ statusLabel(c.status) }}
+                    </span>
+                  </td>
+                  <td class="text-right">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      *ngIf="c.status === 'CHECKED_IN'"
+                      (click)="doCheckOut(c)"
+                    >
+                      {{ 'checkin.checkoutBtn' | t }}
+                    </button>
+                    <span *ngIf="c.status !== 'CHECKED_IN'" class="gp-cell-sub">—</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <app-pagination
+            [page]="page()"
+            [size]="size"
+            [totalElements]="totalElements()"
+            [totalPages]="totalPages()"
+            (pageChange)="onPageChange($event)"
+          ></app-pagination>
         </div>
       </div>
     </div>
   `,
   styles: [`
-    .qr-checkin-page {
-      display: flex;
-      flex-direction: column;
-      gap: 24px;
+    .gp-checkin-grid {
+      display: grid;
+      grid-template-columns: 410px 1fr;
+      gap: 20px;
+      align-items: start;
     }
-    .page-title-row {
+    .gp-scanner-head {
       display: flex;
-      align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
+      align-items: flex-start;
+      gap: 12px;
     }
-    .subtitle {
-      font-size: 0.85rem;
-      color: #94a3b8;
+    .gp-camera-box {
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 12px;
+      background: #0f172a;
+      color: #e2e8f0;
     }
-    .gate-status-pill {
+    .gp-camera-toolbar {
       display: flex;
+      justify-content: space-between;
       align-items: center;
       gap: 8px;
-      padding: 8px 14px;
-      background: #131b2e;
-      border: 1px solid rgba(34, 197, 94, 0.3);
-      border-radius: 9999px;
-      color: #22c55e;
-      font-size: 0.75rem;
-      font-weight: 800;
-      letter-spacing: 0.05em;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
     }
-    .pulse-indicator {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #22c55e;
-      animation: blink 1s infinite;
+    .gp-select-sm {
+      height: 34px;
+      font-size: 0.8rem;
+      flex: 1;
+      min-width: 150px;
     }
-
-    .scanner-grid {
-      display: grid;
-      grid-template-columns: 1.2fr 1fr;
-      gap: 20px;
-    }
-    @media (max-width: 1024px) {
-      .scanner-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    /* Camera Viewport */
-    .camera-viewport {
-      height: 240px;
-      background: #040814;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 12px;
+    .gp-video-wrap {
       position: relative;
+      border-radius: 10px;
       overflow: hidden;
+      background: #020617;
+      aspect-ratio: 4 / 3;
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-bottom: 20px;
     }
-    .laser-scanner {
-      position: absolute;
-      top: 0;
-      left: 0;
+    .gp-camera-video {
       width: 100%;
-      height: 3px;
-      background: linear-gradient(90deg, transparent, #22c55e, transparent);
-      box-shadow: 0 0 15px #22c55e;
-      animation: laserSweep 2s ease-in-out infinite;
+      height: 100%;
+      object-fit: cover;
     }
-    @keyframes laserSweep {
-      0% { top: 10%; }
-      50% { top: 90%; }
-      100% { top: 10%; }
-    }
-
-    .target-bracket {
+    .gp-scan-frame {
       position: absolute;
-      width: 28px;
-      height: 28px;
-      border-color: #22c55e;
-      border-style: solid;
+      width: 62%;
+      height: 62%;
+      border: 2px solid #38bdf8;
+      border-radius: 14px;
+      box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.32);
+      pointer-events: none;
     }
-    .target-bracket.tl { top: 20px; left: 20px; border-width: 3px 0 0 3px; }
-    .target-bracket.tr { top: 20px; right: 20px; border-width: 3px 3px 0 0; }
-    .target-bracket.bl { bottom: 20px; left: 20px; border-width: 0 0 3px 3px; }
-    .target-bracket.br { bottom: 20px; right: 20px; border-width: 0 3px 3px 0; }
-
-    .viewport-center-text {
-      text-align: center;
-      z-index: 2;
-    }
-    .icon-camera {
-      font-size: 2rem;
-      display: block;
-      margin-bottom: 8px;
-    }
-    .viewport-center-text p {
-      font-size: 0.95rem;
-      font-weight: 700;
-      color: #f1f5f9;
-    }
-    .viewport-center-text small {
-      color: #94a3b8;
+    .gp-camera-hint {
+      margin-top: 8px;
       font-size: 0.75rem;
+      color: #cbd5e1;
+      text-align: center;
     }
-
-    .scanner-input-box {
-      margin-bottom: 20px;
+    .gp-divider-label {
+      margin: 16px 0 12px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--gp-muted);
+      border-top: 1px solid var(--gp-border);
+      padding-top: 12px;
     }
-    .input-group {
-      display: flex;
-      gap: 10px;
-    }
-
-    .demo-test-section {
-      background: #131b2e;
+    .gp-card-title { font-size: 1rem; font-weight: 700; color: var(--gp-heading); margin-bottom: 4px; }
+    .gp-card-sub { font-size: 0.8125rem; color: var(--gp-muted); margin-bottom: 16px; }
+    .gp-scan-form { display: flex; flex-direction: column; gap: 14px; }
+    .gp-scan-row { display: flex; gap: 10px; align-items: flex-start; }
+    .gp-result-banner {
+      margin-top: 18px;
       padding: 16px;
       border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.06);
+      border: 1px solid;
     }
-    .test-label {
-      display: block;
-      font-size: 0.7rem;
-      font-weight: 800;
-      color: #94a3b8;
-      margin-bottom: 12px;
-      letter-spacing: 0.05em;
+    .result-allowed {
+      background: var(--gp-success-bg);
+      border-color: var(--gp-success-border);
+      color: var(--gp-success-text);
     }
-    .test-buttons-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
+    .result-denied {
+      background: var(--gp-danger-bg);
+      border-color: var(--gp-danger-border);
+      color: var(--gp-danger-text);
     }
-    @media (max-width: 600px) {
-      .test-buttons-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-    .btn-test {
+    .gp-result-header {
       display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 10px 12px;
-      border-radius: 8px;
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #f1f5f9;
-      cursor: pointer;
-      text-align: left;
-      transition: all 0.2s;
-    }
-    .btn-test:hover {
-      transform: translateY(-2px);
-      border-color: rgba(255, 255, 255, 0.2);
-    }
-    .btn-test strong {
-      display: block;
-      font-size: 0.8rem;
-    }
-    .btn-test small {
-      display: block;
-      font-size: 0.7rem;
-      color: #94a3b8;
-    }
-    .indicator {
-      width: 24px;
-      height: 24px;
-      border-radius: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.8rem;
-      font-weight: 800;
-    }
-    .indicator.green { background: rgba(34, 197, 94, 0.2); color: #22c55e; }
-    .indicator.amber { background: rgba(245, 158, 11, 0.2); color: #f59e0b; }
-    .indicator.red { background: rgba(239, 68, 68, 0.2); color: #ef4444; }
-    .indicator.blue { background: rgba(59, 130, 246, 0.2); color: #3b82f6; }
-
-    /* Results */
-    .empty-state {
-      height: 350px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      color: #64748b;
-      text-align: center;
-    }
-    .empty-icon {
-      font-size: 3rem;
-      margin-bottom: 12px;
-    }
-
-    .result-card {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-    .access-status-banner {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 16px 18px;
-      border-radius: 12px;
-    }
-    .banner-granted {
-      background: linear-gradient(135deg, rgba(34, 197, 94, 0.2) 0%, rgba(34, 197, 94, 0.05) 100%);
-      border: 1px solid #22c55e;
-      color: #22c55e;
-    }
-    .banner-denied {
-      background: linear-gradient(135deg, rgba(239, 68, 68, 0.2) 0%, rgba(239, 68, 68, 0.05) 100%);
-      border: 1px solid #ef4444;
-      color: #ef4444;
-    }
-    .banner-icon {
-      width: 36px;
-      height: 36px;
-      border-radius: 50%;
-      background: currentColor;
-      color: #060e20;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 800;
-      font-size: 1.2rem;
-      flex-shrink: 0;
-    }
-    .access-status-banner h4 {
-      font-size: 0.95rem;
-      color: inherit;
-      margin-bottom: 2px;
-    }
-    .access-status-banner p {
-      font-size: 0.78rem;
-      color: #cbd5e1;
-    }
-
-    .member-detail-box {
-      background: #131b2e;
-      border-radius: 12px;
-      padding: 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-    .member-profile-header {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-    .avatar-large {
-      width: 56px;
-      height: 56px;
-      border-radius: 14px;
-      background: #22c55e;
-      color: #060e20;
-      font-size: 1.4rem;
-      font-weight: 800;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .meta-col h3 {
-      font-size: 1.15rem;
-    }
-    .code-tag {
-      display: inline-block;
-      font-size: 0.75rem;
-      color: #22c55e;
-      margin-right: 8px;
-    }
-
-    .detail-matrix {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-      background: #0b1326;
-      padding: 14px;
-      border-radius: 10px;
-    }
-    .detail-cell span {
-      display: block;
-      font-size: 0.68rem;
-      color: #64748b;
-      font-weight: 700;
-      margin-bottom: 2px;
-    }
-    .detail-cell strong {
-      font-size: 0.85rem;
-      color: #f1f5f9;
-    }
-
-    .quick-renew-prompt {
-      display: flex;
-      align-items: center;
       justify-content: space-between;
-      background: rgba(245, 158, 11, 0.1);
-      border: 1px solid rgba(245, 158, 11, 0.3);
-      padding: 10px 14px;
-      border-radius: 8px;
-      font-size: 0.8rem;
-      color: #f59e0b;
-    }
-
-    .turnstile-indicator {
-      display: flex;
       align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 10px;
-      border-radius: 8px;
-      background: #1c263d;
-      font-size: 0.8rem;
-      font-weight: 700;
-      color: #94a3b8;
-    }
-    .turnstile-indicator.open {
-      background: rgba(34, 197, 94, 0.15);
-      color: #22c55e;
-    }
-
-    /* Table styles */
-    .table-member {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .tbl-avatar {
-      width: 28px;
-      height: 28px;
-      border-radius: 6px;
-      background: #22c55e;
-      color: #000;
-      font-size: 0.7rem;
-      font-weight: 800;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .method-tag {
+      margin-bottom: 8px;
       font-size: 0.75rem;
-      color: #94a3b8;
+      font-weight: 700;
+    }
+    .gp-result-banner h4 { font-size: 1.05rem; font-weight: 700; margin-bottom: 4px; }
+    .gp-result-banner p { font-size: 0.85rem; }
+    .gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+    .gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .text-right { text-align: right; }
+    @media (max-width: 1024px) {
+      .gp-checkin-grid { grid-template-columns: 1fr; }
     }
   `]
 })
-export class QrCheckinComponent {
-  gymData = inject(GymDataService);
-  toast = inject(ToastService);
+export class QrCheckinComponent implements OnInit, OnDestroy {
+  static readonly SCAN_COOLDOWN_MS = 4000;
 
-  scanQuery = '';
-  lastResult = signal<{
-    success: boolean;
-    message: string;
-    record?: AttendanceRecord;
-    member?: Member;
-  } | null>(null);
+  private readonly gymApi = inject(GymApiService);
+  readonly i18n = inject(I18nService);
+  private readonly toast = inject(ToastService);
+  private readonly platformId = inject(PLATFORM_ID);
 
-  handleManualScan() {
-    if (!this.scanQuery.trim()) {
-      this.toast.warning('Cảnh báo', 'Vui lòng nhập mã thẻ (#APX) hoặc số điện thoại!');
+  @ViewChild('cameraVideo') private cameraVideoRef?: ElementRef<HTMLVideoElement>;
+  @ViewChild('manualScanInput') private manualInputRef?: ElementRef<HTMLInputElement>;
+
+  scanCode = '';
+  scanMethod: CheckInMethod = 'QR';
+  scanning = signal(false);
+  lastResult = signal<CheckInDto | null>(null);
+  scanErrorBanner = signal<string | null>(null);
+
+  cameraActive = signal(false);
+  startingCamera = signal(false);
+  private readonly cameraErrorKey = signal<string | null>(null);
+  private readonly cameraUnsupportedKey = signal<string | null>(null);
+  readonly cameraError = computed(() => {
+    const key = this.cameraErrorKey();
+    return key ? this.i18n.t(key) : null;
+  });
+  readonly cameraUnsupportedMessage = computed(() => {
+    const key = this.cameraUnsupportedKey();
+    return key ? this.i18n.t(key) : null;
+  });
+  facingMode = signal<'environment' | 'user'>('environment');
+  availableCameras = signal<CameraDeviceOption[]>([]);
+  selectedDeviceId = '';
+
+  private mediaStream: MediaStream | null = null;
+  private detector: NativeBarcodeDetector | null = null;
+  private detectTimer: ReturnType<typeof setInterval> | null = null;
+  private detectingFrame = false;
+  private lastDetectedValue = '';
+  private lastDetectedAtMs = 0;
+
+  history = signal<CheckInDto[]>([]);
+  loading = signal(true);
+  error = signal<string | null>(null);
+
+  page = signal(0);
+  readonly size = 10;
+  totalElements = signal(0);
+  totalPages = signal(0);
+
+  keyword = '';
+  statusFilter: CheckInStatus | '' = '';
+
+  ngOnInit(): void {
+    this.loadHistory();
+  }
+
+  ngOnDestroy(): void {
+    this.stopCamera();
+  }
+
+  isBarcodeDetectorSupported(): boolean {
+    if (!isPlatformBrowser(this.platformId)) return false;
+    return typeof (globalThis as { BarcodeDetector?: unknown }).BarcodeDetector === 'function';
+  }
+
+  isMediaDevicesSupported(): boolean {
+    if (!isPlatformBrowser(this.platformId)) return false;
+    return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+  }
+
+  async toggleCamera(): Promise<void> {
+    if (this.cameraActive()) {
+      this.stopCamera(true);
       return;
     }
-    this.simulateScan(this.scanQuery);
-    this.scanQuery = '';
+    await this.startCamera();
   }
 
-  simulateScan(code: string) {
-    const res = this.gymData.processCheckIn(code);
-    this.lastResult.set(res);
+  async startCamera(): Promise<void> {
+    this.cameraErrorKey.set(null);
+    this.cameraUnsupportedKey.set(null);
 
-    if (res.success) {
-      this.toast.success('Check-in thành công', res.message);
-    } else {
-      this.toast.error('Check-in không hợp lệ', res.message);
+    if (!this.isMediaDevicesSupported()) {
+      this.cameraUnsupportedKey.set('checkin.unsupportedMedia');
+      return;
+    }
+
+    if (!this.isBarcodeDetectorSupported()) {
+      this.cameraUnsupportedKey.set('checkin.unsupportedBarcode');
+      return;
+    }
+
+    this.startingCamera.set(true);
+    try {
+      const DetectorCtor = (globalThis as unknown as { BarcodeDetector: BarcodeDetectorConstructor }).BarcodeDetector;
+      this.detector = new DetectorCtor({ formats: ['qr_code'] });
+
+      const videoConstraints: MediaTrackConstraints = this.selectedDeviceId
+        ? { deviceId: { exact: this.selectedDeviceId } }
+        : { facingMode: { ideal: this.facingMode() } };
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
+        audio: false
+      });
+
+      this.stopStreamTracks();
+      this.mediaStream = stream;
+      this.cameraActive.set(true);
+
+      await this.refreshCameraDevices();
+      this.attachStreamToVideo();
+      this.startDetectionLoop();
+    } catch (err: unknown) {
+      this.stopCamera(false);
+      this.cameraErrorKey.set(this.resolveCameraErrorKey(err));
+    } finally {
+      this.startingCamera.set(false);
     }
   }
 
-  renewMemberDirectly(memberId: string) {
-    this.gymData.renewMemberPackage(memberId, 'PKG-01', 3);
-    this.toast.success('Thành công', 'Đã gia hạn 3 tháng gói Standard Gym Fit!');
-    // Re-verify scan
-    this.simulateScan(memberId);
+  stopCamera(focusManualInput = false): void {
+    if (this.detectTimer) {
+      clearInterval(this.detectTimer);
+      this.detectTimer = null;
+    }
+    this.detectingFrame = false;
+    this.stopStreamTracks();
+    if (this.cameraVideoRef?.nativeElement) {
+      this.cameraVideoRef.nativeElement.srcObject = null;
+    }
+    this.cameraActive.set(false);
+
+    if (focusManualInput && this.manualInputRef?.nativeElement) {
+      this.manualInputRef.nativeElement.focus();
+    }
+  }
+
+  async switchFacingMode(): Promise<void> {
+    this.selectedDeviceId = '';
+    this.facingMode.set(this.facingMode() === 'environment' ? 'user' : 'environment');
+    if (this.cameraActive()) {
+      await this.startCamera();
+    }
+  }
+
+  async onCameraDeviceChange(): Promise<void> {
+    if (this.cameraActive()) {
+      await this.startCamera();
+    }
+  }
+
+  shouldProcessScannedCode(rawValue: string, nowMs: number = Date.now()): boolean {
+    const trimmed = rawValue.trim();
+    if (!trimmed || this.scanning()) {
+      return false;
+    }
+    if (
+      trimmed === this.lastDetectedValue &&
+      nowMs - this.lastDetectedAtMs < QrCheckinComponent.SCAN_COOLDOWN_MS
+    ) {
+      return false;
+    }
+    this.lastDetectedValue = trimmed;
+    this.lastDetectedAtMs = nowMs;
+    return true;
+  }
+
+  handleDetectedQrValue(rawValue: string, nowMs: number = Date.now()): boolean {
+    if (!this.shouldProcessScannedCode(rawValue, nowMs)) {
+      return false;
+    }
+    this.executeScan(rawValue.trim(), 'QR');
+    return true;
+  }
+
+  submitScan(): void {
+    const code = this.scanCode.trim();
+    if (!code) return;
+    const effectiveMethod: CheckInMethod = code.startsWith('GYM_QR:') ? 'QR' : this.scanMethod;
+    this.executeScan(code, effectiveMethod);
+  }
+
+  private executeScan(code: string, method: CheckInMethod): void {
+    this.scanning.set(true);
+    this.scanErrorBanner.set(null);
+
+    this.gymApi
+      .scanCheckIn({ code, method })
+      .pipe(finalize(() => this.scanning.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.lastResult.set(res);
+          this.scanErrorBanner.set(null);
+          this.scanCode = '';
+          if (res.allowed) {
+            this.toast.success(this.i18n.t('checkin.toastValidTitle'), `${res.memberName} (${res.memberCode})`);
+          } else {
+            this.toast.error(this.i18n.t('checkin.toastDeniedTitle'), res.denialReason || this.i18n.t('checkin.invalidCardFallback'));
+          }
+          this.loadHistory();
+        },
+        error: (err) => {
+          const msg = err?.error?.message || this.i18n.t('checkin.errInvalidScanCode');
+          this.lastResult.set(null);
+          this.scanErrorBanner.set(msg);
+          this.toast.error(this.i18n.t('checkin.toastScanError'), msg);
+        }
+      });
+  }
+
+  private async refreshCameraDevices(): Promise<void> {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices
+        .filter((d) => d.kind === 'videoinput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || this.i18n.t('checkin.cameraDeviceFallback', { index: idx + 1 })
+        }));
+      this.availableCameras.set(videoInputs);
+    } catch {
+      this.availableCameras.set([]);
+    }
+  }
+
+  private attachStreamToVideo(): void {
+    setTimeout(() => {
+      const videoEl = this.cameraVideoRef?.nativeElement;
+      if (videoEl && this.mediaStream) {
+        videoEl.srcObject = this.mediaStream;
+        videoEl.play?.().catch(() => {});
+      }
+    }, 0);
+  }
+
+  private startDetectionLoop(): void {
+    if (this.detectTimer) {
+      clearInterval(this.detectTimer);
+    }
+    this.detectTimer = setInterval(async () => {
+      if (!this.cameraActive() || !this.detector || this.detectingFrame || this.scanning()) {
+        return;
+      }
+      const videoEl = this.cameraVideoRef?.nativeElement;
+      if (!videoEl || videoEl.readyState < 2) {
+        return;
+      }
+      this.detectingFrame = true;
+      try {
+        const barcodes = await this.detector.detect(videoEl);
+        const found = barcodes?.find((b) => !!b.rawValue?.trim());
+        if (found?.rawValue) {
+          this.handleDetectedQrValue(found.rawValue);
+        }
+      } catch {
+        // Bỏ qua frame lỗi tạm thời, không ngắt camera
+      } finally {
+        this.detectingFrame = false;
+      }
+    }, 300);
+  }
+
+  private stopStreamTracks(): void {
+    if (this.mediaStream) {
+      for (const track of this.mediaStream.getTracks()) {
+        track.stop();
+      }
+      this.mediaStream = null;
+    }
+  }
+
+  private resolveCameraErrorKey(err: unknown): string {
+    const name = (err as { name?: string })?.name || '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return 'checkin.errPermissionDenied';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'checkin.errDeviceNotFound';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'checkin.errDeviceBusy';
+    }
+    return 'checkin.errCameraGeneric';
+  }
+
+  loadHistory(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getCheckInHistory({
+        keyword: this.keyword.trim() || undefined,
+        status: this.statusFilter || undefined,
+        page: this.page(),
+        size: this.size
+      })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.history.set(res.content || []);
+          this.totalElements.set(res.totalElements || 0);
+          this.totalPages.set(res.totalPages || 0);
+        },
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('checkin.errorHistoryFallback'))
+      });
+  }
+
+  search(): void {
+    this.page.set(0);
+    this.loadHistory();
+  }
+
+  onPageChange(p: number): void {
+    this.page.set(p);
+    this.loadHistory();
+  }
+
+  doCheckOut(c: CheckInDto): void {
+    this.gymApi.checkOut(c.id).subscribe({
+      next: () => {
+        this.toast.success(
+          this.i18n.t('checkin.toastCheckedOutTitle'),
+          this.i18n.t('checkin.toastCheckedOutMsg', { name: c.memberName })
+        );
+        this.loadHistory();
+      },
+      error: (err) => this.toast.error(this.i18n.t('checkin.toastCheckoutError'), err?.error?.message || this.i18n.t('notification.actionFailed'))
+    });
+  }
+
+  statusLabel(s: CheckInStatus): string {
+    if (s === 'CHECKED_IN') return this.i18n.t('checkin.statusCheckedIn');
+    if (s === 'CHECKED_OUT') return this.i18n.t('checkin.statusCheckedOut');
+    return this.i18n.t('checkin.statusDenied');
+  }
+
+  statusClass(s: CheckInStatus): string {
+    if (s === 'CHECKED_IN') return 'gp-badge-success';
+    if (s === 'CHECKED_OUT') return 'gp-badge-neutral';
+    return 'gp-badge-danger';
+  }
+
+  formatDateTime(iso: string): string {
+    return this.i18n.formatDateTime(iso);
+  }
+
+  formatTime(iso: string): string {
+    return this.i18n.formatTime(iso);
   }
 }

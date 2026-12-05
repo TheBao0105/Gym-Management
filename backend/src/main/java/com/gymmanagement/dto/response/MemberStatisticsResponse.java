@@ -1,0 +1,13 @@
+package com.gymmanagement.dto.response;
+
+public record MemberStatisticsResponse(
+        long totalMembers,
+        long activeMembers,
+        long inactiveMembers,
+        long suspendedMembers,
+        long activeMemberships,
+        long expiredMemberships,
+        long pendingMemberships,
+        long newMembersThisMonth
+) {
+}

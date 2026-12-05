@@ -1,148 +1,200 @@
 import { Injectable, signal, computed, inject } from '@angular/core';
 import { Router } from '@angular/router';
+import { Observable, tap, map, catchError, throwError, finalize } from 'rxjs';
 import { User, UserRole } from '../models/gym.model';
-import { GymDataService } from './gym-data.service';
+import { ApiService } from './api.service';
+import { StorageService } from './storage.service';
+
+export interface UserSummaryDto {
+  id: number;
+  email: string;
+  fullName: string;
+  phone: string | null;
+  avatarUrl: string | null;
+  role: UserRole;
+  status: 'ACTIVE' | 'LOCKED';
+  memberId: number | null;
+  createdAt: string;
+}
+
+export interface AuthResponseDto {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: string;
+  expiresIn: number;
+  user: UserSummaryDto;
+}
+
+export interface RegisterPayload {
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+}
 
 @Injectable({
   providedIn: 'root'
 })
 export class AuthService {
   private readonly router = inject(Router);
-  private readonly gymData = inject(GymDataService);
-  private readonly AUTH_KEY = 'apex_auth_user';
+  private readonly api = inject(ApiService);
+  private readonly storage = inject(StorageService);
 
-  // Signals
+  private readonly USER_KEY = 'apex_auth_user';
+  private readonly ACCESS_TOKEN_KEY = 'apex_access_token';
+  private readonly REFRESH_TOKEN_KEY = 'apex_refresh_token';
+
   currentUser = signal<User | null>(null);
 
-  // Computeds
-  isLoggedIn = computed(() => !!this.currentUser());
+  isLoggedIn = computed(() => !!this.currentUser() && !!this.getAccessToken());
   userRole = computed<UserRole | null>(() => this.currentUser()?.role || null);
   isAdmin = computed(() => this.currentUser()?.role === 'ADMIN');
-  isStaff = computed(() => this.currentUser()?.role === 'STAFF');
+  isEmployee = computed(() => this.currentUser()?.role === 'EMPLOYEE');
+  isStaff = this.isEmployee;
   isMember = computed(() => this.currentUser()?.role === 'MEMBER');
 
   constructor() {
     this.restoreSession();
   }
 
-  private restoreSession() {
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        const saved = localStorage.getItem(this.AUTH_KEY);
-        if (saved) {
-          const user = JSON.parse(saved);
-          this.currentUser.set(user);
-          return;
-        }
-      }
-    } catch (e) {
-      console.warn('Auth storage read error', e);
-    }
-
-    // Default demo login as ADMIN for easy initial exploration
-    this.quickLoginAs('ADMIN');
-  }
-
-  login(email: string, password: string): { success: boolean; message: string } {
-    const user = this.gymData.users().find(u => u.email.toLowerCase() === email.trim().toLowerCase());
-    if (!user) {
-      return { success: false, message: 'Email không tồn tại trong hệ thống!' };
-    }
-
-    if (user.status === 'BLOCKED') {
-      return { success: false, message: 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ ban quản trị.' };
-    }
-
-    this.setCurrentUser(user);
-    this.redirectByRole(user.role);
-    return { success: true, message: `Đăng nhập thành công với vai trò ${user.role}!` };
-  }
-
-  quickLoginAs(role: UserRole) {
-    const user = this.gymData.users().find(u => u.role === role);
-    if (user) {
-      this.setCurrentUser(user);
+  private restoreSession(): void {
+    const token = this.storage.getItem(this.ACCESS_TOKEN_KEY);
+    const savedUser = this.storage.getJson<User>(this.USER_KEY);
+    if (token && savedUser) {
+      this.currentUser.set(savedUser);
+    } else {
+      this.clearSessionStorage();
     }
   }
 
-  register(data: { fullName: string; email: string; phone: string; password: string }): { success: boolean; message: string } {
-    const exists = this.gymData.users().some(u => u.email.toLowerCase() === data.email.trim().toLowerCase());
-    if (exists) {
-      return { success: false, message: 'Email này đã được đăng ký tài khoản!' };
-    }
-
-    // Create member entity
-    const initials = data.fullName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
-    const newMember = this.gymData.addMember({
-      fullName: data.fullName,
-      email: data.email,
-      phone: data.phone,
-      gender: 'NAM',
-      dob: '2000-01-01',
-      address: 'TP. Hồ Chí Minh',
-      packageId: 'PKG-01',
-      packageName: 'Standard Gym Fit (3 Tháng)',
-      packageType: 'BASIC',
-      startDate: new Date().toISOString().split('T')[0],
-      expiryDate: new Date(Date.now() + 90 * 86400000).toISOString().split('T')[0],
-      remainingPtSessions: 1,
-      status: 'ACTIVE',
-      avatar: initials || 'MB',
-      emergencyContact: 'Gia đình',
-      emergencyPhone: data.phone,
-      heightCm: 170,
-      weightKg: 65,
-      bmi: 22.5,
-      bodyFatPct: 18.0,
-      muscleMassKg: 30.0,
-      notes: 'Đăng ký tài khoản trực tuyến mới'
-    });
-
-    // Create user account
-    const newUser = this.gymData.addUser({
-      username: data.email.split('@')[0],
-      email: data.email,
-      fullName: data.fullName,
-      role: 'MEMBER',
-      phone: data.phone,
-      avatar: initials || 'MB',
-      status: 'ACTIVE',
-      memberId: newMember.id
-    });
-
-    this.setCurrentUser(newUser);
-    this.router.navigate(['/portal/dashboard']);
-    return { success: true, message: 'Đăng ký thành công! Chào mừng hội viên mới.' };
+  getAccessToken(): string | null {
+    return this.storage.getItem(this.ACCESS_TOKEN_KEY);
   }
 
-  logout() {
+  getRefreshToken(): string | null {
+    return this.storage.getItem(this.REFRESH_TOKEN_KEY);
+  }
+
+  login(email: string, password: string): Observable<User> {
+    return this.api.post<AuthResponseDto>('/auth/login', { email: email.trim(), password }).pipe(
+      map(res => {
+        this.persistAuth(res.data);
+        const user = this.currentUser()!;
+        this.redirectByRole(user.role);
+        return user;
+      })
+    );
+  }
+
+  register(payload: RegisterPayload): Observable<User> {
+    return this.api.post<AuthResponseDto>('/auth/register', payload).pipe(
+      map(res => {
+        this.persistAuth(res.data);
+        const user = this.currentUser()!;
+        this.redirectByRole(user.role);
+        return user;
+      })
+    );
+  }
+
+  refreshToken(): Observable<string> {
+    const refreshToken = this.getRefreshToken();
+    if (!refreshToken) {
+      return throwError(() => new Error('No refresh token available'));
+    }
+    return this.api.post<AuthResponseDto>('/auth/refresh', { refreshToken }).pipe(
+      map(res => {
+        this.persistAuth(res.data);
+        return res.data.accessToken;
+      }),
+      catchError(err => {
+        this.clearSessionAndRedirect();
+        return throwError(() => err);
+      })
+    );
+  }
+
+  fetchMe(): Observable<User> {
+    return this.api.get<UserSummaryDto>('/auth/me').pipe(
+      map(res => {
+        const user = this.mapDtoToUser(res.data);
+        this.currentUser.set(user);
+        this.storage.setJson(this.USER_KEY, user);
+        return user;
+      })
+    );
+  }
+
+  changePassword(currentPassword: string, newPassword: string): Observable<void> {
+    return this.api.put<void>('/auth/change-password', { currentPassword, newPassword }).pipe(
+      map(() => undefined)
+    );
+  }
+
+  logout(): void {
+    const refreshToken = this.getRefreshToken();
+    const token = this.getAccessToken();
+    if (token) {
+      this.api.post<void>('/auth/logout', refreshToken ? { refreshToken } : {})
+        .pipe(
+          catchError(() => []),
+          finalize(() => this.clearSessionAndRedirect())
+        )
+        .subscribe();
+    } else {
+      this.clearSessionAndRedirect();
+    }
+  }
+
+  clearSessionAndRedirect(): void {
     this.currentUser.set(null);
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        localStorage.removeItem(this.AUTH_KEY);
-      }
-    } catch (e) {
-      console.warn('Logout storage error', e);
-    }
+    this.clearSessionStorage();
     this.router.navigate(['/login']);
   }
 
-  private setCurrentUser(user: User) {
-    this.currentUser.set(user);
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        localStorage.setItem(this.AUTH_KEY, JSON.stringify(user));
-      }
-    } catch (e) {
-      console.warn('Auth storage write error', e);
-    }
-  }
-
-  redirectByRole(role: UserRole) {
+  redirectByRole(role: UserRole): void {
     if (role === 'MEMBER') {
       this.router.navigate(['/portal/dashboard']);
     } else {
       this.router.navigate(['/admin/dashboard']);
     }
+  }
+
+  private persistAuth(auth: AuthResponseDto): void {
+    const user = this.mapDtoToUser(auth.user);
+    this.storage.setItem(this.ACCESS_TOKEN_KEY, auth.accessToken);
+    this.storage.setItem(this.REFRESH_TOKEN_KEY, auth.refreshToken);
+    this.storage.setJson(this.USER_KEY, user);
+    this.currentUser.set(user);
+  }
+
+  private clearSessionStorage(): void {
+    this.storage.removeItem(this.ACCESS_TOKEN_KEY);
+    this.storage.removeItem(this.REFRESH_TOKEN_KEY);
+    this.storage.removeItem(this.USER_KEY);
+  }
+
+  private mapDtoToUser(dto: UserSummaryDto): User {
+    const initials = dto.fullName
+      .split(' ')
+      .filter(Boolean)
+      .map(part => part[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase();
+
+    return {
+      id: String(dto.id),
+      username: dto.email.split('@')[0],
+      email: dto.email,
+      fullName: dto.fullName,
+      role: dto.role,
+      phone: dto.phone ?? '',
+      avatar: initials || 'AG',
+      avatarUrl: dto.avatarUrl ?? undefined,
+      status: dto.status,
+      createdAt: dto.createdAt,
+      memberId: dto.memberId != null ? String(dto.memberId) : undefined
+    };
   }
 }

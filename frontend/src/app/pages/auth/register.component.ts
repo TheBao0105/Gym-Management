@@ -1,209 +1,317 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterModule, Router } from '@angular/router';
+import { RouterModule } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
+import { I18nService } from '../../core/services/i18n.service';
 import { ToastService } from '../../core/services/toast.service';
+import { LangSwitcherComponent } from '../../shared/components/lang-switcher/lang-switcher.component';
+import { ToastComponent } from '../../shared/components/toast/toast.component';
+import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 
 @Component({
   selector: 'app-register',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [CommonModule, FormsModule, RouterModule, LangSwitcherComponent, ToastComponent, TranslatePipe],
   template: `
-    <div class="auth-page">
-      <div class="auth-card">
-        <div class="auth-header">
-          <div class="brand-badge">⚡</div>
-          <h1>ĐĂNG KÝ HỘI VIÊN MỚI</h1>
-          <p>GIA NHẬP CỘNG ĐỒNG THỂ HÌNH ĐỈNG CAO APEX ATHLETICS</p>
+    <div class="gp-auth-shell">
+      <div class="gp-register-card">
+        <div class="gp-register-topbar">
+          <app-lang-switcher></app-lang-switcher>
         </div>
 
-        <form (ngSubmit)="onSubmit()" class="register-form">
-          <div class="form-group">
-            <label class="form-label">Họ và tên *</label>
-            <input 
-              type="text" 
-              class="form-control" 
-              [(ngModel)]="fullName" 
-              name="fullName" 
-              placeholder="ví dụ: Nguyễn Minh Đức" 
+        <div class="gp-register-header">
+          <div class="gp-brand-badge">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11" />
+            </svg>
+          </div>
+          <h1>{{ 'auth.registerTitle' | t }}</h1>
+          <p>{{ 'auth.registerSubtitle' | t }}</p>
+        </div>
+
+        <div class="gp-alert gp-alert-danger" *ngIf="displayError()" style="margin-bottom: 16px;">
+          <span>{{ displayError() }}</span>
+        </div>
+
+        <form (ngSubmit)="onSubmit()" class="gp-register-form">
+          <div class="gp-field">
+            <label class="gp-label" for="regName">{{ 'auth.fullNameLabel' | t }}</label>
+            <input
+              id="regName"
+              type="text"
+              class="gp-input"
+              [(ngModel)]="fullName"
+              name="fullName"
+              [placeholder]="'auth.fullNamePlaceholder' | t"
               required
             />
           </div>
 
-          <div class="form-row">
-            <div class="form-group">
-              <label class="form-label">Email *</label>
-              <input 
-                type="email" 
-                class="form-control" 
-                [(ngModel)]="email" 
-                name="email" 
-                placeholder="duc.nguyen@gmail.com" 
+          <div class="gp-two-col">
+            <div class="gp-field">
+              <label class="gp-label" for="regEmail">{{ 'auth.regEmailLabel' | t }}</label>
+              <input
+                id="regEmail"
+                type="email"
+                class="gp-input"
+                [(ngModel)]="email"
+                name="email"
+                [placeholder]="'auth.regEmailPlaceholder' | t"
+                autocomplete="email"
                 required
               />
             </div>
 
-            <div class="form-group">
-              <label class="form-label">Số điện thoại *</label>
-              <input 
-                type="tel" 
-                class="form-control" 
-                [(ngModel)]="phone" 
-                name="phone" 
-                placeholder="0912345678" 
+            <div class="gp-field">
+              <label class="gp-label" for="regPhone">{{ 'auth.phoneLabel' | t }}</label>
+              <input
+                id="regPhone"
+                type="tel"
+                class="gp-input"
+                [(ngModel)]="phone"
+                name="phone"
+                [placeholder]="'auth.phonePlaceholder' | t"
                 required
               />
             </div>
           </div>
 
-          <div class="form-group">
-            <label class="form-label">Mật khẩu *</label>
-            <input 
-              type="password" 
-              class="form-control" 
-              [(ngModel)]="password" 
-              name="password" 
-              placeholder="Tối thiểu 6 ký tự" 
-              required
-            />
+          <div class="gp-field">
+            <label class="gp-label" for="regPassword">{{ 'auth.regPasswordLabel' | t }}</label>
+            <div class="gp-password-wrap">
+              <input
+                id="regPassword"
+                [type]="showPassword() ? 'text' : 'password'"
+                class="gp-input"
+                [(ngModel)]="password"
+                name="password"
+                [placeholder]="'auth.passwordMinPlaceholder' | t"
+                autocomplete="new-password"
+                required
+              />
+              <button
+                type="button"
+                class="gp-eye-btn"
+                (click)="showPassword.set(!showPassword())"
+                [attr.aria-label]="(showPassword() ? 'auth.hidePasswordAria' : 'auth.showPasswordAria') | t"
+              >
+                {{ (showPassword() ? 'auth.hidePassword' : 'auth.showPassword') | t }}
+              </button>
+            </div>
           </div>
 
-          <div class="features-note">
-            ✓ Cấp thẻ Hội viên điện tử & Mã QR Check-in ngay sau khi đăng ký.<br/>
-            ✓ Tặng 01 buổi tập cùng Huấn luyện viên cá nhân (PT).<br/>
-            ✓ Đo chỉ số cơ thể InBody miễn phí tại phòng tập.
+          <div class="gp-benefits-box">
+            <div>{{ 'auth.benefitQr' | t }}</div>
+            <div>{{ 'auth.benefitVietQr' | t }}</div>
+            <div>{{ 'auth.benefitAi' | t }}</div>
           </div>
 
-          <button type="submit" class="btn btn-primary btn-submit">
-            Tạo Tài Khoản & Kích Hoạt Thẻ →
+          <button type="submit" class="btn btn-primary btn-lg gp-submit-btn" [disabled]="isSubmitting()">
+            <span class="gp-spinner" *ngIf="isSubmitting()" style="border-top-color:#fff;border-color:rgba(255,255,255,0.3);"></span>
+            <span>{{ (isSubmitting() ? 'auth.creatingAccount' : 'auth.createMemberAccount') | t }}</span>
           </button>
         </form>
 
-        <div class="auth-footer">
-          Đã có thẻ hội viên hoặc tài khoản? 
-          <a routerLink="/login" class="link-login">Đăng nhập tại đây</a>
+        <div class="gp-register-footer">
+          {{ 'auth.hasAccount' | t }}
+          <a routerLink="/login" class="gp-footer-link">{{ 'auth.loginHere' | t }}</a>
         </div>
       </div>
+      <app-toast></app-toast>
     </div>
   `,
   styles: [`
-    .auth-page {
+    .gp-auth-shell {
       min-height: 100vh;
+      background: #f8fafc;
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 24px;
-      background: radial-gradient(circle at 50% 20%, #131f38 0%, #060e20 80%);
     }
 
-    .auth-card {
+    .gp-register-card {
       width: 100%;
       max-width: 520px;
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 20px;
+      background: #ffffff;
+      border: 1px solid var(--gp-border);
+      border-radius: 16px;
       padding: 36px 32px;
-      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.7);
+      box-shadow: 0 12px 32px rgba(16, 24, 39, 0.08);
     }
 
-    .auth-header {
+    .gp-register-topbar {
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 8px;
+    }
+
+    .gp-register-header {
       text-align: center;
       margin-bottom: 24px;
     }
-    .brand-badge {
+
+    .gp-brand-badge {
       width: 44px;
       height: 44px;
-      margin: 0 auto 10px;
-      background: #22c55e;
       border-radius: 12px;
-      display: flex;
+      background: #2563eb;
+      color: #ffffff;
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      color: #060e20;
-      font-size: 1.4rem;
-      font-weight: 800;
-    }
-    .auth-header h1 {
-      font-size: 1.4rem;
-      letter-spacing: 0.04em;
-      margin-bottom: 4px;
-    }
-    .auth-header p {
-      font-size: 0.68rem;
-      color: #22c55e;
-      letter-spacing: 0.08em;
-      font-weight: 700;
+      margin-bottom: 12px;
     }
 
-    .register-form {
+    .gp-brand-badge svg {
+      width: 22px;
+      height: 22px;
+    }
+
+    .gp-register-header h1 {
+      font-size: 1.375rem;
+      font-weight: 700;
+      color: var(--gp-heading);
+    }
+
+    .gp-register-header p {
+      font-size: 0.875rem;
+      color: var(--gp-muted);
+      margin-top: 6px;
+    }
+
+    .gp-register-form {
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 14px;
     }
-    .form-row {
+
+    .gp-two-col {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 16px;
+      gap: 12px;
     }
 
-    .features-note {
-      background: rgba(34, 197, 94, 0.08);
-      border: 1px solid rgba(34, 197, 94, 0.2);
+    .gp-password-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .gp-password-wrap .gp-input {
+      padding-right: 60px;
+    }
+
+    .gp-eye-btn {
+      position: absolute;
+      right: 10px;
+      background: transparent;
+      border: none;
+      color: var(--gp-muted);
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 6px;
+    }
+
+    .gp-benefits-box {
+      background: var(--gp-primary-soft);
+      border: 1px solid var(--gp-primary-border);
+      color: var(--gp-primary-dark);
       border-radius: 10px;
       padding: 12px 14px;
-      font-size: 0.78rem;
-      color: #a7f3d0;
-      line-height: 1.6;
+      font-size: 0.8125rem;
+      line-height: 1.65;
     }
 
-    .btn-submit {
+    .gp-submit-btn {
       width: 100%;
-      padding: 12px;
-      margin-top: 6px;
-      font-size: 0.95rem;
+      margin-top: 4px;
     }
 
-    .auth-footer {
-      margin-top: 24px;
+    .gp-register-footer {
+      margin-top: 22px;
+      padding-top: 16px;
+      border-top: 1px solid var(--gp-border);
       text-align: center;
-      font-size: 0.82rem;
-      color: #94a3b8;
+      font-size: 0.875rem;
+      color: var(--gp-muted);
     }
-    .link-login {
-      color: #22c55e;
-      font-weight: 700;
+
+    .gp-footer-link {
+      color: var(--gp-primary);
+      font-weight: 600;
       text-decoration: none;
+      margin-left: 4px;
+    }
+
+    @media (max-width: 640px) {
+      .gp-register-card {
+        padding: 28px 20px;
+      }
+      .gp-two-col {
+        grid-template-columns: 1fr;
+      }
     }
   `]
 })
 export class RegisterComponent {
-  auth = inject(AuthService);
-  toast = inject(ToastService);
-  router = inject(Router);
+  readonly auth = inject(AuthService);
+  readonly toast = inject(ToastService);
+  readonly i18n = inject(I18nService);
 
   fullName = '';
   email = '';
   phone = '';
   password = '';
+  showPassword = signal(false);
+  isSubmitting = signal(false);
+  errorKey = signal<string | null>(null);
+  errorMessage = signal<string | null>(null);
 
-  onSubmit() {
-    if (!this.fullName || !this.email || !this.phone || !this.password) {
-      this.toast.warning('Thiếu thông tin', 'Vui lòng điền đầy đủ các trường bắt buộc!');
+  displayError(): string | null {
+    const key = this.errorKey();
+    if (key) return this.i18n.t(key);
+    return this.errorMessage();
+  }
+
+  onSubmit(): void {
+    this.errorKey.set(null);
+    this.errorMessage.set(null);
+    if (!this.fullName.trim() || !this.email.trim() || !this.phone.trim() || !this.password) {
+      this.errorKey.set('validation.registerRequired');
+      return;
+    }
+    if (this.password.length < 6) {
+      this.errorKey.set('validation.passwordMin6');
       return;
     }
 
-    const res = this.auth.register({
-      fullName: this.fullName,
-      email: this.email,
-      phone: this.phone,
-      password: this.password
-    });
-
-    if (res.success) {
-      this.toast.success('Thành công', res.message);
-    } else {
-      this.toast.error('Lỗi', res.message);
-    }
+    this.isSubmitting.set(true);
+    this.auth
+      .register({
+        fullName: this.fullName.trim(),
+        email: this.email.trim(),
+        phone: this.phone.trim(),
+        password: this.password
+      })
+      .subscribe({
+        next: (user) => {
+          this.isSubmitting.set(false);
+          this.toast.success(
+            this.i18n.t('auth.registerSuccessTitle'),
+            this.i18n.t('auth.registerSuccessMsg', { name: user.fullName })
+          );
+        },
+        error: (err) => {
+          this.isSubmitting.set(false);
+          if (err?.error?.message) {
+            this.errorMessage.set(err.error.message);
+          } else {
+            this.errorKey.set('auth.registerFailedFallback');
+          }
+        }
+      });
   }
 }

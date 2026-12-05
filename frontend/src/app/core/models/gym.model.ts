@@ -1,4 +1,4 @@
-export type UserRole = 'ADMIN' | 'STAFF' | 'MEMBER';
+export type UserRole = 'ADMIN' | 'EMPLOYEE' | 'MEMBER';
 
 export interface User {
   id: string;
@@ -8,7 +8,8 @@ export interface User {
   role: UserRole;
   phone: string;
   avatar: string;
-  status: 'ACTIVE' | 'BLOCKED';
+  avatarUrl?: string;
+  status: 'ACTIVE' | 'LOCKED' | 'BLOCKED';
   createdAt: string;
   memberId?: string;
   staffId?: string;

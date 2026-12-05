@@ -1,644 +1,596 @@
-import { Component, inject, signal, computed } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymDataService } from '../../../core/services/gym-data.service';
+import { GymApiService } from '../../../core/services/gym-api.service';
+import { AuthService } from '../../../core/services/auth.service';
+import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
-import { Member, GymPackage } from '../../../core/models/gym.model';
+import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
+import {
+  GenderType,
+  MemberDto,
+  MemberStatus,
+  PackageDto
+} from '../../../core/models/api.models';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-member-management',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PaginationComponent, TranslatePipe],
   template: `
-    <div class="members-page">
-      <!-- HEADER -->
-      <div class="page-header">
+    <div class="gp-page">
+      <div class="gp-page-header">
         <div>
-          <h2>Quản Lý Hội Viên Apex</h2>
-          <p class="subtitle">Danh sách hội viên, thời hạn gói tập, buổi PT và hồ sơ InBody</p>
+          <h1 class="gp-page-title">{{ 'member.title' | t }}</h1>
+          <p class="gp-page-subtitle">{{ 'member.subtitle' | t }}</p>
         </div>
-        <button class="btn btn-primary" (click)="openAddModal()">
-          + Thêm Hội Viên Mới
+        <button type="button" class="btn btn-primary" (click)="openCreateModal()">
+          {{ 'member.addBtn' | t }}
         </button>
       </div>
 
-      <!-- FILTER & SEARCH BAR -->
-      <div class="filters-panel">
-        <div class="search-box">
-          <input 
-            type="text" 
-            [(ngModel)]="searchQuery" 
-            placeholder="Tìm theo tên, SĐT (#APX-8821), email..." 
-          />
-        </div>
-
-        <div class="status-tabs">
-          <button 
-            [class.active]="selectedStatus() === 'ALL'" 
-            (click)="selectedStatus.set('ALL')"
-          >
-            Tất cả ({{ gymData.members().length }})
-          </button>
-          <button 
-            [class.active]="selectedStatus() === 'ACTIVE'" 
-            (click)="selectedStatus.set('ACTIVE')"
-          >
-            Đang hoạt động ({{ countActive() }})
-          </button>
-          <button 
-            [class.active]="selectedStatus() === 'EXPIRED'" 
-            (click)="selectedStatus.set('EXPIRED')"
-          >
-            Hết hạn ({{ countExpired() }})
-          </button>
-          <button 
-            [class.active]="selectedStatus() === 'FROZEN'" 
-            (click)="selectedStatus.set('FROZEN')"
-          >
-            Đang bảo lưu ({{ countFrozen() }})
-          </button>
+      <!-- Filter Bar -->
+      <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
+        <div class="gp-toolbar">
+          <div class="gp-search-box">
+            <input
+              type="text"
+              class="gp-input"
+              [(ngModel)]="keyword"
+              (keyup.enter)="search()"
+              [placeholder]="'member.searchPlaceholder' | t"
+            />
+          </div>
+          <select class="gp-select" style="width: 170px;" [(ngModel)]="statusFilter" (change)="search()">
+            <option value="">{{ 'common.allStatuses' | t }}</option>
+            <option value="ACTIVE">{{ 'member.statusActiveOpt' | t }}</option>
+            <option value="INACTIVE">{{ 'member.statusInactiveOpt' | t }}</option>
+            <option value="SUSPENDED">{{ 'member.statusSuspendedOpt' | t }}</option>
+          </select>
+          <select class="gp-select" style="width: 140px;" [(ngModel)]="genderFilter" (change)="search()">
+            <option value="">{{ 'common.allGenders' | t }}</option>
+            <option value="MALE">{{ 'common.gender.MALE' | t }}</option>
+            <option value="FEMALE">{{ 'common.gender.FEMALE' | t }}</option>
+            <option value="OTHER">{{ 'common.gender.OTHER' | t }}</option>
+          </select>
+          <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.search' | t }}</button>
         </div>
       </div>
 
-      <!-- MEMBERS TABLE -->
-      <div class="data-table-container">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>HỘI VIÊN</th>
-              <th>MÃ THẺ</th>
-              <th>SỐ ĐIỆN THOẠI</th>
-              <th>GÓI ĐANG DÙNG</th>
-              <th>HẠN DÙNG</th>
-              <th>BUỔI PT</th>
-              <th>TRẠNG THÁI</th>
-              <th style="text-align: right;">THAO TÁC</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr *ngFor="let m of filteredMembers()">
-              <td>
-                <div class="member-cell">
-                  <div class="member-avatar">{{ m.avatar }}</div>
-                  <div>
-                    <strong>{{ m.fullName }}</strong>
-                    <small>{{ m.email }}</small>
+      <!-- Loading -->
+      <div class="gp-card gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>{{ 'member.loading' | t }}</h3>
+      </div>
+
+      <!-- Error -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+        <h3>{{ 'member.errorTitle' | t }}</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadMembers()">{{ 'common.retry' | t }}</button>
+      </div>
+
+      <!-- Empty -->
+      <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && members().length === 0">
+        <h3>{{ 'member.emptyTitle' | t }}</h3>
+        <p>{{ 'member.emptyDesc' | t }}</p>
+      </div>
+
+      <!-- Table -->
+      <div class="gp-card" *ngIf="!loading() && !error() && members().length > 0">
+        <div class="gp-table-wrap">
+          <table class="gp-table">
+            <thead>
+              <tr>
+                <th>{{ 'member.colCode' | t }}</th>
+                <th>{{ 'member.colMember' | t }}</th>
+                <th>{{ 'member.colContact' | t }}</th>
+                <th>{{ 'member.colJoinDate' | t }}</th>
+                <th>{{ 'member.colPackage' | t }}</th>
+                <th>{{ 'common.status' | t }}</th>
+                <th class="text-right">{{ 'common.actions' | t }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let m of members()">
+                <td class="mono">{{ m.memberCode }}</td>
+                <td>
+                  <div class="gp-cell-title">{{ m.fullName }}</div>
+                  <div class="gp-cell-sub">{{ genderLabel(m.gender) }}</div>
+                </td>
+                <td>
+                  <div>{{ m.email }}</div>
+                  <div class="gp-cell-sub tabular-nums">{{ m.phone || ('common.noPhone' | t) }}</div>
+                </td>
+                <td class="tabular-nums">{{ m.joinDate }}</td>
+                <td>
+                  <span class="gp-badge" [ngClass]="m.hasActiveMembership ? 'gp-badge-success' : 'gp-badge-neutral'">
+                    {{ (m.hasActiveMembership ? 'member.hasPackage' : 'member.noPackage') | t }}
+                  </span>
+                </td>
+                <td>
+                  <span class="gp-badge" [ngClass]="memberStatusBadge(m.status)">
+                    {{ memberStatusLabel(m.status) }}
+                  </span>
+                </td>
+                <td class="text-right">
+                  <div class="gp-row-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" (click)="openEditModal(m)">
+                      {{ 'common.edit' | t }}
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" (click)="openAssignModal(m)">
+                      {{ 'member.assignPkgBtn' | t }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      *ngIf="auth.isAdmin()"
+                      [ngClass]="m.status === 'ACTIVE' ? 'btn-danger' : 'btn-primary'"
+                      (click)="openStatusModal(m)"
+                    >
+                      {{ (m.status === 'ACTIVE' ? 'member.lockOrStatusBtn' : 'member.activateBtn') | t }}
+                    </button>
                   </div>
-                </div>
-              </td>
-              <td><span class="font-mono text-cyan">{{ m.code }}</span></td>
-              <td class="font-mono">{{ m.phone }}</td>
-              <td>
-                <span class="package-pill">{{ m.packageName }}</span>
-              </td>
-              <td class="font-mono" [class.text-amber]="m.status === 'EXPIRED'">
-                {{ m.expiryDate }}
-              </td>
-              <td>
-                <span class="pt-count" [class.has-pt]="m.remainingPtSessions > 0">
-                  {{ m.remainingPtSessions }} Buổi
-                </span>
-              </td>
-              <td>
-                <span 
-                  class="badge"
-                  [ngClass]="{
-                    'badge-success': m.status === 'ACTIVE',
-                    'badge-danger': m.status === 'EXPIRED',
-                    'badge-warning': m.status === 'FROZEN'
-                  }"
-                >
-                  {{ m.status === 'ACTIVE' ? 'Hoạt động' : (m.status === 'EXPIRED' ? 'Hết hạn' : 'Bảo lưu') }}
-                </span>
-              </td>
-              <td style="text-align: right;">
-                <div class="action-btns">
-                  <button class="btn-icon" (click)="viewMemberDetails(m)" title="Xem hồ sơ & Thẻ QR">👁️</button>
-                  <button class="btn-icon" (click)="openRenewModal(m)" title="Gia hạn gói tập">⚡</button>
-                  <button class="btn-icon" (click)="toggleFreeze(m)" title="Bảo lưu / Mở khóa thẻ">
-                    {{ m.status === 'FROZEN' ? '🔓' : '❄️' }}
-                  </button>
-                  <button class="btn-icon text-red" (click)="deleteMember(m)" title="Xóa">🗑️</button>
-                </div>
-              </td>
-            </tr>
-            <tr *ngIf="filteredMembers().length === 0">
-              <td colspan="8" style="text-align: center; padding: 40px; color: #64748b;">
-                Không tìm thấy hội viên nào khớp với tìm kiếm.
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <app-pagination
+          [page]="page()"
+          [size]="size"
+          [totalElements]="totalElements()"
+          [totalPages]="totalPages()"
+          (pageChange)="onPageChange($event)"
+        ></app-pagination>
       </div>
 
-      <!-- MODAL: ADD MEMBER -->
-      <div class="modal-backdrop" *ngIf="showAddModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Thêm Hội Viên Mới</h3>
-            <button class="btn-icon" (click)="showAddModal.set(false)">✕</button>
+      <!-- Create / Edit Member Modal -->
+      <div class="gp-modal-backdrop" *ngIf="formModalOpen()" (click)="closeModals()">
+        <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ (editingMember() ? 'member.editModalTitle' : 'member.createModalTitle') | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
           </div>
-          <div class="modal-body">
-            <form (ngSubmit)="saveNewMember()">
-              <div class="form-group">
-                <label class="form-label">Họ và tên *</label>
-                <input type="text" class="form-control" [(ngModel)]="newForm.fullName" name="fullName" required placeholder="Nguyễn Văn A" />
+          <form (ngSubmit)="saveMember()">
+            <div class="gp-modal-body gp-modal-form-grid">
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.fullNameLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="memberForm.fullName" name="fullName" required />
               </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Số điện thoại *</label>
-                  <input type="tel" class="form-control" [(ngModel)]="newForm.phone" name="phone" required placeholder="0901234567" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Email</label>
-                  <input type="email" class="form-control" [(ngModel)]="newForm.email" name="email" placeholder="example@gmail.com" />
-                </div>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.emailLabel' | t }}</label>
+                <input
+                  type="email"
+                  class="gp-input"
+                  [(ngModel)]="memberForm.email"
+                  name="email"
+                  [disabled]="!!editingMember()"
+                  required
+                />
               </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Giới tính</label>
-                  <select class="form-control" [(ngModel)]="newForm.gender" name="gender">
-                    <option value="NAM">Nam</option>
-                    <option value="NU">Nữ</option>
-                    <option value="KHAC">Khác</option>
-                  </select>
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Gói tập đăng ký *</label>
-                  <select class="form-control" [(ngModel)]="newForm.packageId" name="packageId">
-                    <option *ngFor="let p of gymData.packages()" [value]="p.id">
-                      {{ p.name }} ({{ p.durationMonths }} Tháng - {{ p.price | number }}đ)
-                    </option>
-                  </select>
-                </div>
+              <div class="gp-field" *ngIf="!editingMember()">
+                <label class="gp-label">{{ 'member.initPasswordLabel' | t }}</label>
+                <input type="password" class="gp-input" [(ngModel)]="memberForm.password" name="password" [placeholder]="'auth.passwordMinPlaceholder' | t" minlength="6" required />
               </div>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label class="form-label">Chiều cao (cm)</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.heightCm" name="heightCm" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Cân nặng (kg)</label>
-                  <input type="number" class="form-control" [(ngModel)]="newForm.weightKg" name="weightKg" />
-                </div>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.phoneLabel' | t }}</label>
+                <input type="tel" class="gp-input" [(ngModel)]="memberForm.phone" name="phone" />
               </div>
 
-              <div class="form-group">
-                <label class="form-label">Ghi chú mục tiêu / Tiền sử chấn thương</label>
-                <textarea class="form-control" rows="2" [(ngModel)]="newForm.notes" name="notes" placeholder="Mục tiêu tăng cơ, giảm mỡ, v.v."></textarea>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.genderLabel' | t }}</label>
+                <select class="gp-select" [(ngModel)]="memberForm.gender" name="gender">
+                  <option value="">{{ 'common.selectOption' | t }}</option>
+                  <option value="MALE">{{ 'common.gender.MALE' | t }}</option>
+                  <option value="FEMALE">{{ 'common.gender.FEMALE' | t }}</option>
+                  <option value="OTHER">{{ 'common.gender.OTHER' | t }}</option>
+                </select>
               </div>
 
-              <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" (click)="showAddModal.set(false)">Hủy</button>
-                <button type="submit" class="btn btn-primary">Lưu Hội Viên Mới</button>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.dobLabel' | t }}</label>
+                <input type="date" class="gp-input" [(ngModel)]="memberForm.dateOfBirth" name="dateOfBirth" />
               </div>
-            </form>
-          </div>
+
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.heightLabel' | t }}</label>
+                <input type="number" class="gp-input" [(ngModel)]="memberForm.heightCm" name="heightCm" />
+              </div>
+
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.weightLabel' | t }}</label>
+                <input type="number" step="0.1" class="gp-input" [(ngModel)]="memberForm.weightKg" name="weightKg" />
+              </div>
+
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'member.addressLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="memberForm.address" name="address" />
+              </div>
+
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'common.notes' | t }}</label>
+                <textarea class="gp-textarea" rows="2" [(ngModel)]="memberForm.notes" name="notes"></textarea>
+              </div>
+            </div>
+            <div class="gp-modal-footer">
+              <button type="button" class="btn btn-secondary" (click)="closeModals()" [disabled]="submitting()">{{ 'common.cancel' | t }}</button>
+              <button type="submit" class="btn btn-primary" [disabled]="submitting()">
+                {{ (submitting() ? 'common.saving' : (editingMember() ? 'common.saveUpdate' : 'member.createSubmit')) | t }}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
 
-      <!-- MODAL: RENEW MEMBERSHIP -->
-      <div class="modal-backdrop" *ngIf="showRenewModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Gia Hạn Gói Tập - {{ selectedMember()?.fullName }}</h3>
-            <button class="btn-icon" (click)="showRenewModal.set(false)">✕</button>
+      <!-- Assign Package Modal -->
+      <div class="gp-modal-backdrop" *ngIf="assignModalOpen()" (click)="closeModals()">
+        <div class="gp-modal" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ 'member.assignModalTitle' | t: { name: selectedMember()?.fullName } }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
           </div>
-          <div class="modal-body">
-            <p style="margin-bottom: 16px; font-size: 0.88rem; color: #94a3b8;">
-              Mã thẻ: <strong class="text-cyan">{{ selectedMember()?.code }}</strong> • 
-              Hạn hiện tại: <strong class="text-amber">{{ selectedMember()?.expiryDate }}</strong>
-            </p>
-
-            <div class="form-group">
-              <label class="form-label">Chọn gói tập gia hạn:</label>
-              <select class="form-control" [(ngModel)]="renewPkgId">
-                <option *ngFor="let p of gymData.packages()" [value]="p.id">
-                  {{ p.name }} • {{ p.durationMonths }} Tháng • {{ p.price | number }}đ
+          <div class="gp-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+            <div class="gp-field">
+              <label class="gp-label">{{ 'member.selectPackageLabel' | t }}</label>
+              <select class="gp-select" [(ngModel)]="assignPackageId" name="assignPackageId">
+                <option [ngValue]="null">{{ 'member.selectPackageOpt' | t }}</option>
+                <option *ngFor="let p of activePackages()" [ngValue]="p.id">
+                  {{ p.name }} — {{ p.price | number:'1.0-0' }} {{ 'common.currencySymbol' | t }} ({{ p.durationDays }} {{ 'common.days' | t }})
                 </option>
               </select>
             </div>
-
-            <div class="modal-footer">
-              <button class="btn btn-secondary" (click)="showRenewModal.set(false)">Đóng</button>
-              <button class="btn btn-primary" (click)="confirmRenew()">Xác Nhận Gia Hạn</button>
+            <div class="gp-field">
+              <label class="gp-label">{{ 'common.notes' | t }}</label>
+              <textarea class="gp-textarea" rows="2" [(ngModel)]="assignNotes" name="assignNotes"></textarea>
             </div>
+          </div>
+          <div class="gp-modal-footer">
+            <button type="button" class="btn btn-secondary" (click)="closeModals()">{{ 'common.close' | t }}</button>
+            <button type="button" class="btn btn-primary" (click)="submitAssignPackage()" [disabled]="submitting()">
+              {{ (submitting() ? 'common.creating' : 'member.createMembershipBtn') | t }}
+            </button>
           </div>
         </div>
       </div>
 
-      <!-- MODAL: MEMBER DETAILS & DIGITAL QR -->
-      <div class="modal-backdrop" *ngIf="showDetailModal()">
-        <div class="modal-card">
-          <div class="modal-header">
-            <h3 class="modal-title">Hồ Sơ Hội Viên & Thẻ QR</h3>
-            <button class="btn-icon" (click)="showDetailModal.set(false)">✕</button>
+      <!-- Admin Status Modal -->
+      <div class="gp-modal-backdrop" *ngIf="statusModalOpen()" (click)="closeModals()">
+        <div class="gp-modal" style="max-width:440px;" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ 'member.statusModalTitle' | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
           </div>
-          <div class="modal-body" *ngIf="selectedMember() as m">
-            <!-- Digital Member Card View -->
-            <div class="digital-card">
-              <div class="card-top">
-                <div class="card-brand">APEX GYM ATHLETICS</div>
-                <span class="card-tier">{{ m.packageType }} PASS</span>
-              </div>
-              <div class="card-qr-box">
-                <div class="qr-mock">
-                  <div class="qr-pattern"></div>
-                  <span class="qr-code-text">{{ m.code }}</span>
-                </div>
-              </div>
-              <div class="card-bottom">
-                <div>
-                  <div class="card-holder">{{ m.fullName }}</div>
-                  <div class="card-meta font-mono">HẠN: {{ m.expiryDate }}</div>
-                </div>
-                <div class="pt-tag">{{ m.remainingPtSessions }} PT SESSIONS</div>
-              </div>
-            </div>
-
-            <!-- InBody Stats Grid -->
-            <div class="inbody-stats-box">
-              <h4>Chỉ Số Thể Hình InBody Gần Nhất</h4>
-              <div class="inbody-grid">
-                <div class="ib-item">
-                  <span>CHIỀU CAO</span>
-                  <strong>{{ m.heightCm }} cm</strong>
-                </div>
-                <div class="ib-item">
-                  <span>CÂN NẶNG</span>
-                  <strong>{{ m.weightKg }} kg</strong>
-                </div>
-                <div class="ib-item">
-                  <span>CHỈ SỐ BMI</span>
-                  <strong class="text-primary">{{ m.bmi }}</strong>
-                </div>
-                <div class="ib-item">
-                  <span>MỠ CƠ THỂ (%)</span>
-                  <strong class="text-cyan">{{ m.bodyFatPct }}%</strong>
-                </div>
-              </div>
-            </div>
-
-            <p style="font-size: 0.82rem; color: #94a3b8; margin-top: 14px;">
-              <strong>Ghi chú:</strong> {{ m.notes || 'Không có ghi chú thêm.' }}
+          <div class="gp-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+            <p style="font-size:0.875rem;color:var(--gp-muted);">
+              {{ 'member.memberPrefix' | t }} <strong>{{ selectedMember()?.fullName }}</strong> ({{ selectedMember()?.memberCode }})
             </p>
+            <div class="gp-field">
+              <label class="gp-label">{{ 'member.newStatusLabel' | t }}</label>
+              <select class="gp-select" [(ngModel)]="nextStatus" name="nextStatus">
+                <option value="ACTIVE">{{ 'member.statusOptActive' | t }}</option>
+                <option value="INACTIVE">{{ 'member.statusOptInactive' | t }}</option>
+                <option value="SUSPENDED">{{ 'member.statusOptSuspended' | t }}</option>
+              </select>
+            </div>
+            <label class="gp-checkbox-row" *ngIf="nextStatus !== 'ACTIVE'">
+              <input type="checkbox" [(ngModel)]="lockUserAccount" name="lockUserAccount" />
+              <span>{{ 'member.lockLinkedAccount' | t }}</span>
+            </label>
+          </div>
+          <div class="gp-modal-footer">
+            <button type="button" class="btn btn-secondary" (click)="closeModals()">{{ 'common.cancel' | t }}</button>
+            <button type="button" class="btn btn-primary" (click)="submitStatusChange()" [disabled]="submitting()">
+              {{ 'member.updateBtn' | t }}
+            </button>
           </div>
         </div>
       </div>
     </div>
   `,
   styles: [`
-    .members-page {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-    .subtitle {
-      font-size: 0.85rem;
-      color: #94a3b8;
-    }
-
-    .filters-panel {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 12px 16px;
-    }
-    .search-box input {
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      padding: 9px 14px;
-      color: #f1f5f9;
-      font-size: 0.85rem;
-      width: 320px;
-      outline: none;
-    }
-    .search-box input:focus {
-      border-color: #22c55e;
-    }
-
-    .status-tabs {
-      display: flex;
-      gap: 6px;
-      background: #131b2e;
-      padding: 4px;
-      border-radius: 8px;
-    }
-    .status-tabs button {
-      background: transparent;
-      border: none;
-      color: #94a3b8;
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-size: 0.78rem;
-      font-weight: 700;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-    .status-tabs button.active {
-      background: #22c55e;
-      color: #060e20;
-    }
-
-    .member-cell {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .member-avatar {
-      width: 34px;
-      height: 34px;
-      border-radius: 8px;
-      background: rgba(34, 197, 94, 0.2);
-      color: #22c55e;
-      font-weight: 800;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.8rem;
-    }
-    .member-cell strong {
-      display: block;
-      font-size: 0.88rem;
-    }
-    .member-cell small {
-      font-size: 0.72rem;
-      color: #64748b;
-    }
-
-    .package-pill {
-      font-size: 0.78rem;
-      color: #f1f5f9;
-      background: #131b2e;
-      padding: 4px 8px;
-      border-radius: 6px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-    }
-    .pt-count {
-      font-size: 0.82rem;
-      color: #64748b;
-    }
-    .pt-count.has-pt {
-      color: #06b6d4;
-      font-weight: 700;
-    }
-
-    .action-btns {
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 6px;
-    }
-
-    /* Form Rows */
-    .form-row {
+    .gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+    .gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+    .gp-row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+    .text-right { text-align: right; }
+    .gp-modal-lg { max-width: 680px; }
+    .gp-modal-form-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(2, 1fr);
       gap: 14px;
     }
-
-    /* Digital Card in Modal */
-    .digital-card {
-      background: linear-gradient(135deg, #0f182c 0%, #162544 100%);
-      border: 1px solid rgba(34, 197, 94, 0.3);
-      border-radius: 16px;
-      padding: 20px;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-      margin-bottom: 20px;
-    }
-    .card-top {
+    .gp-col-span-2 { grid-column: span 2; }
+    .gp-checkbox-row {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      margin-bottom: 16px;
+      gap: 8px;
+      font-size: 0.875rem;
+      color: var(--gp-text);
+      cursor: pointer;
     }
-    .card-brand {
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      font-size: 0.85rem;
-      color: #22c55e;
-    }
-    .card-tier {
-      font-size: 0.7rem;
-      font-weight: 800;
-      background: rgba(34, 197, 94, 0.2);
-      color: #22c55e;
-      padding: 3px 8px;
-      border-radius: 4px;
-    }
-    .card-qr-box {
-      display: flex;
-      justify-content: center;
-      margin: 10px 0 16px;
-    }
-    .qr-mock {
-      background: #fff;
-      color: #000;
-      padding: 12px;
-      border-radius: 10px;
-      text-align: center;
-    }
-    .qr-pattern {
-      width: 110px;
-      height: 110px;
-      background: repeating-linear-gradient(45deg, #000, #000 5px, #fff 5px, #fff 10px);
-      margin: 0 auto 6px;
-      border-radius: 4px;
-    }
-    .qr-code-text {
-      font-family: var(--font-mono);
-      font-weight: 800;
-      font-size: 0.75rem;
-      color: #000;
-    }
-    .card-bottom {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-    }
-    .card-holder {
-      font-weight: 800;
-      font-size: 1.1rem;
-    }
-    .card-meta {
-      font-size: 0.75rem;
-      color: #94a3b8;
-    }
-    .pt-tag {
-      font-size: 0.75rem;
-      color: #06b6d4;
-      font-weight: 800;
-    }
-
-    /* Inbody */
-    .inbody-stats-box h4 {
-      font-size: 0.88rem;
-      margin-bottom: 10px;
-      color: #cbd5e1;
-    }
-    .inbody-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 10px;
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 10px;
-      padding: 12px;
-    }
-    .ib-item span {
-      display: block;
-      font-size: 0.65rem;
-      color: #64748b;
-      font-weight: 700;
-    }
-    .ib-item strong {
-      font-size: 0.95rem;
+    @media (max-width: 640px) {
+      .gp-modal-form-grid { grid-template-columns: 1fr; }
+      .gp-col-span-2 { grid-column: span 1; }
     }
   `]
 })
-export class MemberManagementComponent {
-  gymData = inject(GymDataService);
-  toast = inject(ToastService);
+export class MemberManagementComponent implements OnInit {
+  private readonly gymApi = inject(GymApiService);
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+  private readonly toast = inject(ToastService);
 
-  searchQuery = '';
-  selectedStatus = signal<'ALL' | 'ACTIVE' | 'EXPIRED' | 'FROZEN'>('ALL');
+  members = signal<MemberDto[]>([]);
+  activePackages = signal<PackageDto[]>([]);
+  loading = signal(true);
+  error = signal<string | null>(null);
+  submitting = signal(false);
 
-  showAddModal = signal(false);
-  showRenewModal = signal(false);
-  showDetailModal = signal(false);
-  selectedMember = signal<Member | null>(null);
+  page = signal(0);
+  readonly size = 10;
+  totalElements = signal(0);
+  totalPages = signal(0);
 
-  renewPkgId = 'PKG-03';
+  keyword = '';
+  statusFilter: MemberStatus | '' = '';
+  genderFilter: GenderType | '' = '';
 
-  newForm = {
+  formModalOpen = signal(false);
+  editingMember = signal<MemberDto | null>(null);
+  assignModalOpen = signal(false);
+  statusModalOpen = signal(false);
+  selectedMember = signal<MemberDto | null>(null);
+
+  memberForm: {
+    fullName: string;
+    email: string;
+    password: string;
+    phone: string;
+    gender: GenderType | '';
+    dateOfBirth: string;
+    address: string;
+    heightCm: number | null;
+    weightKg: number | null;
+    notes: string;
+  } = {
     fullName: '',
-    phone: '',
     email: '',
-    gender: 'NAM' as 'NAM' | 'NU' | 'KHAC',
-    packageId: 'PKG-03',
-    heightCm: 172,
-    weightKg: 68,
+    password: '',
+    phone: '',
+    gender: '',
+    dateOfBirth: '',
+    address: '',
+    heightCm: null,
+    weightKg: null,
     notes: ''
   };
 
-  countActive = computed(() => this.gymData.members().filter(m => m.status === 'ACTIVE').length);
-  countExpired = computed(() => this.gymData.members().filter(m => m.status === 'EXPIRED').length);
-  countFrozen = computed(() => this.gymData.members().filter(m => m.status === 'FROZEN').length);
+  assignPackageId: number | null = null;
+  assignNotes = '';
 
-  filteredMembers = computed(() => {
-    let list = this.gymData.members();
+  nextStatus: MemberStatus = 'ACTIVE';
+  lockUserAccount = false;
 
-    if (this.selectedStatus() !== 'ALL') {
-      list = list.filter(m => m.status === this.selectedStatus());
-    }
-
-    if (this.searchQuery.trim()) {
-      const q = this.searchQuery.toLowerCase();
-      list = list.filter(m => 
-        m.fullName.toLowerCase().includes(q) ||
-        m.code.toLowerCase().includes(q) ||
-        m.phone.includes(q) ||
-        m.email.toLowerCase().includes(q)
-      );
-    }
-
-    return list;
-  });
-
-  openAddModal() {
-    this.showAddModal.set(true);
+  ngOnInit(): void {
+    this.loadMembers();
+    this.gymApi.getPackages({ status: 'ACTIVE', page: 0, size: 100 }).subscribe({
+      next: (res) => this.activePackages.set(res.content || [])
+    });
   }
 
-  saveNewMember() {
-    if (!this.newForm.fullName || !this.newForm.phone) {
-      this.toast.warning('Thiếu thông tin', 'Vui lòng nhập họ tên và số điện thoại!');
+  loadMembers(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    this.gymApi
+      .getMembers({
+        keyword: this.keyword.trim() || undefined,
+        status: this.statusFilter || undefined,
+        gender: this.genderFilter || undefined,
+        page: this.page(),
+        size: this.size
+      })
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.members.set(res.content || []);
+          this.totalElements.set(res.totalElements || 0);
+          this.totalPages.set(res.totalPages || 0);
+        },
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('member.errorFallback'))
+      });
+  }
+
+  search(): void {
+    this.page.set(0);
+    this.loadMembers();
+  }
+
+  onPageChange(p: number): void {
+    this.page.set(p);
+    this.loadMembers();
+  }
+
+  openCreateModal(): void {
+    this.editingMember.set(null);
+    this.memberForm = {
+      fullName: '',
+      email: '',
+      password: '',
+      phone: '',
+      gender: '',
+      dateOfBirth: '',
+      address: '',
+      heightCm: null,
+      weightKg: null,
+      notes: ''
+    };
+    this.formModalOpen.set(true);
+  }
+
+  openEditModal(m: MemberDto): void {
+    this.editingMember.set(m);
+    this.memberForm = {
+      fullName: m.fullName,
+      email: m.email,
+      password: '',
+      phone: m.phone || '',
+      gender: m.gender || '',
+      dateOfBirth: m.dateOfBirth || '',
+      address: m.address || '',
+      heightCm: m.heightCm,
+      weightKg: m.weightKg,
+      notes: m.notes || ''
+    };
+    this.formModalOpen.set(true);
+  }
+
+  openAssignModal(m: MemberDto): void {
+    this.selectedMember.set(m);
+    this.assignPackageId = null;
+    this.assignNotes = '';
+    this.assignModalOpen.set(true);
+  }
+
+  openStatusModal(m: MemberDto): void {
+    this.selectedMember.set(m);
+    this.nextStatus = m.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+    this.lockUserAccount = false;
+    this.statusModalOpen.set(true);
+  }
+
+  closeModals(): void {
+    if (this.submitting()) return;
+    this.formModalOpen.set(false);
+    this.assignModalOpen.set(false);
+    this.statusModalOpen.set(false);
+  }
+
+  saveMember(): void {
+    if (!this.memberForm.fullName.trim() || !this.memberForm.email.trim()) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.nameAndEmailRequired'));
       return;
     }
 
-    const pkg = this.gymData.packages().find(p => p.id === this.newForm.packageId) || this.gymData.packages()[0];
-    const initials = this.newForm.fullName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
-
-    const expDate = new Date();
-    expDate.setMonth(expDate.getMonth() + (pkg?.durationMonths || 3));
-
-    const bmiVal = Number((this.newForm.weightKg / Math.pow(this.newForm.heightCm / 100, 2)).toFixed(1));
-
-    this.gymData.addMember({
-      fullName: this.newForm.fullName,
-      email: this.newForm.email || `${this.newForm.phone}@apex.gym`,
-      phone: this.newForm.phone,
-      gender: this.newForm.gender,
-      dob: '1998-01-01',
-      address: 'TP. Hồ Chí Minh',
-      packageId: pkg.id,
-      packageName: pkg.name,
-      packageType: pkg.category,
-      startDate: new Date().toISOString().split('T')[0],
-      expiryDate: expDate.toISOString().split('T')[0],
-      remainingPtSessions: pkg.ptSessionsIncluded,
-      status: 'ACTIVE',
-      avatar: initials,
-      emergencyContact: 'Người thân',
-      emergencyPhone: this.newForm.phone,
-      heightCm: this.newForm.heightCm,
-      weightKg: this.newForm.weightKg,
-      bmi: bmiVal,
-      bodyFatPct: 18.5,
-      muscleMassKg: 32.0,
-      notes: this.newForm.notes
-    });
-
-    this.toast.success('Thành công', `Đã thêm hội viên mới: ${this.newForm.fullName}`);
-    this.showAddModal.set(false);
-  }
-
-  openRenewModal(m: Member) {
-    this.selectedMember.set(m);
-    this.showRenewModal.set(true);
-  }
-
-  confirmRenew() {
-    const mem = this.selectedMember();
-    if (!mem) return;
-    const pkg = this.gymData.packages().find(p => p.id === this.renewPkgId);
-    if (!pkg) return;
-
-    this.gymData.renewMemberPackage(mem.id, pkg.id, pkg.durationMonths);
-    this.toast.success('Gia hạn thành công', `Đã gia hạn gói ${pkg.name} cho hội viên ${mem.fullName}!`);
-    this.showRenewModal.set(false);
-  }
-
-  viewMemberDetails(m: Member) {
-    this.selectedMember.set(m);
-    this.showDetailModal.set(true);
-  }
-
-  toggleFreeze(m: Member) {
-    this.gymData.freezeMemberCard(m.id);
-    const newStatus = m.status === 'FROZEN' ? 'Đã kích hoạt lại' : 'Đã tạm đóng băng/bảo lưu';
-    this.toast.info('Trạng thái thẻ', `${newStatus} thẻ của hội viên ${m.fullName}`);
-  }
-
-  deleteMember(m: Member) {
-    if (confirm(`Bạn có chắc chắn muốn xóa hội viên "${m.fullName}"?`)) {
-      this.gymData.deleteMember(m.id);
-      this.toast.success('Đã xóa', `Hội viên ${m.fullName} đã được xóa khỏi hệ thống.`);
+    const editing = this.editingMember();
+    if (!editing && (!this.memberForm.password || this.memberForm.password.trim().length < 6)) {
+      this.toast.warning(this.i18n.t('validation.invalidPasswordTitle'), this.i18n.t('validation.initPasswordMin6'));
+      return;
     }
+
+    this.submitting.set(true);
+    if (editing) {
+      this.gymApi
+        .updateMember(editing.id, {
+          fullName: this.memberForm.fullName.trim(),
+          phone: this.memberForm.phone.trim() || null,
+          gender: (this.memberForm.gender || null) as GenderType | null,
+          dateOfBirth: this.memberForm.dateOfBirth || null,
+          address: this.memberForm.address.trim() || null,
+          heightCm: this.memberForm.heightCm || null,
+          weightKg: this.memberForm.weightKg || null,
+          notes: this.memberForm.notes.trim() || null
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            this.formModalOpen.set(false);
+            this.toast.success(this.i18n.t('member.toastUpdated'));
+            this.loadMembers();
+          },
+          error: (err) => this.toast.error(this.i18n.t('member.toastUpdateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+        });
+    } else {
+      this.gymApi
+        .createMember({
+          fullName: this.memberForm.fullName.trim(),
+          email: this.memberForm.email.trim(),
+          password: this.memberForm.password.trim() || undefined,
+          phone: this.memberForm.phone.trim() || undefined,
+          gender: (this.memberForm.gender || undefined) as GenderType | undefined,
+          dateOfBirth: this.memberForm.dateOfBirth || undefined,
+          address: this.memberForm.address.trim() || undefined,
+          heightCm: this.memberForm.heightCm || undefined,
+          weightKg: this.memberForm.weightKg || undefined,
+          notes: this.memberForm.notes.trim() || undefined
+        })
+        .pipe(finalize(() => this.submitting.set(false)))
+        .subscribe({
+          next: () => {
+            this.formModalOpen.set(false);
+            this.toast.success(this.i18n.t('member.toastCreated'));
+            this.loadMembers();
+          },
+          error: (err) => this.toast.error(this.i18n.t('member.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+        });
+    }
+  }
+
+  submitAssignPackage(): void {
+    const member = this.selectedMember();
+    if (!member || !this.assignPackageId) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.selectPackageRequired'));
+      return;
+    }
+
+    this.submitting.set(true);
+    this.gymApi
+      .createMembership({
+        memberId: member.id,
+        packageId: this.assignPackageId,
+        notes: this.assignNotes.trim() || undefined
+      })
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.assignModalOpen.set(false);
+          this.toast.success(this.i18n.t('member.toastAssignedTitle'), this.i18n.t('member.toastAssignedMsg'));
+          this.loadMembers();
+        },
+        error: (err) => this.toast.error(this.i18n.t('member.toastAssignError'), err?.error?.message || this.i18n.t('notification.actionFailed'))
+      });
+  }
+
+  submitStatusChange(): void {
+    const member = this.selectedMember();
+    if (!member) return;
+    this.submitting.set(true);
+    this.gymApi
+      .updateMemberStatus(
+        member.id,
+        this.nextStatus,
+        this.nextStatus !== 'ACTIVE' ? this.lockUserAccount : false
+      )
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.statusModalOpen.set(false);
+          this.toast.success(this.i18n.t('member.toastStatusUpdated'));
+          this.loadMembers();
+        },
+        error: (err) => this.toast.error(this.i18n.t('notification.updateFailed'), err?.error?.message || this.i18n.t('notification.actionFailed'))
+      });
+  }
+
+  genderLabel(g: GenderType | null): string {
+    if (g === 'MALE') return this.i18n.t('common.gender.MALE');
+    if (g === 'FEMALE') return this.i18n.t('common.gender.FEMALE');
+    if (g === 'OTHER') return this.i18n.t('common.gender.OTHER');
+    return this.i18n.t('common.gender.UNKNOWN');
+  }
+
+  memberStatusLabel(s: MemberStatus): string {
+    return this.i18n.t(`member.statusBadge.${s}`);
+  }
+
+  memberStatusBadge(s: MemberStatus): string {
+    if (s === 'ACTIVE') return 'gp-badge-success';
+    if (s === 'INACTIVE') return 'gp-badge-neutral';
+    return 'gp-badge-danger';
   }
 }

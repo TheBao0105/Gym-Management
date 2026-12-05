@@ -1,305 +1,431 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterModule, Router } from '@angular/router';
+import { RouterModule } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
+import { I18nService } from '../../core/services/i18n.service';
 import { ToastService } from '../../core/services/toast.service';
-import { UserRole } from '../../core/models/gym.model';
+import { LangSwitcherComponent } from '../../shared/components/lang-switcher/lang-switcher.component';
+import { ToastComponent } from '../../shared/components/toast/toast.component';
+import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [CommonModule, FormsModule, RouterModule, LangSwitcherComponent, ToastComponent, TranslatePipe],
   template: `
-    <div class="auth-page">
-      <div class="auth-card">
-        <!-- Brand Header -->
-        <div class="auth-header">
-          <div class="brand-badge">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-              <path d="M6 5v14M18 5v14M2 9v6M22 9v6M6 12h12" />
-            </svg>
-          </div>
-          <h1>APEX GYM</h1>
-          <p>HỆ THỐNG QUẢN LÝ THỂ HÌNH & VẬN HÀNH CLB ATHLETICS OS</p>
-        </div>
-
-        <!-- 1-Click Fast Demo Logins -->
-        <div class="demo-box">
-          <div class="demo-title">⚡ ĐĂNG NHẬP NHANH (MẪU KHẢO SÁT)</div>
-          <div class="demo-buttons">
-            <button type="button" class="btn-demo admin" (click)="quickLogin('ADMIN')">
-              <span class="badge-role">ADMIN</span>
-              <div class="demo-desc">
-                <strong>Quản trị viên</strong>
-                <small>Full quyền hệ thống</small>
-              </div>
-            </button>
-
-            <button type="button" class="btn-demo staff" (click)="quickLogin('STAFF')">
-              <span class="badge-role">STAFF</span>
-              <div class="demo-desc">
-                <strong>Nhân viên Lễ tân</strong>
-                <small>Hội viên, Lịch tập, QR</small>
-              </div>
-            </button>
-
-            <button type="button" class="btn-demo member" (click)="quickLogin('MEMBER')">
-              <span class="badge-role">MEMBER</span>
-              <div class="demo-desc">
-                <strong>Hội viên Apex</strong>
-                <small>Đặt lịch, VietQR, AI</small>
-              </div>
-            </button>
-          </div>
-        </div>
-
-        <div class="divider">
-          <span>HOẶC ĐĂNG NHẬP BẰNG TÀI KHOẢN</span>
-        </div>
-
-        <!-- Login Form -->
-        <form (ngSubmit)="onSubmit()" class="login-form">
-          <div class="form-group">
-            <label class="form-label">Email đăng nhập</label>
-            <input 
-              type="email" 
-              class="form-control" 
-              [(ngModel)]="email" 
-              name="email" 
-              placeholder="ví dụ: admin@apex.gym" 
-              required
-            />
+    <div class="gp-auth-shell">
+      <div class="gp-auth-grid">
+        <!-- Left Brand Panel -->
+        <div class="gp-auth-brand-panel">
+          <div class="gp-brand-top">
+            <span class="gp-brand-logo-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11" />
+              </svg>
+            </span>
+            <span class="gp-brand-title">GymPro</span>
           </div>
 
-          <div class="form-group">
-            <div class="label-row">
-              <label class="form-label">Mật khẩu</label>
-              <a href="javascript:void(0)" class="forgot-link" (click)="toast.info('Gợi ý', 'Mật khẩu mẫu: 123456 hoặc dùng nút đăng nhập nhanh bên trên!')">Quên mật khẩu?</a>
+          <div class="gp-brand-copy">
+            <h1>{{ 'auth.brandTitle' | t }}</h1>
+            <p>
+              {{ 'auth.brandSubtitle' | t }}
+            </p>
+          </div>
+
+          <div class="gp-brand-highlights">
+            <div class="gp-highlight-item">
+              <span class="gp-hl-dot">✓</span>
+              <span>{{ 'auth.highlightQr' | t }}</span>
             </div>
-            <input 
-              type="password" 
-              class="form-control" 
-              [(ngModel)]="password" 
-              name="password" 
-              placeholder="••••••••" 
-              required
-            />
+            <div class="gp-highlight-item">
+              <span class="gp-hl-dot">✓</span>
+              <span>{{ 'auth.highlightPayment' | t }}</span>
+            </div>
+            <div class="gp-highlight-item">
+              <span class="gp-hl-dot">✓</span>
+              <span>{{ 'auth.highlightAi' | t }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Login Form Card -->
+        <div class="gp-auth-form-panel">
+          <div class="gp-auth-topbar">
+            <div class="gp-mobile-brand">
+              <span class="gp-brand-logo-box small">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11" />
+                </svg>
+              </span>
+              <span>GymPro</span>
+            </div>
+            <app-lang-switcher></app-lang-switcher>
           </div>
 
-          <button type="submit" class="btn btn-primary btn-submit">
-            Đăng nhập vào Hệ thống →
-          </button>
-        </form>
+          <div class="gp-form-header">
+            <h2>{{ 'auth.loginTitle' | t }}</h2>
+            <p>{{ 'auth.loginSubtitle' | t }}</p>
+          </div>
 
-        <div class="auth-footer">
-          Chưa có tài khoản hội viên? 
-          <a routerLink="/register" class="link-register">Đăng ký tham gia ngay</a>
+          <div class="gp-alert gp-alert-danger" *ngIf="displayError()" style="margin-bottom: 16px;">
+            <span>{{ displayError() }}</span>
+          </div>
+
+          <form (ngSubmit)="onSubmit()" class="gp-auth-form">
+            <div class="gp-field">
+              <label class="gp-label" for="loginEmail">{{ 'auth.emailLabel' | t }}</label>
+              <input
+                id="loginEmail"
+                type="email"
+                class="gp-input"
+                [(ngModel)]="email"
+                name="email"
+                [placeholder]="'auth.emailPlaceholder' | t"
+                autocomplete="email"
+                required
+              />
+            </div>
+
+            <div class="gp-field">
+              <div class="gp-label-row">
+                <label class="gp-label" for="loginPassword">{{ 'auth.passwordLabel' | t }}</label>
+                <button
+                  type="button"
+                  class="gp-link-btn"
+                  (click)="onForgotPassword()"
+                >
+                  {{ 'auth.forgotPassword' | t }}
+                </button>
+              </div>
+              <div class="gp-password-wrap">
+                <input
+                  id="loginPassword"
+                  [type]="showPassword() ? 'text' : 'password'"
+                  class="gp-input"
+                  [(ngModel)]="password"
+                  name="password"
+                  placeholder="••••••••"
+                  autocomplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  class="gp-eye-btn"
+                  (click)="showPassword.set(!showPassword())"
+                  [attr.aria-label]="(showPassword() ? 'auth.hidePasswordAria' : 'auth.showPasswordAria') | t"
+                >
+                  {{ (showPassword() ? 'auth.hidePassword' : 'auth.showPassword') | t }}
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-lg gp-submit-btn" [disabled]="isSubmitting()">
+              <span class="gp-spinner" *ngIf="isSubmitting()" style="border-top-color:#fff;border-color:rgba(255,255,255,0.3);"></span>
+              <span>{{ (isSubmitting() ? 'auth.signingIn' : 'auth.signIn') | t }}</span>
+            </button>
+          </form>
+
+          <div class="gp-auth-footer">
+            {{ 'auth.noAccount' | t }}
+            <a routerLink="/register" class="gp-footer-link">{{ 'auth.registerNow' | t }}</a>
+          </div>
         </div>
       </div>
+      <app-toast></app-toast>
     </div>
   `,
   styles: [`
-    .auth-page {
+    .gp-auth-shell {
       min-height: 100vh;
+      background: #f8fafc;
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 24px;
-      background: radial-gradient(circle at 50% 20%, #131f38 0%, #060e20 80%);
     }
 
-    .auth-card {
+    .gp-auth-grid {
       width: 100%;
-      max-width: 480px;
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 20px;
-      padding: 36px 32px;
-      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.7);
+      max-width: 960px;
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      background: #ffffff;
+      border: 1px solid var(--gp-border);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(16, 24, 39, 0.08);
     }
 
-    .auth-header {
-      text-align: center;
-      margin-bottom: 24px;
-    }
-    .brand-badge {
-      width: 48px;
-      height: 48px;
-      margin: 0 auto 12px;
-      background: linear-gradient(135deg, #16a34a 0%, #22c55e 100%);
-      border-radius: 12px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #060e20;
-      box-shadow: 0 4px 15px rgba(34, 197, 94, 0.4);
-    }
-    .brand-badge svg {
-      width: 28px;
-      height: 28px;
-    }
-    .auth-header h1 {
-      font-size: 1.6rem;
-      letter-spacing: 0.05em;
-      margin-bottom: 4px;
-    }
-    .auth-header p {
-      font-size: 0.7rem;
-      color: #22c55e;
-      letter-spacing: 0.1em;
-      font-weight: 700;
-    }
-
-    .demo-box {
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 14px;
-      margin-bottom: 20px;
-    }
-    .demo-title {
-      font-size: 0.68rem;
-      font-weight: 800;
-      color: #f59e0b;
-      letter-spacing: 0.08em;
-      margin-bottom: 10px;
-    }
-    .demo-buttons {
+    .gp-auth-brand-panel {
+      background: #101827;
+      color: #f8fafc;
+      padding: 40px 36px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      justify-content: space-between;
+      gap: 32px;
     }
-    .btn-demo {
+
+    .gp-brand-top {
       display: flex;
       align-items: center;
       gap: 12px;
-      padding: 8px 12px;
+    }
+
+    .gp-brand-logo-box {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .gp-brand-logo-box.small {
+      width: 32px;
+      height: 32px;
       border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      background: #0f182c;
-      color: #f1f5f9;
-      cursor: pointer;
-      text-align: left;
-      transition: all 0.2s;
-    }
-    .btn-demo:hover {
-      transform: translateX(3px);
-      border-color: rgba(255, 255, 255, 0.2);
-    }
-    .btn-demo.admin:hover { border-color: #ef4444; background: rgba(239, 68, 68, 0.1); }
-    .btn-demo.staff:hover { border-color: #3b82f6; background: rgba(59, 130, 246, 0.1); }
-    .btn-demo.member:hover { border-color: #22c55e; background: rgba(34, 197, 94, 0.1); }
-
-    .badge-role {
-      font-size: 0.65rem;
-      font-weight: 800;
-      padding: 4px 8px;
-      border-radius: 4px;
-      letter-spacing: 0.05em;
-    }
-    .btn-demo.admin .badge-role { background: #ef4444; color: #fff; }
-    .btn-demo.staff .badge-role { background: #3b82f6; color: #fff; }
-    .btn-demo.member .badge-role { background: #22c55e; color: #000; }
-
-    .demo-desc strong {
-      display: block;
-      font-size: 0.82rem;
-    }
-    .demo-desc small {
-      font-size: 0.7rem;
-      color: #94a3b8;
     }
 
-    .divider {
-      text-align: center;
-      position: relative;
-      margin: 20px 0;
+    .gp-brand-logo-box svg {
+      width: 22px;
+      height: 22px;
     }
-    .divider::before {
-      content: '';
-      position: absolute;
-      left: 0;
-      top: 50%;
-      width: 100%;
-      height: 1px;
-      background: rgba(255, 255, 255, 0.08);
-    }
-    .divider span {
-      position: relative;
-      background: #0b1326;
-      padding: 0 12px;
-      font-size: 0.68rem;
-      color: #64748b;
+
+    .gp-brand-title {
+      font-size: 1.25rem;
       font-weight: 700;
-      letter-spacing: 0.06em;
+      letter-spacing: -0.02em;
     }
 
-    .login-form {
+    .gp-brand-copy h1 {
+      font-size: 1.625rem;
+      font-weight: 700;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+      margin-bottom: 12px;
+    }
+
+    .gp-brand-copy p {
+      font-size: 0.9375rem;
+      color: #94a3b8;
+      line-height: 1.55;
+    }
+
+    .gp-brand-highlights {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .gp-highlight-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.875rem;
+      color: #cbd5e1;
+    }
+
+    .gp-hl-dot {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: rgba(37, 99, 235, 0.25);
+      color: #60a5fa;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75rem;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .gp-auth-form-panel {
+      padding: 40px 36px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .gp-auth-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      margin-bottom: 16px;
+    }
+
+    .gp-mobile-brand {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: var(--gp-heading);
+    }
+
+    .gp-form-header {
+      margin-bottom: 24px;
+    }
+
+    .gp-form-header h2 {
+      font-size: 1.375rem;
+      font-weight: 700;
+      color: var(--gp-heading);
+    }
+
+    .gp-form-header p {
+      font-size: 0.875rem;
+      color: var(--gp-muted);
+      margin-top: 4px;
+    }
+
+    .gp-auth-form {
       display: flex;
       flex-direction: column;
       gap: 16px;
     }
-    .label-row {
+
+    .gp-label-row {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-    }
-    .forgot-link {
-      font-size: 0.75rem;
-      color: #22c55e;
-      text-decoration: none;
-    }
-    .forgot-link:hover {
-      text-decoration: underline;
-    }
-    .btn-submit {
-      width: 100%;
-      padding: 12px;
-      margin-top: 6px;
-      font-size: 0.95rem;
+      justify-content: space-between;
     }
 
-    .auth-footer {
+    .gp-link-btn {
+      background: transparent;
+      border: none;
+      color: var(--gp-primary);
+      font-size: 0.8125rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .gp-password-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .gp-password-wrap .gp-input {
+      padding-right: 60px;
+    }
+
+    .gp-eye-btn {
+      position: absolute;
+      right: 10px;
+      background: transparent;
+      border: none;
+      color: var(--gp-muted);
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 6px;
+    }
+
+    .gp-eye-btn:hover {
+      background: #f1f5f9;
+      color: var(--gp-heading);
+    }
+
+    .gp-submit-btn {
+      width: 100%;
+      margin-top: 6px;
+    }
+
+    .gp-auth-footer {
       margin-top: 24px;
+      padding-top: 18px;
+      border-top: 1px solid var(--gp-border);
       text-align: center;
-      font-size: 0.82rem;
-      color: #94a3b8;
+      font-size: 0.875rem;
+      color: var(--gp-muted);
     }
-    .link-register {
-      color: #22c55e;
-      font-weight: 700;
+
+    .gp-footer-link {
+      color: var(--gp-primary);
+      font-weight: 600;
       text-decoration: none;
+      margin-left: 4px;
     }
-    .link-register:hover {
+
+    .gp-footer-link:hover {
       text-decoration: underline;
+    }
+
+    @media (max-width: 820px) {
+      .gp-auth-grid {
+        grid-template-columns: 1fr;
+        max-width: 460px;
+      }
+      .gp-auth-brand-panel {
+        display: none;
+      }
+      .gp-auth-topbar {
+        justify-content: space-between;
+        margin-bottom: 20px;
+      }
+      .gp-mobile-brand {
+        display: flex;
+      }
+      .gp-auth-form-panel {
+        padding: 32px 24px;
+      }
     }
   `]
 })
 export class LoginComponent {
-  auth = inject(AuthService);
-  toast = inject(ToastService);
-  router = inject(Router);
+  readonly auth = inject(AuthService);
+  readonly toast = inject(ToastService);
+  readonly i18n = inject(I18nService);
 
-  email = 'admin@apex.gym';
-  password = '••••••••';
+  email = '';
+  password = '';
+  showPassword = signal(false);
+  isSubmitting = signal(false);
+  errorKey = signal<string | null>(null);
+  errorMessage = signal<string | null>(null);
 
-  quickLogin(role: UserRole) {
-    this.auth.quickLoginAs(role);
-    this.toast.success('Đăng nhập thành công', `Chào mừng quay trở lại với vai trò ${role}`);
-    this.auth.redirectByRole(role);
+  displayError(): string | null {
+    const key = this.errorKey();
+    if (key) return this.i18n.t(key);
+    return this.errorMessage();
   }
 
-  onSubmit() {
-    if (!this.email) {
-      this.toast.warning('Thiếu thông tin', 'Vui lòng nhập email đăng nhập!');
+  onForgotPassword(): void {
+    this.toast.info(this.i18n.t('auth.forgotToastTitle'), this.i18n.t('auth.forgotToastMessage'));
+  }
+
+  onSubmit(): void {
+    this.errorKey.set(null);
+    this.errorMessage.set(null);
+    if (!this.email.trim() || !this.password) {
+      this.errorKey.set('validation.loginRequired');
       return;
     }
-    const res = this.auth.login(this.email, this.password);
-    if (res.success) {
-      this.toast.success('Thành công', res.message);
-    } else {
-      this.toast.error('Lỗi', res.message);
-    }
+
+    this.isSubmitting.set(true);
+    this.auth.login(this.email.trim(), this.password).subscribe({
+      next: (user) => {
+        this.isSubmitting.set(false);
+        this.toast.success(
+          this.i18n.t('auth.loginSuccessTitle'),
+          this.i18n.t('auth.loginSuccessMsg', { name: user.fullName })
+        );
+      },
+      error: (err) => {
+        this.isSubmitting.set(false);
+        if (err?.error?.message) {
+          this.errorMessage.set(err.error.message);
+        } else {
+          this.errorKey.set('auth.loginFailedFallback');
+        }
+      }
+    });
   }
 }

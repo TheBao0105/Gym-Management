@@ -1,0 +1,87 @@
+package com.gymmanagement.controller;
+
+import com.gymmanagement.dto.request.CheckInScanRequest;
+import com.gymmanagement.dto.response.ApiResponse;
+import com.gymmanagement.dto.response.CheckInResponse;
+import com.gymmanagement.dto.response.MyQrResponse;
+import com.gymmanagement.dto.response.PageResponse;
+import com.gymmanagement.enums.CheckInStatus;
+import com.gymmanagement.service.CheckInService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDateTime;
+
+@RestController
+@RequestMapping("/checkin")
+@RequiredArgsConstructor
+@Tag(name = "Check-In", description = "Mã QR định danh hội viên & kiểm soát ra vào phòng Gym")
+public class CheckInController {
+
+    private final CheckInService checkInService;
+
+    @GetMapping("/my-qr")
+    @PreAuthorize("hasRole('MEMBER')")
+    @Operation(summary = "Hội viên lấy mã QR Check-in cá nhân (ZXing PNG Base64)")
+    public ResponseEntity<ApiResponse<MyQrResponse>> getMyQr() {
+        return ResponseEntity.ok(ApiResponse.ok(checkInService.getMyQr()));
+    }
+
+    @GetMapping(value = "/my-qr/image", produces = MediaType.IMAGE_PNG_VALUE)
+    @PreAuthorize("hasRole('MEMBER')")
+    @Operation(summary = "Tải ảnh PNG mã QR Check-in cá nhân")
+    public ResponseEntity<byte[]> getMyQrImage() {
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .body(checkInService.getMyQrImageBytes());
+    }
+
+    @PostMapping("/my-qr/rotate")
+    @PreAuthorize("hasRole('MEMBER')")
+    @Operation(summary = "Đổi (rotate) token mã QR cá nhân")
+    public ResponseEntity<ApiResponse<MyQrResponse>> rotateMyQr() {
+        return ResponseEntity.ok(ApiResponse.ok("Làm mới mã QR thành công", checkInService.rotateMyQr()));
+    }
+
+    @PostMapping("/scan")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
+    @Operation(summary = "Nhân viên quét mã QR hoặc nhập mã hội viên để Check-in")
+    public ResponseEntity<ApiResponse<CheckInResponse>> scanCheckIn(@Valid @RequestBody CheckInScanRequest request) {
+        CheckInResponse response = checkInService.scanCheckIn(request);
+        String msg = response.allowed() ? "Check-in thành công" : "Check-in bị từ chối: " + response.denialReason();
+        return ResponseEntity.ok(ApiResponse.ok(msg, response));
+    }
+
+    @PatchMapping("/{id}/checkout")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
+    @Operation(summary = "Ghi nhận Check-out cho hội viên")
+    public ResponseEntity<ApiResponse<CheckInResponse>> checkOut(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.ok("Check-out thành công", checkInService.checkOut(id)));
+    }
+
+    @GetMapping("/history")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE', 'MEMBER')")
+    @Operation(summary = "Lịch sử Check-in (MEMBER chỉ xem được lịch sử của bản thân)")
+    public ResponseEntity<ApiResponse<PageResponse<CheckInResponse>>> getHistory(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Long memberId,
+            @RequestParam(required = false) CheckInStatus status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime fromTime,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime toTime,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "checkInTime") String sortBy,
+            @RequestParam(defaultValue = "desc") String sortDir
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                checkInService.getHistory(keyword, memberId, status, fromTime, toTime, page, size, sortBy, sortDir)
+        ));
+    }
+}

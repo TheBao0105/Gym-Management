@@ -1,502 +1,284 @@
-import { Component, inject, signal, ViewChild, ElementRef, AfterViewChecked } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  ViewChild,
+  ElementRef,
+  AfterViewChecked,
+  inject,
+  signal
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
 import { AiChatbotService } from '../../core/services/ai-chatbot.service';
+import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/confirm-dialog.component';
+import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 
 @Component({
   selector: 'app-ai-coach-page',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ConfirmDialogComponent, TranslatePipe],
   template: `
-    <div class="ai-coach-page">
-      <div class="page-header">
-        <div class="header-text">
-          <h2>Trợ Lý AI Thể Hình & Tư Vấn Hội Viên (Apex AI Coach)</h2>
-          <p class="subtitle">Tư vấn lịch tập gym, tính toán calo dinh dưỡng cá nhân hóa và giải đáp chính sách dịch vụ 24/7</p>
+    <div class="gp-page gp-ai-page">
+      <div class="gp-page-header">
+        <div>
+          <h1 class="gp-page-title">{{ 'aiCoach.title' | t }}</h1>
+          <p class="gp-page-subtitle">{{ 'aiCoach.pageSubtitle' | t }}</p>
         </div>
-        <div class="bot-badge">
-          <span class="bot-dot"></span>
-          <span>APEX AI ENGINE v2.6 • GPT-4 FITNESS TUNED</span>
-        </div>
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          (click)="clearConfirmOpen.set(true)"
+          [disabled]="chatbot.isLoadingHistory() || chatbot.isTyping()"
+        >
+          {{ 'aiCoach.clearHistoryBtn' | t }}
+        </button>
       </div>
 
-      <!-- 2-COL LAYOUT: CHAT CONSOLE & QUICK ADVICE SIDEBAR -->
-      <div class="ai-layout">
-        <!-- LEFT: INTERACTIVE CHAT CONSOLE -->
-        <div class="chat-console">
-          <!-- Chat messages area -->
-          <div class="messages-area" #chatContainer>
-            <div 
-              *ngFor="let msg of chatbot.messages()" 
-              class="msg-row"
-              [ngClass]="msg.sender === 'user' ? 'row-user' : 'row-bot'"
-            >
-              <div class="msg-avatar" *ngIf="msg.sender === 'bot'">AI</div>
-              <div class="msg-card">
-                <div class="msg-text" [innerHTML]="formatMessage(msg.text)"></div>
-                <div class="msg-time">{{ msg.timestamp }}</div>
-
-                <!-- Quick Action Buttons -->
-                <div class="msg-actions" *ngIf="msg.quickActions && msg.quickActions.length > 0">
-                  <button 
-                    *ngFor="let act of msg.quickActions" 
-                    class="btn-act"
-                    (click)="handleAction(act)"
-                  >
-                    {{ act.label }} →
-                  </button>
-                </div>
-
-                <!-- Suggestions -->
-                <div class="msg-suggestions" *ngIf="msg.suggestions && msg.suggestions.length > 0">
-                  <button 
-                    *ngFor="let sug of msg.suggestions" 
-                    class="btn-sug"
-                    (click)="sendSuggestion(sug)"
-                  >
-                    {{ sug }}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Typing indicator -->
-            <div class="msg-row row-bot" *ngIf="chatbot.isTyping()">
-              <div class="msg-avatar">AI</div>
-              <div class="msg-card">
-                <div class="typing-dots">
-                  <span></span>
-                  <span></span>
-                  <span></span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Bottom Prompt Input -->
-          <div class="chat-input-bar">
-            <form (ngSubmit)="sendCurrentMessage()" class="input-form">
-              <input 
-                type="text" 
-                [(ngModel)]="userInput" 
-                name="chatText"
-                placeholder="Hỏi Apex AI về lịch tập, calo, dinh dưỡng, gói tập hoặc cách đặt lịch PT..." 
-                autocomplete="off"
-              />
-              <button type="submit" [disabled]="!userInput.trim()" class="btn btn-primary">
-                Gửi câu hỏi ➔
-              </button>
-            </form>
-          </div>
-        </div>
-
-        <!-- RIGHT: FITNESS TOOLKIT & TOPICS -->
-        <div class="toolkit-sidebar">
-          <!-- QUICK TOPIC PROMPTS -->
-          <div class="panel">
-            <h4>Chủ Đề Tư Vấn Phổ Biến</h4>
-            <div class="topics-list">
-              <button class="topic-btn" (click)="sendSuggestion('Lịch tập tăng cơ 4 ngày/tuần')">
-                <span class="topic-icon">🏋️</span>
-                <div>
-                  <strong>Lịch tập tăng cơ 4 ngày</strong>
-                  <small>Phân bổ Upper / Lower tối ưu</small>
-                </div>
-              </button>
-
-              <button class="topic-btn" (click)="sendSuggestion('Cách tính Calo để giảm mỡ')">
-                <span class="topic-icon">🥗</span>
-                <div>
-                  <strong>Tính Calo giảm mỡ khoa học</strong>
-                  <small>Công thức TDEE, Deficit & Macro</small>
-                </div>
-              </button>
-
-              <button class="topic-btn" (click)="sendSuggestion('Gói tập nào tối ưu nhất?')">
-                <span class="topic-icon">🏆</span>
-                <div>
-                  <strong>Tư vấn chọn gói tập</strong>
-                  <small>Quyền lợi gói VIP Gold & Diamond</small>
-                </div>
-              </button>
-
-              <button class="topic-btn" (click)="sendSuggestion('Hướng dẫn đặt lịch PT 1-1')">
-                <span class="topic-icon">📅</span>
-                <div>
-                  <strong>Đặt lịch Huấn luyện viên PT</strong>
-                  <small>Quy trình đặt và dời lịch</small>
-                </div>
-              </button>
-
-              <button class="topic-btn" (click)="sendSuggestion('Giờ mở cửa và quy định sàn tập')">
-                <span class="topic-icon">🕒</span>
-                <div>
-                  <strong>Giờ mở cửa & Tiện ích Sauna</strong>
-                  <small>Thời gian mở cửa, khăn tập, nước</small>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          <!-- QUICK BMI & WATER CALCULATOR WIDGET -->
-          <div class="panel widget-panel">
-            <h4>Công Cụ Tính Nhanh Chỉ Số Thể Hình</h4>
-
-            <div class="calc-row">
-              <div class="c-group">
-                <label>Chiều cao (cm):</label>
-                <input type="number" [(ngModel)]="calcHeight" (input)="computeBmi()" class="form-control" />
-              </div>
-              <div class="c-group">
-                <label>Cân nặng (kg):</label>
-                <input type="number" [(ngModel)]="calcWeight" (input)="computeBmi()" class="form-control" />
-              </div>
-            </div>
-
-            <div class="bmi-result-card">
-              <div class="bmi-num font-mono text-primary">{{ computedBmi() }}</div>
-              <div>
-                <strong>{{ bmiCategory() }}</strong>
-                <p>Khuyến nghị nạp tối thiểu: <strong class="text-cyan">{{ (calcWeight * 2.2).toFixed(0) }}g Protein/ngày</strong></p>
-                <p>Nước uống mỗi ngày: <strong class="text-amber">{{ (calcWeight * 0.04).toFixed(1) }} Lít</strong></p>
-              </div>
-            </div>
-          </div>
-        </div>
+      <div class="gp-alert gp-alert-info" style="margin-bottom: 14px;">
+        <span>
+          <strong>{{ 'aiCoach.medicalNoticeStrong' | t }}</strong> {{ 'aiCoach.medicalNoticeText' | t }}
+        </span>
       </div>
+
+      <div class="gp-card gp-ai-shell">
+        <div class="gp-ai-messages" #chatBody>
+          <div class="gp-chat-loading" *ngIf="chatbot.isLoadingHistory()">
+            <span class="gp-spinner"></span> {{ 'aiCoach.loadingHistory' | t }}
+          </div>
+
+          <div
+            *ngFor="let msg of chatbot.messages()"
+            class="gp-msg-row"
+            [class.is-user]="msg.sender === 'user'"
+          >
+            <div class="gp-msg-avatar" *ngIf="msg.sender === 'bot'">AI</div>
+            <div class="gp-msg-bubble" [class.is-error]="msg.isError">
+              <div class="gp-msg-text" [innerHTML]="formatMessage(msg.text)"></div>
+              <div class="gp-msg-time tabular-nums">{{ msg.timestamp }}</div>
+
+              <div class="gp-msg-suggestions" *ngIf="msg.suggestions?.length">
+                <button
+                  *ngFor="let sug of msg.suggestions"
+                  type="button"
+                  class="gp-sug-chip"
+                  (click)="sendPrompt(sug)"
+                >
+                  {{ sug }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="gp-msg-row" *ngIf="chatbot.isTyping()">
+            <div class="gp-msg-avatar">AI</div>
+            <div class="gp-msg-bubble">
+              <div class="gp-typing-dots"><span></span><span></span><span></span></div>
+            </div>
+          </div>
+        </div>
+
+        <form class="gp-ai-input-bar" (ngSubmit)="onSend()">
+          <input
+            type="text"
+            class="gp-input"
+            [(ngModel)]="promptText"
+            name="aiPromptInput"
+            [placeholder]="'aiCoach.pageInputPlaceholder' | t"
+            autocomplete="off"
+          />
+          <button
+            type="submit"
+            class="btn btn-primary"
+            [disabled]="!promptText.trim() || chatbot.isTyping()"
+          >
+            {{ (chatbot.isTyping() ? 'aiCoach.replyingBtn' : 'aiCoach.sendQuestionBtn') | t }}
+          </button>
+        </form>
+      </div>
+
+      <app-confirm-dialog
+        [open]="clearConfirmOpen()"
+        [title]="'aiCoach.clearDialogTitle' | t"
+        [message]="'aiCoach.clearDialogMsg' | t"
+        [confirmText]="'aiCoach.clearDialogConfirm' | t"
+        variant="danger"
+        (cancelled)="clearConfirmOpen.set(false)"
+        (confirmed)="confirmClear()"
+      ></app-confirm-dialog>
     </div>
   `,
   styles: [`
-    .ai-coach-page {
+    .gp-ai-page {
       display: flex;
       flex-direction: column;
-      gap: 20px;
+      height: calc(100vh - 64px);
     }
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-    .header-text h2 { font-size: 1.5rem; }
-    .subtitle { font-size: 0.85rem; color: #94a3b8; }
-    .bot-badge {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 14px;
-      background: rgba(168, 85, 247, 0.12);
-      border: 1px solid rgba(168, 85, 247, 0.3);
-      border-radius: 9999px;
-      color: #a855f7;
-      font-size: 0.72rem;
-      font-weight: 800;
-    }
-    .bot-dot {
-      width: 8px;
-      height: 8px;
-      background: #a855f7;
-      border-radius: 50%;
-      animation: blink 1.5s infinite;
-    }
-
-    .ai-layout {
-      display: grid;
-      grid-template-columns: 1.6fr 1fr;
-      gap: 20px;
-      height: calc(100vh - 180px);
-      min-height: 550px;
-    }
-    @media (max-width: 1024px) {
-      .ai-layout {
-        grid-template-columns: 1fr;
-        height: auto;
-      }
-    }
-
-    /* Chat console */
-    .chat-console {
-      background: #0b1326;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 18px;
+    .gp-ai-shell {
+      flex: 1;
+      min-height: 360px;
       display: flex;
       flex-direction: column;
       overflow: hidden;
     }
-    .messages-area {
+    .gp-ai-messages {
       flex: 1;
       overflow-y: auto;
-      padding: 24px;
+      padding: 20px;
+      background: #f8fafc;
       display: flex;
       flex-direction: column;
-      gap: 20px;
-      background: #060e20;
+      gap: 14px;
     }
-
-    .msg-row {
-      display: flex;
-      gap: 12px;
-      max-width: 85%;
-    }
-    .row-bot { align-self: flex-start; }
-    .row-user {
-      align-self: flex-end;
-      flex-direction: row-reverse;
-    }
-    .msg-avatar {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      background: linear-gradient(135deg, #16a34a, #22c55e);
-      color: #060e20;
-      font-weight: 800;
+    .gp-chat-loading {
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 0.8rem;
+      gap: 8px;
+      color: var(--gp-muted);
+      font-size: 0.875rem;
+    }
+    .gp-msg-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .gp-msg-row.is-user {
+      justify-content: flex-end;
+    }
+    .gp-msg-avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: #101827;
+      color: #ffffff;
+      font-size: 0.75rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       flex-shrink: 0;
     }
-
-    .msg-card {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
+    .gp-msg-bubble {
+      max-width: 74%;
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: #ffffff;
+      border: 1px solid var(--gp-border);
+      font-size: 0.9rem;
+      line-height: 1.55;
+      color: var(--gp-text);
     }
-    .msg-text {
-      padding: 14px 18px;
-      border-radius: 16px;
-      font-size: 0.88rem;
-      line-height: 1.5;
-      white-space: pre-line;
-      word-break: break-word;
+    .gp-msg-row.is-user .gp-msg-bubble {
+      background: #2563eb;
+      border-color: #2563eb;
+      color: #ffffff;
     }
-    .row-bot .msg-text {
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-top-left-radius: 4px;
-      color: #f1f5f9;
+    .gp-msg-bubble.is-error {
+      background: var(--gp-danger-bg);
+      border-color: var(--gp-danger-border);
+      color: var(--gp-danger-text);
     }
-    .row-user .msg-text {
-      background: #22c55e;
-      color: #060e20;
-      font-weight: 500;
-      border-top-right-radius: 4px;
-    }
-    .msg-time {
-      font-size: 0.68rem;
-      color: #64748b;
-    }
-    .row-user .msg-time { text-align: right; }
-
-    .msg-actions {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
+    .gp-msg-time {
+      font-size: 0.7rem;
+      opacity: 0.7;
       margin-top: 6px;
+      text-align: right;
     }
-    .btn-act {
-      background: rgba(34, 197, 94, 0.15);
-      border: 1px solid rgba(34, 197, 94, 0.3);
-      color: #22c55e;
-      padding: 8px 14px;
-      border-radius: 8px;
-      font-size: 0.82rem;
-      font-weight: 600;
-      cursor: pointer;
-      text-align: left;
-      transition: all 0.2s;
-    }
-    .btn-act:hover {
-      background: #22c55e;
-      color: #060e20;
-    }
-
-    .msg-suggestions {
+    .gp-msg-suggestions {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 8px;
+      gap: 6px;
+      margin-top: 12px;
     }
-    .btn-sug {
-      background: #1c263d;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      color: #94a3b8;
+    .gp-sug-chip {
+      font-size: 0.78rem;
       padding: 6px 12px;
-      border-radius: 9999px;
-      font-size: 0.75rem;
+      border-radius: 999px;
+      border: 1px solid var(--gp-primary-border);
+      background: var(--gp-primary-soft);
+      color: var(--gp-primary-dark);
       cursor: pointer;
-      transition: all 0.2s;
+      font-weight: 500;
     }
-    .btn-sug:hover {
-      border-color: #22c55e;
-      color: #22c55e;
-      background: rgba(34, 197, 94, 0.1);
+    .gp-sug-chip:hover {
+      background: #dbeafe;
     }
-
-    .typing-dots {
+    .gp-ai-input-bar {
+      padding: 14px 16px;
+      background: #ffffff;
+      border-top: 1px solid var(--gp-border);
       display: flex;
-      gap: 4px;
-      padding: 12px 16px;
-      background: #131b2e;
-      border-radius: 14px;
-      width: fit-content;
-    }
-    .typing-dots span {
-      width: 8px;
-      height: 8px;
-      background: #22c55e;
-      border-radius: 50%;
-      animation: bounce 1.2s infinite;
-    }
-    .typing-dots span:nth-child(2) { animation-delay: 0.2s; }
-    .typing-dots span:nth-child(3) { animation-delay: 0.4s; }
-
-    .chat-input-bar {
-      padding: 16px 20px;
-      background: #131b2e;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-    }
-    .input-form {
-      display: flex;
-      gap: 12px;
-    }
-    .input-form input {
-      flex: 1;
-      background: #060e20;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 12px;
-      padding: 12px 18px;
-      color: #fff;
-      font-size: 0.9rem;
-      outline: none;
-    }
-    .input-form input:focus {
-      border-color: #22c55e;
-    }
-
-    /* Toolkit sidebar */
-    .toolkit-sidebar {
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-      overflow-y: auto;
-    }
-    .toolkit-sidebar h4 { font-size: 0.95rem; margin-bottom: 14px; }
-
-    .topics-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .topic-btn {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 14px;
-      background: #131b2e;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 10px;
-      color: #f1f5f9;
-      cursor: pointer;
-      text-align: left;
-      transition: all 0.2s;
-    }
-    .topic-btn:hover {
-      border-color: #22c55e;
-      background: rgba(34, 197, 94, 0.08);
-      transform: translateX(3px);
-    }
-    .topic-icon { font-size: 1.25rem; }
-    .topic-btn strong { display: block; font-size: 0.85rem; }
-    .topic-btn small { font-size: 0.72rem; color: #94a3b8; }
-
-    /* Calculator */
-    .calc-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
       gap: 10px;
-      margin-bottom: 12px;
     }
-    .c-group label {
-      display: block;
-      font-size: 0.72rem;
-      color: #94a3b8;
-      margin-bottom: 4px;
+    .gp-typing-dots {
+      display: inline-flex;
+      gap: 5px;
+      padding: 4px;
     }
-    .bmi-result-card {
-      background: #131b2e;
-      border-radius: 10px;
-      padding: 12px 16px;
-      display: flex;
-      align-items: center;
-      gap: 16px;
+    .gp-typing-dots span {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #94a3b8;
+      animation: gpAiBounce 1.2s infinite ease-in-out;
     }
-    .bmi-num { font-size: 2rem; font-weight: 800; }
-    .bmi-result-card strong { display: block; font-size: 0.88rem; margin-bottom: 2px; }
-    .bmi-result-card p { font-size: 0.75rem; color: #94a3b8; }
+    .gp-typing-dots span:nth-child(2) { animation-delay: 0.2s; }
+    .gp-typing-dots span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes gpAiBounce {
+      0%, 80%, 100% { transform: scale(0.7); opacity: 0.5; }
+      40% { transform: scale(1); opacity: 1; }
+    }
+    @media (max-width: 768px) {
+      .gp-ai-page { height: calc(100vh - 126px); }
+      .gp-msg-bubble { max-width: 88%; }
+    }
   `]
 })
-export class AiCoachPageComponent implements AfterViewChecked {
-  chatbot = inject(AiChatbotService);
-  router = inject(Router);
+export class AiCoachPageComponent implements OnInit, AfterViewChecked {
+  readonly chatbot = inject(AiChatbotService);
 
-  @ViewChild('chatContainer') private chatContainer!: ElementRef;
+  @ViewChild('chatBody') private chatBody?: ElementRef<HTMLDivElement>;
 
-  userInput = '';
-  calcHeight = 175;
-  calcWeight = 72;
+  promptText = '';
+  clearConfirmOpen = signal(false);
+  private lastMsgCount = 0;
 
-  computedBmi = signal<number>(23.5);
-  bmiCategory = signal<string>('Thể Trạng Cân Đối (Normal Fit)');
+  ngOnInit(): void {
+    this.chatbot.loadHistory();
+  }
 
-  computeBmi() {
-    if (this.calcHeight > 0 && this.calcWeight > 0) {
-      const val = Number((this.calcWeight / Math.pow(this.calcHeight / 100, 2)).toFixed(1));
-      this.computedBmi.set(val);
+  onSend(): void {
+    if (!this.promptText.trim()) return;
+    this.chatbot.sendMessage(this.promptText);
+    this.promptText = '';
+  }
 
-      if (val < 18.5) {
-        this.bmiCategory.set('Hơi gầy (Underweight - Cần tăng cơ)');
-      } else if (val < 24.9) {
-        this.bmiCategory.set('Cân đối lý tưởng (Normal Athletic)');
-      } else {
-        this.bmiCategory.set('Thừa cân (Overweight - Cần thâm hụt calo)');
-      }
+  sendPrompt(text: string): void {
+    this.chatbot.sendMessage(text);
+  }
+
+  confirmClear(): void {
+    this.clearConfirmOpen.set(false);
+    this.chatbot.clearHistory();
+  }
+
+  formatMessage(raw: string): string {
+    const escaped = raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    return escaped
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*(.+?)\*/g, '<em>$1</em>')
+      .replace(/\n/g, '<br>');
+  }
+
+  ngAfterViewChecked(): void {
+    const count = this.chatbot.messages().length;
+    if (count !== this.lastMsgCount && this.chatBody?.nativeElement) {
+      const el = this.chatBody.nativeElement;
+      el.scrollTop = el.scrollHeight;
+      this.lastMsgCount = count;
     }
-  }
-
-  sendCurrentMessage() {
-    if (!this.userInput.trim()) return;
-    this.chatbot.sendMessage(this.userInput);
-    this.userInput = '';
-  }
-
-  sendSuggestion(sug: string) {
-    this.chatbot.sendMessage(sug);
-  }
-
-  handleAction(action: { label: string; action: string; payload?: any }) {
-    if (action.action === 'NAVIGATE' && action.payload) {
-      this.router.navigate([action.payload]);
-    }
-  }
-
-  formatMessage(text: string): string {
-    return text
-      .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*(.*?)\*/g, '<em>$1</em>');
-  }
-
-  ngAfterViewChecked() {
-    this.scrollToBottom();
-  }
-
-  private scrollToBottom() {
-    try {
-      if (this.chatContainer) {
-        this.chatContainer.nativeElement.scrollTop = this.chatContainer.nativeElement.scrollHeight;
-      }
-    } catch {}
   }
 }
