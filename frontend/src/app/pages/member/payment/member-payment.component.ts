@@ -9,7 +9,7 @@ import {
   PaymentMethod,
   PaymentStatus
 } from '../../../core/models/api.models';
-import { forkJoin, finalize } from 'rxjs';
+import { Subscription, forkJoin, finalize } from 'rxjs';
 
 @Component({
   selector: 'app-member-payment',
@@ -206,7 +206,7 @@ import { forkJoin, finalize } from 'rxjs';
             </div>
 
             <p class="gp-polling-hint" *ngIf="qr.status === 'PENDING' && !isQrExpired(qr)">
-              Hệ thống tự động xác nhận qua SePay Webhook (kiểm tra mỗi 4 giây). Vui lòng giữ đúng số tiền và nội dung chuyển khoản.
+              Hệ thống tự động xác nhận qua SePay Webhook (kiểm tra mỗi 3 giây). Vui lòng giữ đúng số tiền và nội dung chuyển khoản.
             </p>
           </div>
           <div class="gp-modal-footer">
@@ -214,7 +214,7 @@ import { forkJoin, finalize } from 'rxjs';
               type="button"
               class="btn btn-secondary"
               *ngIf="qr.status === 'PENDING'"
-              (click)="checkQrNow()"
+              (click)="checkQrNow(true)"
             >
               Kiểm tra trạng thái
             </button>
@@ -303,6 +303,7 @@ export class MemberPaymentComponent implements OnInit, OnDestroy {
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private countdownTimer: ReturnType<typeof setInterval> | null = null;
+  private pollSub: Subscription | null = null;
 
   ngOnInit(): void {
     this.loadAll();
@@ -431,23 +432,36 @@ export class MemberPaymentComponent implements OnInit, OnDestroy {
     this.activeQrPayment.set(null);
   }
 
-  checkQrNow(): void {
+  checkQrNow(manual = false): void {
     const cur = this.activeQrPayment();
     if (!cur) return;
-    this.gymApi.getPaymentById(cur.id).subscribe({
-      next: (fresh) => {
-        this.activeQrPayment.set(fresh);
-        this.syncRemainingSeconds(fresh);
-        if (fresh.status === 'SUCCESS') {
-          this.stopPolling();
-          this.toast.success('Thanh toán thành công', 'Gói tập của bạn đã được kích hoạt!');
-          this.loadAll();
-        } else if (fresh.status === 'EXPIRED' || fresh.status === 'FAILED' || fresh.status === 'REVIEW_REQUIRED') {
-          this.stopPolling();
-          this.loadAll();
+    if (this.pollSub) {
+      if (!manual) return;
+      this.pollSub.unsubscribe();
+      this.pollSub = null;
+    }
+    this.pollSub = this.gymApi
+      .getPaymentById(cur.id)
+      .pipe(finalize(() => { this.pollSub = null; }))
+      .subscribe({
+        next: (fresh) => {
+          const statusStr = String(fresh.status);
+          if (statusStr === 'SUCCESS' || statusStr === 'PAID') {
+            this.closeQrModal();
+            this.toast.success('Thanh toán thành công', 'Gói tập của bạn đã được kích hoạt!');
+            this.loadAll();
+            return;
+          }
+          this.activeQrPayment.set(fresh);
+          this.syncRemainingSeconds(fresh);
+          if (fresh.status !== 'PENDING' || this.isQrExpired(fresh)) {
+            this.stopPolling();
+            this.loadAll();
+          } else if (manual) {
+            this.toast.info('Chưa nhận được tiền', 'Hệ thống đang tự động kiểm tra giao dịch mỗi 3 giây.');
+          }
         }
-      }
-    });
+      });
   }
 
   private startPolling(): void {
@@ -455,12 +469,15 @@ export class MemberPaymentComponent implements OnInit, OnDestroy {
     if (!isPlatformBrowser(this.platformId)) return;
     this.pollTimer = setInterval(() => {
       const cur = this.activeQrPayment();
-      if (!cur || cur.status !== 'PENDING') {
+      if (!cur || cur.status !== 'PENDING' || this.isQrExpired(cur)) {
         this.stopPolling();
+        if (cur && this.isQrExpired(cur)) {
+          this.loadAll();
+        }
         return;
       }
       this.checkQrNow();
-    }, 4000);
+    }, 3000);
   }
 
   private startCountdown(): void {
@@ -513,6 +530,10 @@ export class MemberPaymentComponent implements OnInit, OnDestroy {
     if (this.countdownTimer) {
       clearInterval(this.countdownTimer);
       this.countdownTimer = null;
+    }
+    if (this.pollSub) {
+      this.pollSub.unsubscribe();
+      this.pollSub = null;
     }
   }
 

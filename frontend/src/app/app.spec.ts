@@ -766,7 +766,7 @@ describe('Feature 03: QR Check-in Camera Scanner (BarcodeDetector, permission de
     const comp = fixture.componentInstance;
     fixture.detectChanges();
 
-    // 1. Trình duyệt không hỗ trợ BarcodeDetector -> hiển thị cảnh báo rõ ràng
+    // 1. Trình duyệt không có BarcodeDetector native vẫn bật được Camera QR bình thường nhờ jsQR
     delete (globalThis as Record<string, unknown>)['BarcodeDetector'];
     Object.defineProperty(navigator, 'mediaDevices', {
       value: {
@@ -777,8 +777,9 @@ describe('Feature 03: QR Check-in Camera Scanner (BarcodeDetector, permission de
     });
 
     await comp.startCamera();
-    expect(comp.cameraActive()).toBe(false);
-    expect(comp.cameraUnsupportedMessage()).toContain('BarcodeDetector');
+    expect(comp.cameraActive()).toBe(true);
+    expect(comp.cameraUnsupportedMessage()).toBeNull();
+    comp.stopCamera(false);
 
     // 2. Camera bị từ chối quyền (NotAllowedError) -> hiển thị thông báo lỗi quyền camera
     class MockBarcodeDetector {

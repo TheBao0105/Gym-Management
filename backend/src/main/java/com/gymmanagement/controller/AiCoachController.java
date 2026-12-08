@@ -33,8 +33,7 @@ public class AiCoachController {
     @Operation(summary = "Xem lịch sử trò chuyện AI Coach của tài khoản hiện tại")
     public ResponseEntity<ApiResponse<PageResponse<ChatMessageResponse>>> getHistory(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
-    ) {
+            @RequestParam(defaultValue = "20") int size) {
         return ResponseEntity.ok(ApiResponse.ok(aiCoachService.getHistory(page, size)));
     }
 

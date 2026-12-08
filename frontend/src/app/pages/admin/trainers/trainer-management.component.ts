@@ -161,7 +161,8 @@ import { finalize } from 'rxjs';
             <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
           </div>
           <form (ngSubmit)="saveTrainer()">
-            <div class="gp-modal-body gp-modal-form-grid">
+            <div class="gp-modal-body">
+              <div class="gp-modal-form-grid">
               <div class="gp-field" *ngIf="!editingTrainer()">
                 <label class="gp-label">{{ 'trainer.codeLabel' | t }}</label>
                 <input type="text" class="gp-input mono" [(ngModel)]="form.code" name="code" placeholder="PT-005" required />
@@ -210,6 +211,7 @@ import { finalize } from 'rxjs';
               <div class="gp-field gp-col-span-2">
                 <label class="gp-label">{{ 'trainer.bioLabel' | t }}</label>
                 <textarea class="gp-textarea" rows="2" [(ngModel)]="form.bio" name="bio"></textarea>
+              </div>
               </div>
             </div>
             <div class="gp-modal-footer">

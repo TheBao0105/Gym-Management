@@ -129,7 +129,8 @@ import { finalize } from 'rxjs';
             <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
           </div>
           <form (ngSubmit)="saveEmployee()">
-            <div class="gp-modal-body gp-modal-form-grid">
+            <div class="gp-modal-body">
+              <div class="gp-modal-form-grid">
               <div class="gp-field">
                 <label class="gp-label">{{ 'member.fullNameLabel' | t }}</label>
                 <input type="text" class="gp-input" [(ngModel)]="form.fullName" name="fullName" required />
@@ -179,6 +180,7 @@ import { finalize } from 'rxjs';
               <div class="gp-field">
                 <label class="gp-label">{{ 'member.addressLabel' | t }}</label>
                 <input type="text" class="gp-input" [(ngModel)]="form.address" name="address" />
+              </div>
               </div>
             </div>
             <div class="gp-modal-footer">

@@ -1,13 +1,16 @@
 import {
   Component,
   OnInit,
+  OnDestroy,
+  AfterViewInit,
   ViewChild,
   ElementRef,
-  AfterViewChecked,
+  PLATFORM_ID,
+  effect,
   inject,
   signal
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AiChatbotService } from '../../core/services/ai-chatbot.service';
 import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/confirm-dialog.component';
@@ -122,6 +125,7 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
     }
     .gp-ai-messages {
       flex: 1;
+      min-height: 0;
       overflow-y: auto;
       padding: 20px;
       background: #f8fafc;
@@ -234,17 +238,36 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
     }
   `]
 })
-export class AiCoachPageComponent implements OnInit, AfterViewChecked {
+export class AiCoachPageComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly chatbot = inject(AiChatbotService);
+  private readonly platformId = inject(PLATFORM_ID);
 
   @ViewChild('chatBody') private chatBody?: ElementRef<HTMLDivElement>;
 
   promptText = '';
   clearConfirmOpen = signal(false);
-  private lastMsgCount = 0;
+  private scrollTimers: Array<ReturnType<typeof setTimeout>> = [];
+
+  constructor() {
+    effect(() => {
+      this.chatbot.messages();
+      this.chatbot.isTyping();
+      this.chatbot.isLoadingHistory();
+      this.chatbot.scrollTrigger();
+      this.scheduleScrollToBottom();
+    });
+  }
 
   ngOnInit(): void {
     this.chatbot.loadHistory();
+  }
+
+  ngAfterViewInit(): void {
+    this.scheduleScrollToBottom();
+  }
+
+  ngOnDestroy(): void {
+    this.clearScrollTimers();
   }
 
   onSend(): void {
@@ -273,12 +296,27 @@ export class AiCoachPageComponent implements OnInit, AfterViewChecked {
       .replace(/\n/g, '<br>');
   }
 
-  ngAfterViewChecked(): void {
-    const count = this.chatbot.messages().length;
-    if (count !== this.lastMsgCount && this.chatBody?.nativeElement) {
-      const el = this.chatBody.nativeElement;
+  private scheduleScrollToBottom(): void {
+    this.scrollToBottomNow();
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.clearScrollTimers();
+    this.scrollTimers.push(
+      setTimeout(() => this.scrollToBottomNow(), 0),
+      setTimeout(() => this.scrollToBottomNow(), 60)
+    );
+  }
+
+  private scrollToBottomNow(): void {
+    const el = this.chatBody?.nativeElement;
+    if (el) {
       el.scrollTop = el.scrollHeight;
-      this.lastMsgCount = count;
     }
+  }
+
+  private clearScrollTimers(): void {
+    for (const timer of this.scrollTimers) {
+      clearTimeout(timer);
+    }
+    this.scrollTimers = [];
   }
 }

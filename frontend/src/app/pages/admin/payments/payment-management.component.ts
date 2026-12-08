@@ -14,7 +14,7 @@ import {
   PaymentMethod,
   PaymentStatus
 } from '../../../core/models/api.models';
-import { finalize } from 'rxjs';
+import { Subscription, finalize } from 'rxjs';
 
 @Component({
   selector: 'app-payment-management',
@@ -355,6 +355,7 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
   private readonly toast = inject(ToastService);
   private readonly platformId = inject(PLATFORM_ID);
   private qrPollTimer: ReturnType<typeof setInterval> | null = null;
+  private qrPollSub: Subscription | null = null;
 
   payments = signal<PaymentDto[]>([]);
   pendingMemberships = signal<MembershipDto[]>([]);
@@ -491,6 +492,14 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
       this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.selectPendingOrder'));
       return;
     }
+    const existingValidQr = this.payments().find(
+      (p) => p.membershipId === this.formMembershipId && this.canOpenQr(p)
+    );
+    if (existingValidQr) {
+      this.qrCreateModalOpen.set(false);
+      this.viewQrPayment(existingValidQr);
+      return;
+    }
     this.submitting.set(true);
     this.gymApi
       .createQrPayment({ membershipId: this.formMembershipId })
@@ -510,10 +519,15 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
     return method === 'MB_BANK' || method === 'VIETQR';
   }
 
+  isQrExpired(p: PaymentDto | null | undefined, nowMs: number = Date.now()): boolean {
+    if (!p || !p.expiresAt) return false;
+    return new Date(p.expiresAt).getTime() <= nowMs;
+  }
+
   canOpenQr(p: PaymentDto): boolean {
     if (!p || !this.isQrMethod(p.method) || p.status !== 'PENDING') return false;
     if (p.membershipStatus && p.membershipStatus !== 'PENDING') return false;
-    if (p.expiresAt && new Date(p.expiresAt).getTime() <= Date.now()) return false;
+    if (this.isQrExpired(p)) return false;
     return true;
   }
 
@@ -526,7 +540,7 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
     this.startQrPolling();
     if (!p.qrImageUrl) {
       this.gymApi.getPaymentById(p.id).subscribe({
-        next: (fresh) => this.activeQrPayment.set(fresh)
+        next: (fresh) => this.handlePolledQrPayment(fresh, false)
       });
     }
   }
@@ -536,29 +550,61 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
     this.activeQrPayment.set(null);
   }
 
+  private handlePolledQrPayment(fresh: PaymentDto, manualCheck: boolean): void {
+    const statusStr = String(fresh.status);
+    if (statusStr === 'SUCCESS' || statusStr === 'PAID') {
+      this.closeQrViewModal();
+      this.toast.success(
+        this.i18n.t('payment.toastWebhookSuccessTitle'),
+        this.i18n.t('payment.toastWebhookSuccessMsg')
+      );
+      this.loadPayments();
+      this.loadPendingMemberships();
+      return;
+    }
+
+    this.activeQrPayment.set(fresh);
+    if (fresh.status !== 'PENDING' || this.isQrExpired(fresh)) {
+      this.stopQrPolling();
+      this.loadPayments();
+      this.loadPendingMemberships();
+      if (manualCheck) {
+        this.toast.info(
+          this.i18n.t('payment.toastNotReceivedTitle'),
+          this.i18n.t('payment.toastNotReceivedMsg', { status: this.statusLabel(fresh.status) })
+        );
+      }
+    } else if (manualCheck) {
+      this.toast.info(
+        this.i18n.t('payment.toastNotReceivedTitle'),
+        this.i18n.t('payment.toastNotReceivedMsg', { status: this.statusLabel(fresh.status) })
+      );
+    }
+  }
+
   private startQrPolling(): void {
     this.stopQrPolling();
     if (!isPlatformBrowser(this.platformId)) return;
     this.qrPollTimer = setInterval(() => {
       const cur = this.activeQrPayment();
-      if (!cur || cur.status !== 'PENDING') {
+      if (!cur || cur.status !== 'PENDING' || this.isQrExpired(cur)) {
         this.stopQrPolling();
+        if (cur && this.isQrExpired(cur)) {
+          this.loadPayments();
+          this.loadPendingMemberships();
+        }
         return;
       }
-      this.gymApi.getPaymentById(cur.id).subscribe({
-        next: (fresh) => {
-          this.activeQrPayment.set(fresh);
-          if (fresh.status !== 'PENDING') {
-            this.stopQrPolling();
-            if (fresh.status === 'SUCCESS') {
-              this.toast.success(this.i18n.t('payment.toastWebhookSuccessTitle'), this.i18n.t('payment.toastWebhookSuccessMsg'));
-            }
-            this.loadPayments();
-            this.loadPendingMemberships();
-          }
-        }
-      });
-    }, 4000);
+      if (this.qrPollSub) {
+        return;
+      }
+      this.qrPollSub = this.gymApi
+        .getPaymentById(cur.id)
+        .pipe(finalize(() => { this.qrPollSub = null; }))
+        .subscribe({
+          next: (fresh) => this.handlePolledQrPayment(fresh, false)
+        });
+    }, 3000);
   }
 
   private stopQrPolling(): void {
@@ -566,25 +612,17 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
       clearInterval(this.qrPollTimer);
       this.qrPollTimer = null;
     }
+    if (this.qrPollSub) {
+      this.qrPollSub.unsubscribe();
+      this.qrPollSub = null;
+    }
   }
 
   refreshQrStatus(): void {
     const cur = this.activeQrPayment();
     if (!cur) return;
     this.gymApi.getPaymentById(cur.id).subscribe({
-      next: (fresh) => {
-        this.activeQrPayment.set(fresh);
-        if (fresh.status === 'SUCCESS') {
-          this.toast.success(this.i18n.t('payment.toastWebhookSuccessTitle'), this.i18n.t('payment.toastWebhookSuccessMsg'));
-          this.loadPayments();
-          this.loadPendingMemberships();
-        } else {
-          this.toast.info(
-            this.i18n.t('payment.toastNotReceivedTitle'),
-            this.i18n.t('payment.toastNotReceivedMsg', { status: this.statusLabel(fresh.status) })
-          );
-        }
-      }
+      next: (fresh) => this.handlePolledQrPayment(fresh, true)
     });
   }
 

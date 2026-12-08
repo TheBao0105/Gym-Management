@@ -360,6 +360,14 @@
     "toastAssignedMsg": "Chuyển sang Thanh toán để thu tiền & kích hoạt.",
     "toastAssignError": "Đăng ký gói thất bại",
     "toastStatusUpdated": "Đã cập nhật trạng thái hội viên",
+    "qrBtn": "Tạo / Xem QR",
+    "qrModalTitle": "Mã QR Check-in hội viên",
+    "qrLoading": "Đang tạo mã QR...",
+    "downloadQrPngBtn": "Tải ảnh QR (PNG)",
+    "regenerateQrBtn": "Tạo lại mã QR mới",
+    "regeneratingQrBtn": "Đang tạo mã mới...",
+    "toastQrGenerated": "Đã tạo mã QR mới cho hội viên",
+    "toastQrError": "Không thể tải mã QR hội viên",
     "profile": {
       "title": "Hồ sơ cá nhân & Bảo mật",
       "subtitle": "Cập nhật thông tin liên hệ, chỉ số cơ thể và đổi mật khẩu tài khoản",
@@ -684,7 +692,7 @@
       "alertFailedFallback": "Vui lòng tạo lại mã QR nếu bạn vẫn muốn đăng ký gói tập.",
       "alertReviewStrong": "Giao dịch đang chờ đối soát:",
       "alertReviewFallback": "Hệ thống đã ghi nhận chuyển khoản và đang kiểm tra thủ công.",
-      "pollingHint": "Hệ thống tự động xác nhận qua SePay Webhook (kiểm tra mỗi 4 giây). Vui lòng giữ đúng số tiền và nội dung chuyển khoản.",
+      "pollingHint": "Hệ thống tự động xác nhận qua SePay Webhook (kiểm tra mỗi 3 giây). Vui lòng giữ đúng số tiền và nội dung chuyển khoản.",
       "toastActivatedMsg": "Gói tập của bạn đã được kích hoạt!"
     }
   },
@@ -835,6 +843,9 @@
     "toastCheckedOutTitle": "Đã check-out",
     "toastCheckedOutMsg": "{{name}} đã kết thúc buổi tập.",
     "toastCheckoutError": "Check-out thất bại",
+    "scanFromImageBtn": "Quét từ ảnh QR",
+    "scanningImageBtn": "Đang đọc ảnh...",
+    "errNoQrInImage": "Không tìm thấy mã QR hợp lệ trong file ảnh đã chọn.",
     "myQr": {
       "title": "Thẻ QR Check-in của tôi",
       "subtitle": "Xuất trình mã QR tại quầy lễ tân hoặc máy quét để vào phòng tập",

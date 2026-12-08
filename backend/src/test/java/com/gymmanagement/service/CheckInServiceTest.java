@@ -151,6 +151,18 @@ class CheckInServiceTest {
     }
 
     @Test
+    void scanOldRotatedQrTokenIsRejectedEvenIfStaleLookupReturnedMember() {
+        setPrincipal(staffUser);
+        member.setCheckinToken("new-rotated-token-999");
+        when(memberRepository.findIdByCheckinToken("old-rotated-token-111")).thenReturn(Optional.of(10L));
+        when(memberRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(member));
+
+        assertThatThrownBy(() -> checkInService.scanCheckIn(
+                new CheckInScanRequest("GYM_QR:old-rotated-token-111", CheckInMethod.QR, null)))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
     void scanExpiredMembershipRecordsDenied() {
         setPrincipal(staffUser);
         when(memberRepository.findByCheckinTokenWithUser("random-secret-token-123")).thenReturn(Optional.of(member));

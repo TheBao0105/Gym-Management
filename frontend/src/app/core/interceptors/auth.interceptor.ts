@@ -1,12 +1,11 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { BehaviorSubject, catchError, filter, switchMap, take, throwError } from 'rxjs';
+import { Observable, catchError, finalize, shareReplay, switchMap, throwError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { I18nService } from '../services/i18n.service';
 import { environment } from '../../../environments/environment';
 
-let isRefreshing = false;
-const refreshTokenSubject = new BehaviorSubject<string | null>(null);
+let refreshInFlight$: Observable<string> | null = null;
 
 const PUBLIC_AUTH_PATHS = ['/auth/login', '/auth/register', '/auth/refresh'];
 
@@ -39,27 +38,38 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         return throwError(() => error);
       }
 
-      if (!isRefreshing) {
-        isRefreshing = true;
-        refreshTokenSubject.next(null);
-
-        return authService.refreshToken().pipe(
-          switchMap((newToken) => {
-            isRefreshing = false;
-            refreshTokenSubject.next(newToken);
-            return next(req.clone({ setHeaders: { Authorization: `Bearer ${newToken}` } }));
-          }),
-          catchError((refreshErr) => {
-            isRefreshing = false;
-            return throwError(() => refreshErr);
+      const latestAccessToken = authService.getAccessToken();
+      if (latestAccessToken && latestAccessToken !== accessToken) {
+        return next(
+          req.clone({
+            setHeaders: {
+              'Accept-Language': i18n.lang(),
+              Authorization: `Bearer ${latestAccessToken}`
+            }
           })
         );
       }
 
-      return refreshTokenSubject.pipe(
-        filter((token): token is string => token !== null),
-        take(1),
-        switchMap((token) => next(req.clone({ setHeaders: { Authorization: `Bearer ${token}` } })))
+      if (!refreshInFlight$) {
+        refreshInFlight$ = authService.refreshToken().pipe(
+          finalize(() => {
+            refreshInFlight$ = null;
+          }),
+          shareReplay(1)
+        );
+      }
+
+      return refreshInFlight$.pipe(
+        switchMap((newToken) =>
+          next(
+            req.clone({
+              setHeaders: {
+                'Accept-Language': i18n.lang(),
+                Authorization: `Bearer ${newToken}`
+              }
+            })
+          )
+        )
       );
     })
   );

@@ -360,6 +360,14 @@
     "toastAssignedMsg": "Go to Payments to generate VietQR and activate.",
     "toastAssignError": "Subscription failed",
     "toastStatusUpdated": "Member status updated",
+    "qrBtn": "Create / View QR",
+    "qrModalTitle": "Member Check-in QR",
+    "qrLoading": "Generating QR code...",
+    "downloadQrPngBtn": "Download QR (PNG)",
+    "regenerateQrBtn": "Regenerate New QR",
+    "regeneratingQrBtn": "Generating new QR...",
+    "toastQrGenerated": "Generated new member QR code",
+    "toastQrError": "Failed to load member QR code",
     "profile": {
       "title": "Personal Profile & Security",
       "subtitle": "Update your contact details, body metrics, and account password",
@@ -684,7 +692,7 @@
       "alertFailedFallback": "Please generate a new QR code if you still wish to subscribe.",
       "alertReviewStrong": "Transaction under reconciliation:",
       "alertReviewFallback": "We recorded a bank transfer and our team is reviewing it manually.",
-      "pollingHint": "Automatically verified via SePay Webhook (checked every 4 seconds). Please keep the exact amount and transfer note.",
+      "pollingHint": "Automatically verified via SePay Webhook (checked every 3 seconds). Please keep the exact amount and transfer note.",
       "toastActivatedMsg": "Your membership plan is now active!"
     }
   },
@@ -835,6 +843,9 @@
     "toastCheckedOutTitle": "Checked out",
     "toastCheckedOutMsg": "{{name}} has completed their workout.",
     "toastCheckoutError": "Check-out failed",
+    "scanFromImageBtn": "Scan from QR Image",
+    "scanningImageBtn": "Reading image...",
+    "errNoQrInImage": "No valid QR code found in the selected image.",
     "myQr": {
       "title": "My QR Check-in Pass",
       "subtitle": "Present this QR code at the reception desk or scanner to enter the gym",

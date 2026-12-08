@@ -17,6 +17,7 @@ import {
   EmployeeStatus,
   GenderType,
   MemberDto,
+  MemberQrDto,
   MemberStatisticsDto,
   MemberStatus,
   MembershipDto,
@@ -168,6 +169,12 @@ export class GymApiService {
   }
   updateMemberStatus(id: number, status: MemberStatus, lockUserAccount?: boolean): Observable<MemberDto> {
     return this.api.patch<MemberDto>(`/members/${id}/status`, { status, lockUserAccount }).pipe(map(r => r.data));
+  }
+  getMemberQr(id: number): Observable<MemberQrDto> {
+    return this.api.get<MemberQrDto>(`/members/${id}/qr`).pipe(map(r => r.data));
+  }
+  generateMemberQr(id: number): Observable<MemberQrDto> {
+    return this.api.post<MemberQrDto>(`/members/${id}/qr/generate`, {}).pipe(map(r => r.data));
   }
 
   // ===== PACKAGES =====
@@ -410,8 +417,17 @@ export class GymApiService {
   }
 
   // ===== AI COACH =====
-  chatAiCoach(message: string): Observable<AiCoachChatResponseDto> {
-    return this.api.post<AiCoachChatResponseDto>('/ai-coach/chat', { message }).pipe(map(r => r.data));
+  chatAiCoach(
+    message: string,
+    context?: { memberId?: number | null; currentRoute?: string | null }
+  ): Observable<AiCoachChatResponseDto> {
+    return this.api
+      .post<AiCoachChatResponseDto>('/ai-coach/chat', {
+        message,
+        memberId: context?.memberId ?? undefined,
+        currentRoute: context?.currentRoute ?? undefined
+      })
+      .pipe(map(r => r.data));
   }
   getAiCoachHistory(page = 0, size = 30): Observable<PageResponse<ChatMessageDto>> {
     return this.api.get<PageResponse<ChatMessageDto>>('/ai-coach/history', { page, size }).pipe(map(r => r.data));

@@ -4,6 +4,7 @@ import com.gymmanagement.dto.request.CreateMemberRequest;
 import com.gymmanagement.dto.request.UpdateMemberRequest;
 import com.gymmanagement.dto.request.UpdateMemberStatusRequest;
 import com.gymmanagement.dto.response.ApiResponse;
+import com.gymmanagement.dto.response.MemberQrResponse;
 import com.gymmanagement.dto.response.MemberResponse;
 import com.gymmanagement.dto.response.PageResponse;
 import com.gymmanagement.enums.Gender;
@@ -93,5 +94,19 @@ public class MemberController {
                 "Cập nhật trạng thái hội viên thành công",
                 memberService.updateMemberStatus(id, request)
         ));
+    }
+
+    @GetMapping("/{id}/qr")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
+    @Operation(summary = "Xem hoặc khởi tạo mã QR Check-in hiện tại của hội viên")
+    public ResponseEntity<ApiResponse<MemberQrResponse>> getMemberQr(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.ok(memberService.getOrInitMemberQr(id)));
+    }
+
+    @PostMapping("/{id}/qr/generate")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
+    @Operation(summary = "Tạo mới hoặc cấp lại mã QR Check-in duy nhất cho hội viên (vô hiệu hóa mã cũ)")
+    public ResponseEntity<ApiResponse<MemberQrResponse>> generateMemberQr(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.ok("Tạo mã QR hội viên thành công", memberService.generateMemberQr(id)));
     }
 }

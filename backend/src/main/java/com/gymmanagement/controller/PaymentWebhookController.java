@@ -23,6 +23,7 @@ public class PaymentWebhookController {
 
     public static final String HEADER_SEPAY_SIGNATURE = "X-SePay-Signature";
     public static final String HEADER_SEPAY_TIMESTAMP = "X-SePay-Timestamp";
+    public static final String HEADER_API_KEY = "X-Api-Key";
 
     private final PaymentWebhookService paymentWebhookService;
 
@@ -32,17 +33,19 @@ public class PaymentWebhookController {
             @RequestHeader(value = HEADER_SEPAY_SIGNATURE, required = false) String sepaySignature,
             @RequestHeader(value = HEADER_SEPAY_TIMESTAMP, required = false) String sepayTimestamp,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HEADER_API_KEY, required = false) String xApiKey,
             @RequestBody(required = false) byte[] rawBodyBytes
     ) {
         String rawBody = rawBodyBytes != null
                 ? new String(rawBodyBytes, StandardCharsets.UTF_8)
                 : "";
+        String effectiveAuth = (authorization != null && !authorization.isBlank()) ? authorization : xApiKey;
 
         WebhookProcessResponse result = paymentWebhookService.handleSepayWebhook(
                 rawBody,
                 sepaySignature,
                 sepayTimestamp,
-                authorization
+                effectiveAuth
         );
 
         if (result.result() == WebhookResult.UNAUTHORIZED || result.result() == WebhookResult.REPLAY_REJECTED) {

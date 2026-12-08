@@ -3,6 +3,7 @@ package com.gymmanagement.service;
 import com.gymmanagement.dto.request.CreateMemberRequest;
 import com.gymmanagement.dto.request.UpdateMemberRequest;
 import com.gymmanagement.dto.request.UpdateMemberStatusRequest;
+import com.gymmanagement.dto.response.MemberQrResponse;
 import com.gymmanagement.dto.response.MemberResponse;
 import com.gymmanagement.entity.Member;
 import com.gymmanagement.entity.User;
@@ -245,5 +246,24 @@ class MemberServiceTest {
         assertThat(memberUser.getStatus()).isEqualTo(UserStatus.LOCKED);
         verify(userRepository).save(memberUser);
         verify(refreshTokenRepository).revokeAllActiveByUserId(eq(3L), any(LocalDateTime.class));
+    }
+
+    @Test
+    void generateMemberQrRotatesUniqueCheckinTokenAndReturnsQrImage() {
+        MemberService serviceWithQr = new MemberService(
+                memberRepository, userRepository, refreshTokenRepository, passwordEncoder, new QrCodeService()
+        );
+        when(memberRepository.findByIdWithUser(20L)).thenReturn(Optional.of(member));
+        when(memberRepository.existsByCheckinToken(anyString())).thenReturn(false);
+        when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        MemberQrResponse qr = serviceWithQr.generateMemberQr(20L);
+
+        assertThat(qr.memberId()).isEqualTo(20L);
+        assertThat(qr.memberCode()).isEqualTo("APX-8821");
+        assertThat(qr.checkinToken()).isNotBlank().isNotEqualTo("token-xyz");
+        assertThat(qr.qrPayload()).isEqualTo("GYM_QR:" + qr.checkinToken());
+        assertThat(qr.qrImageBase64()).startsWith("data:image/png;base64,");
+        assertThat(member.getCheckinToken()).isEqualTo(qr.checkinToken());
     }
 }

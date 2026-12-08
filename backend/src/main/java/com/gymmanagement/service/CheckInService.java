@@ -78,9 +78,9 @@ public class CheckInService {
                 qrCodeService, Clock.system(DEFAULT_APP_ZONE));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public MyQrResponse getMyQr() {
-        Member member = getCurrentMember();
+        Member member = ensureMemberCheckinToken(getCurrentMember());
         String payload = QR_PREFIX + member.getCheckinToken();
         String imageBase64 = qrCodeService.generateBase64DataUri(payload);
         return new MyQrResponse(member.getMemberCode(), payload, imageBase64, member.getCheckinTokenRotatedAt());
@@ -99,18 +99,19 @@ public class CheckInService {
         return new MyQrResponse(member.getMemberCode(), payload, imageBase64, member.getCheckinTokenRotatedAt());
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public byte[] getMyQrImageBytes() {
-        Member member = getCurrentMember();
+        Member member = ensureMemberCheckinToken(getCurrentMember());
         return qrCodeService.generatePngBytes(QR_PREFIX + member.getCheckinToken());
     }
 
     @Transactional
     public CheckInResponse scanCheckIn(CheckInScanRequest request) {
         String rawCode = request.code().trim();
-        CheckInMethod method = request.method() != null
-                ? request.method()
-                : CheckInMethod.QR;
+        boolean hasQrPrefix = rawCode.regionMatches(true, 0, QR_PREFIX, 0, QR_PREFIX.length());
+        CheckInMethod method = hasQrPrefix
+                ? CheckInMethod.QR
+                : (request.method() != null ? request.method() : CheckInMethod.QR);
 
         Member member = resolveAndLockMemberForCheckIn(rawCode, method)
                 .orElseThrow(() -> new ResourceNotFoundException("Mã QR hoặc mã hội viên không hợp lệ"));
@@ -216,31 +217,65 @@ public class CheckInService {
         return PageResponse.from(result);
     }
 
-    private Optional<Member> resolveAndLockMemberForCheckIn(String rawCode, CheckInMethod method) {
-        if (method == CheckInMethod.MANUAL) {
-            Optional<Long> idOpt = memberRepository.findIdByMemberCodeIgnoreCase(rawCode);
-            if (idOpt.isPresent()) {
-                return memberRepository.findByIdForUpdate(idOpt.get());
-            }
-            Optional<Member> unlocked = memberRepository.findByMemberCodeWithUser(rawCode);
-            if (unlocked.isPresent() && unlocked.get().getId() != null) {
-                return Optional.of(memberRepository.findByIdForUpdate(unlocked.get().getId()).orElse(unlocked.get()));
-            }
-            return unlocked;
+    private Member ensureMemberCheckinToken(Member member) {
+        if (StringUtils.hasText(member.getCheckinToken())) {
+            return member;
         }
-        String token = rawCode.startsWith(QR_PREFIX) ? rawCode.substring(QR_PREFIX.length()).trim() : rawCode;
-        if (token.isEmpty()) {
+        Member locked = member.getId() != null
+                ? memberRepository.findByIdForUpdate(member.getId()).orElse(member)
+                : member;
+        if (!StringUtils.hasText(locked.getCheckinToken())) {
+            locked.setCheckinToken(generateUniqueCheckinToken());
+            locked.setCheckinTokenRotatedAt(currentDateTime());
+            return memberRepository.save(locked);
+        }
+        return locked;
+    }
+
+    private Optional<Member> resolveAndLockMemberForCheckIn(String rawCode, CheckInMethod method) {
+        boolean hasQrPrefix = rawCode.regionMatches(true, 0, QR_PREFIX, 0, QR_PREFIX.length());
+        if (hasQrPrefix) {
+            String token = rawCode.substring(QR_PREFIX.length()).trim();
+            return token.isEmpty() ? Optional.empty() : lockByCheckinToken(token);
+        }
+
+        if (method == CheckInMethod.MANUAL) {
+            return lockByMemberCode(rawCode);
+        }
+
+        return lockByCheckinToken(rawCode);
+    }
+
+    private Optional<Member> lockByMemberCode(String memberCode) {
+        if (!StringUtils.hasText(memberCode)) {
             return Optional.empty();
         }
-        Optional<Long> idOpt = memberRepository.findIdByCheckinToken(token);
+        Optional<Long> idOpt = memberRepository.findIdByMemberCodeIgnoreCase(memberCode);
         if (idOpt.isPresent()) {
             return memberRepository.findByIdForUpdate(idOpt.get());
         }
-        Optional<Member> unlocked = memberRepository.findByCheckinTokenWithUser(token);
+        Optional<Member> unlocked = memberRepository.findByMemberCodeWithUser(memberCode);
         if (unlocked.isPresent() && unlocked.get().getId() != null) {
             return Optional.of(memberRepository.findByIdForUpdate(unlocked.get().getId()).orElse(unlocked.get()));
         }
         return unlocked;
+    }
+
+    private Optional<Member> lockByCheckinToken(String token) {
+        if (!StringUtils.hasText(token)) {
+            return Optional.empty();
+        }
+        Optional<Long> idOpt = memberRepository.findIdByCheckinToken(token);
+        if (idOpt.isPresent()) {
+            return memberRepository.findByIdForUpdate(idOpt.get())
+                    .filter(m -> token.equals(m.getCheckinToken()));
+        }
+        Optional<Member> unlocked = memberRepository.findByCheckinTokenWithUser(token);
+        if (unlocked.isPresent() && unlocked.get().getId() != null) {
+            return Optional.of(memberRepository.findByIdForUpdate(unlocked.get().getId()).orElse(unlocked.get()))
+                    .filter(m -> token.equals(m.getCheckinToken()));
+        }
+        return unlocked.filter(m -> token.equals(m.getCheckinToken()));
     }
 
     private LocalDate currentDate() {

@@ -10,7 +10,11 @@ import com.gymmanagement.enums.PackageStatus;
 import com.gymmanagement.enums.Role;
 import com.gymmanagement.enums.UserStatus;
 import com.gymmanagement.repository.ChatMessageRepository;
+import com.gymmanagement.repository.MemberRepository;
+import com.gymmanagement.repository.MembershipRepository;
 import com.gymmanagement.repository.PackageRepository;
+import com.gymmanagement.repository.ScheduleRepository;
+import com.gymmanagement.repository.TrainerRepository;
 import com.gymmanagement.repository.UserRepository;
 import com.gymmanagement.security.CustomUserDetails;
 import org.junit.jupiter.api.AfterEach;
@@ -63,8 +67,7 @@ class AiCoachServiceTest {
 
         CustomUserDetails details = new CustomUserDetails(memberUser);
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities())
-        );
+                new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities()));
     }
 
     @AfterEach
@@ -104,5 +107,51 @@ class AiCoachServiceTest {
         verify(geminiClient).generateReply(sysCaptor.capture(), anyList(), anyString());
         assertThat(sysCaptor.getValue()).contains("TUYỆT ĐỐI KHÔNG đưa ra chẩn đoán y tế");
         assertThat(sysCaptor.getValue()).contains("Standard Fit");
+    }
+
+    @Test
+    void chatLimitsHistoryToSixMessagesAndSkipsScheduleQueriesForNonSchedulePrompts() {
+        ScheduleRepository scheduleRepo = mock(ScheduleRepository.class);
+        TrainerRepository trainerRepo = mock(TrainerRepository.class);
+        MemberRepository memberRepo = mock(MemberRepository.class);
+        MembershipRepository membershipRepo = mock(MembershipRepository.class);
+
+        AiKnowledgeRagService rag = new AiKnowledgeRagService(geminiClient);
+        rag.ingestKnowledgeFiles();
+
+        AiCoachService fullService = new AiCoachService(
+                chatMessageRepository, userRepository, packageRepository, geminiClient,
+                rag, memberRepo, membershipRepo, scheduleRepo, trainerRepo, null
+        );
+
+        List<ChatMessage> tenMessages = java.util.stream.IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> {
+                    ChatMessage m = new ChatMessage();
+                    m.setId((long) i);
+                    m.setSender(i % 2 == 0 ? ChatSender.AI : ChatSender.USER);
+                    m.setContent("msg-" + i);
+                    return m;
+                })
+                .toList();
+
+        when(userRepository.findById(3L)).thenReturn(Optional.of(memberUser));
+        when(memberRepo.findByUserIdWithUser(3L)).thenReturn(Optional.empty());
+        when(chatMessageRepository.findTop20ByUserIdOrderByCreatedAtDesc(3L)).thenReturn(tenMessages);
+        when(packageRepository.searchPackages(isNull(), eq(PackageStatus.ACTIVE), isNull(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+        when(geminiClient.generateReply(anyString(), anyList(), anyString())).thenReturn("Nên ăn đủ đạm.");
+        when(chatMessageRepository.save(any(ChatMessage.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        fullService.chat(new AiCoachChatRequest("Chế độ ăn giảm mỡ tăng cơ như thế nào?"));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ChatMessage>> historyCaptor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<String> sysCaptor = ArgumentCaptor.forClass(String.class);
+        verify(geminiClient).generateReply(sysCaptor.capture(), historyCaptor.capture(), anyString());
+
+        assertThat(historyCaptor.getValue()).hasSize(6);
+        verifyNoInteractions(scheduleRepo, trainerRepo);
+        verify(geminiClient, never()).embedDocumentForCache(anyString());
+        assertThat(sysCaptor.getValue()).containsIgnoringCase("protein");
     }
 }

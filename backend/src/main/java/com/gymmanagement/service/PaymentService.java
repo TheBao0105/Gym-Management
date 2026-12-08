@@ -56,6 +56,7 @@ public class PaymentService {
     private final MembershipRepository membershipRepository;
     private final MemberRepository memberRepository;
     private final VietQrService vietQrService;
+    private final SepayReconciliationService sepayReconciliationService;
     private final Clock clock;
 
     @Autowired
@@ -64,11 +65,13 @@ public class PaymentService {
             MembershipRepository membershipRepository,
             MemberRepository memberRepository,
             VietQrService vietQrService,
+            SepayReconciliationService sepayReconciliationService,
             Clock clock) {
         this.paymentRepository = paymentRepository;
         this.membershipRepository = membershipRepository;
         this.memberRepository = memberRepository;
         this.vietQrService = vietQrService;
+        this.sepayReconciliationService = sepayReconciliationService;
         this.clock = clock != null ? clock : Clock.system(DEFAULT_APP_ZONE);
     }
 
@@ -76,8 +79,17 @@ public class PaymentService {
             PaymentRepository paymentRepository,
             MembershipRepository membershipRepository,
             MemberRepository memberRepository,
+            VietQrService vietQrService,
+            Clock clock) {
+        this(paymentRepository, membershipRepository, memberRepository, vietQrService, null, clock);
+    }
+
+    public PaymentService(
+            PaymentRepository paymentRepository,
+            MembershipRepository membershipRepository,
+            MemberRepository memberRepository,
             VietQrService vietQrService) {
-        this(paymentRepository, membershipRepository, memberRepository, vietQrService,
+        this(paymentRepository, membershipRepository, memberRepository, vietQrService, null,
                 Clock.system(DEFAULT_APP_ZONE));
     }
 
@@ -142,7 +154,6 @@ public class PaymentService {
                 "Hệ thống chỉ hỗ trợ thanh toán qua MB Bank QR (SePay). Không cho phép tạo giao dịch tiền mặt hoặc thu trực tiếp mới.");
     }
 
-    @Transactional(readOnly = true)
     public PaymentResponse getPaymentById(Long id) {
         Payment payment = paymentRepository.findByIdWithDetails(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch với id: " + id));
@@ -152,6 +163,13 @@ public class PaymentService {
             if (!ownerUserId.equals(SecurityUtils.getCurrentUserId())) {
                 throw new ForbiddenException("Bạn không có quyền xem giao dịch của hội viên khác");
             }
+        }
+
+        if (payment.getStatus() == PaymentStatus.PENDING
+                && sepayReconciliationService != null
+                && sepayReconciliationService.hasValidApiToken()
+                && sepayReconciliationService.checkAndConfirmPendingPayment(payment)) {
+            payment = paymentRepository.findByIdWithDetails(id).orElse(payment);
         }
 
         String qrUrl = resolveQrImageUrl(payment);

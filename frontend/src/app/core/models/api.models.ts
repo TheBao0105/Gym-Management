@@ -87,6 +87,8 @@ export interface MemberDto {
   notes: string | null;
   hasActiveMembership: boolean;
   totalMemberships: number;
+  checkinToken?: string | null;
+  qrPayload?: string | null;
   createdAt: string;
   updatedAt: string;
   account: LinkedAccountInfo;
@@ -258,6 +260,16 @@ export interface PaymentDto {
 
 export interface MyQrDto {
   memberCode: string;
+  qrPayload: string;
+  qrImageBase64: string;
+  rotatedAt: string | null;
+}
+
+export interface MemberQrDto {
+  memberId: number;
+  memberCode: string;
+  fullName: string;
+  checkinToken: string;
   qrPayload: string;
   qrImageBase64: string;
   rotatedAt: string | null;

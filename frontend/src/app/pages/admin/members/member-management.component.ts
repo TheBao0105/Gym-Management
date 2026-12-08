@@ -1,5 +1,5 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
+import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { GymApiService } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
@@ -10,6 +10,7 @@ import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
   GenderType,
   MemberDto,
+  MemberQrDto,
   MemberStatus,
   PackageDto
 } from '../../../core/models/api.models';
@@ -117,6 +118,9 @@ import { finalize } from 'rxjs';
                 </td>
                 <td class="text-right">
                   <div class="gp-row-actions">
+                    <button type="button" class="btn btn-primary btn-sm" (click)="openQrModal(m)">
+                      {{ 'member.qrBtn' | t }}
+                    </button>
                     <button type="button" class="btn btn-secondary btn-sm" (click)="openEditModal(m)">
                       {{ 'common.edit' | t }}
                     </button>
@@ -156,7 +160,8 @@ import { finalize } from 'rxjs';
             <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
           </div>
           <form (ngSubmit)="saveMember()">
-            <div class="gp-modal-body gp-modal-form-grid">
+            <div class="gp-modal-body">
+              <div class="gp-modal-form-grid">
               <div class="gp-field">
                 <label class="gp-label">{{ 'member.fullNameLabel' | t }}</label>
                 <input type="text" class="gp-input" [(ngModel)]="memberForm.fullName" name="fullName" required />
@@ -217,6 +222,7 @@ import { finalize } from 'rxjs';
               <div class="gp-field gp-col-span-2">
                 <label class="gp-label">{{ 'common.notes' | t }}</label>
                 <textarea class="gp-textarea" rows="2" [(ngModel)]="memberForm.notes" name="notes"></textarea>
+              </div>
               </div>
             </div>
             <div class="gp-modal-footer">
@@ -292,6 +298,57 @@ import { finalize } from 'rxjs';
           </div>
         </div>
       </div>
+
+      <!-- Member QR Modal -->
+      <div class="gp-modal-backdrop" *ngIf="qrModalOpen()" (click)="closeQrModal()">
+        <div class="gp-modal" style="max-width:440px;" (click)="$event.stopPropagation()">
+          <div class="gp-modal-header">
+            <h3>{{ 'member.qrModalTitle' | t }}</h3>
+            <button type="button" class="gp-modal-close" (click)="closeQrModal()">✕</button>
+          </div>
+          <div class="gp-modal-body gp-qr-modal-body">
+            <div *ngIf="qrLoading() && !activeMemberQr()" class="gp-state-box" style="padding:24px 0;">
+              <div class="gp-spinner"></div>
+              <p style="margin-top:10px;">{{ 'member.qrLoading' | t }}</p>
+            </div>
+
+            <ng-container *ngIf="activeMemberQr() as qr">
+              <div class="gp-qr-member-meta">
+                <div class="gp-qr-member-name">{{ qr.fullName }}</div>
+                <div class="gp-qr-member-code mono">{{ qr.memberCode }}</div>
+              </div>
+
+              <div class="gp-qr-frame">
+                <img
+                  [src]="resolveQrImageSrc(qr.qrImageBase64)"
+                  [alt]="qr.memberCode + ' QR'"
+                  class="gp-qr-img"
+                />
+              </div>
+
+              <div class="gp-qr-payload mono">{{ qr.qrPayload }}</div>
+            </ng-container>
+          </div>
+          <div class="gp-modal-footer" style="justify-content:center;gap:10px;">
+            <button
+              type="button"
+              class="btn btn-primary"
+              [disabled]="qrLoading() || !activeMemberQr()"
+              (click)="downloadQrPng()"
+            >
+              {{ 'member.downloadQrPngBtn' | t }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              [disabled]="qrLoading() || !activeMemberQr()"
+              (click)="regenerateMemberQr()"
+            >
+              {{ (qrRegenerating() ? 'member.regeneratingQrBtn' : 'member.regenerateQrBtn') | t }}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   `,
   styles: [`
@@ -314,6 +371,47 @@ import { finalize } from 'rxjs';
       color: var(--gp-text);
       cursor: pointer;
     }
+    .gp-qr-modal-body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 12px;
+    }
+    .gp-qr-member-name {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--gp-heading);
+    }
+    .gp-qr-member-code {
+      font-size: 0.85rem;
+      color: var(--gp-muted);
+      margin-top: 2px;
+    }
+    .gp-qr-frame {
+      padding: 12px;
+      background: #ffffff;
+      border: 1px solid var(--gp-border);
+      border-radius: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .gp-qr-img {
+      width: 240px;
+      height: 240px;
+      object-fit: contain;
+      display: block;
+    }
+    .gp-qr-payload {
+      font-size: 0.78rem;
+      color: var(--gp-muted);
+      background: var(--gp-surface-2, rgba(148, 163, 184, 0.12));
+      padding: 6px 10px;
+      border-radius: 8px;
+      word-break: break-all;
+      max-width: 100%;
+    }
     @media (max-width: 640px) {
       .gp-modal-form-grid { grid-template-columns: 1fr; }
       .gp-col-span-2 { grid-column: span 1; }
@@ -325,6 +423,7 @@ export class MemberManagementComponent implements OnInit {
   readonly auth = inject(AuthService);
   readonly i18n = inject(I18nService);
   private readonly toast = inject(ToastService);
+  private readonly platformId = inject(PLATFORM_ID);
 
   members = signal<MemberDto[]>([]);
   activePackages = signal<PackageDto[]>([]);
@@ -346,6 +445,11 @@ export class MemberManagementComponent implements OnInit {
   assignModalOpen = signal(false);
   statusModalOpen = signal(false);
   selectedMember = signal<MemberDto | null>(null);
+
+  qrModalOpen = signal(false);
+  qrLoading = signal(false);
+  qrRegenerating = signal(false);
+  activeMemberQr = signal<MemberQrDto | null>(null);
 
   memberForm: {
     fullName: string;
@@ -521,10 +625,13 @@ export class MemberManagementComponent implements OnInit {
         })
         .pipe(finalize(() => this.submitting.set(false)))
         .subscribe({
-          next: () => {
+          next: (created) => {
             this.formModalOpen.set(false);
             this.toast.success(this.i18n.t('member.toastCreated'));
             this.loadMembers();
+            if (created?.id) {
+              this.openQrModal(created);
+            }
           },
           error: (err) => this.toast.error(this.i18n.t('member.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
         });
@@ -592,5 +699,98 @@ export class MemberManagementComponent implements OnInit {
     if (s === 'ACTIVE') return 'gp-badge-success';
     if (s === 'INACTIVE') return 'gp-badge-neutral';
     return 'gp-badge-danger';
+  }
+
+  openQrModal(m: MemberDto): void {
+    this.qrModalOpen.set(true);
+    this.qrLoading.set(true);
+    this.qrRegenerating.set(false);
+    this.activeMemberQr.set(null);
+
+    const req$ = m.checkinToken
+      ? this.gymApi.getMemberQr(m.id)
+      : this.gymApi.generateMemberQr(m.id);
+
+    req$
+      .pipe(finalize(() => this.qrLoading.set(false)))
+      .subscribe({
+        next: (qr) => {
+          this.activeMemberQr.set(qr);
+          this.syncMemberQrInList(qr);
+        },
+        error: (err) => {
+          this.qrModalOpen.set(false);
+          this.toast.error(
+            this.i18n.t('member.toastQrError'),
+            err?.error?.message || this.i18n.t('notification.actionFailed')
+          );
+        }
+      });
+  }
+
+  closeQrModal(): void {
+    if (this.qrLoading()) return;
+    this.qrModalOpen.set(false);
+    this.activeMemberQr.set(null);
+  }
+
+  regenerateMemberQr(): void {
+    const current = this.activeMemberQr();
+    if (!current || this.qrLoading()) return;
+
+    this.qrLoading.set(true);
+    this.qrRegenerating.set(true);
+    this.gymApi
+      .generateMemberQr(current.memberId)
+      .pipe(
+        finalize(() => {
+          this.qrLoading.set(false);
+          this.qrRegenerating.set(false);
+        })
+      )
+      .subscribe({
+        next: (qr) => {
+          this.activeMemberQr.set(qr);
+          this.syncMemberQrInList(qr);
+          this.toast.success(this.i18n.t('member.toastQrGenerated'), `${qr.fullName} (${qr.memberCode})`);
+        },
+        error: (err) => {
+          this.toast.error(
+            this.i18n.t('member.toastQrError'),
+            err?.error?.message || this.i18n.t('notification.actionFailed')
+          );
+        }
+      });
+  }
+
+  resolveQrImageSrc(base64OrDataUri: string): string {
+    if (!base64OrDataUri) return '';
+    return base64OrDataUri.startsWith('data:image')
+      ? base64OrDataUri
+      : `data:image/png;base64,${base64OrDataUri}`;
+  }
+
+  downloadQrPng(): void {
+    const qr = this.activeMemberQr();
+    if (!qr || !isPlatformBrowser(this.platformId)) return;
+
+    const dataUrl = this.resolveQrImageSrc(qr.qrImageBase64);
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    const safeCode = (qr.memberCode || `member-${qr.memberId}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+    link.download = `GymPro-QR-${safeCode}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  private syncMemberQrInList(qr: MemberQrDto): void {
+    this.members.update((list) =>
+      list.map((item) =>
+        item.id === qr.memberId
+          ? { ...item, checkinToken: qr.checkinToken, qrPayload: qr.qrPayload }
+          : item
+      )
+    );
   }
 }

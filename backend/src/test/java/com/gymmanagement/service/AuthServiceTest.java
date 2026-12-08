@@ -20,7 +20,6 @@ import com.gymmanagement.repository.UserRepository;
 import com.gymmanagement.security.CustomUserDetails;
 import com.gymmanagement.security.JwtProperties;
 import com.gymmanagement.security.JwtTokenProvider;
-import com.gymmanagement.security.SecurityUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

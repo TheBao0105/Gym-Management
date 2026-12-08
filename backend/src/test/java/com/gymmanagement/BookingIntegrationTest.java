@@ -58,7 +58,6 @@ class BookingIntegrationTest {
     private String employeeToken;
     private String member1Token;
     private String member2Token;
-    private Long member1Id;
     private Long scheduleId;
 
     @BeforeEach
@@ -68,8 +67,7 @@ class BookingIntegrationTest {
         User u2 = saveUser("mem2.bk.test@apex.gym", "0900000803", Role.MEMBER);
 
         Member m1 = saveMember(u1, "APX-BK-01", "tok-bk-1");
-        Member m2 = saveMember(u2, "APX-BK-02", "tok-bk-2");
-        member1Id = m1.getId();
+        saveMember(u2, "APX-BK-02", "tok-bk-2");
 
         GymPackage pkg = new GymPackage();
         pkg.setCode("BK-PKG-01");

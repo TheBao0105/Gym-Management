@@ -164,7 +164,8 @@ import { finalize } from 'rxjs';
             <button type="button" class="gp-modal-close" (click)="closeModal()">✕</button>
           </div>
           <form (ngSubmit)="savePackage()">
-            <div class="gp-modal-body gp-modal-form-grid">
+            <div class="gp-modal-body">
+              <div class="gp-modal-form-grid">
               <div class="gp-field" *ngIf="!editingPkg()">
                 <label class="gp-label">{{ 'package.codeLabel' | t }}</label>
                 <input type="text" class="gp-input mono" [(ngModel)]="form.code" name="code" placeholder="PKG-GOLD-03" required />
@@ -234,6 +235,7 @@ import { finalize } from 'rxjs';
                   <input type="checkbox" [(ngModel)]="form.popular" name="popular" />
                   <span>{{ 'package.popularCheck' | t }}</span>
                 </label>
+              </div>
               </div>
             </div>
             <div class="gp-modal-footer">

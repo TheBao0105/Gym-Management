@@ -193,6 +193,14 @@ public class PaymentWebhookService {
 
         // 7. Chuẩn hóa thứ tự khóa chống Deadlock: khóa Membership trước, khóa Payment sau
         Optional<Long> targetMembershipId = paymentRepository.findMembershipIdByPaymentCode(paymentCode);
+        if (targetMembershipId.isEmpty() && paymentCode.length() > 15 && paymentCode.startsWith("GYM")) {
+            String trimmed15Code = paymentCode.substring(0, 15);
+            Optional<Long> fallbackMembershipId = paymentRepository.findMembershipIdByPaymentCode(trimmed15Code);
+            if (fallbackMembershipId.isPresent()) {
+                paymentCode = trimmed15Code;
+                targetMembershipId = fallbackMembershipId;
+            }
+        }
         if (targetMembershipId.isEmpty()) {
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.PAYMENT_NOT_FOUND,
                     "Anomaly: payment code not found in database: " + paymentCode, null);
@@ -243,10 +251,13 @@ public class PaymentWebhookService {
         }
 
         // 8. Đối chiếu số tài khoản MB Bank nhận tiền (che số tài khoản trong log)
-        String expectedAccountNo = resolveExpectedAccountNo(lockedPayment);
+        String expectedAccountNo = normalizeAccountForCompare(resolveExpectedAccountNo(lockedPayment));
+        String incomingAccountNo = normalizeAccountForCompare(payload.accountNumber());
+        String incomingSubAccount = normalizeAccountForCompare(payload.subAccount());
         if (StringUtils.hasText(expectedAccountNo)
-                && StringUtils.hasText(payload.accountNumber())
-                && !expectedAccountNo.trim().equals(payload.accountNumber().trim())) {
+                && StringUtils.hasText(incomingAccountNo)
+                && !expectedAccountNo.equals(incomingAccountNo)
+                && (!StringUtils.hasText(incomingSubAccount) || !expectedAccountNo.equals(incomingSubAccount))) {
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.ACCOUNT_MISMATCH,
                     "Account mismatch: expected " + maskAccount(expectedAccountNo) + ", got " + maskAccount(payload.accountNumber()),
                     lockedPayment);
@@ -373,6 +384,109 @@ public class PaymentWebhookService {
     }
 
     /**
+     * Xác nhận giao dịch thành công từ đối soát chủ động SePay API v2 (hỗ trợ chạy trực tiếp trên localhost không cần ngrok).
+     * Khóa theo đúng thứ tự Membership -> Payment để chống xử lý trùng lặp và chống deadlock.
+     */
+    @Transactional
+    public boolean confirmPaymentFromSepayApi(
+            Long paymentId,
+            String txId,
+            String accountNumber,
+            String va,
+            long amountInVnd,
+            String referenceNumber,
+            String rawItemJson
+    ) {
+        if (paymentId == null || !StringUtils.hasText(txId)) {
+            return false;
+        }
+
+        Optional<Long> targetMembershipId = paymentRepository.findMembershipIdById(paymentId);
+        if (targetMembershipId.isEmpty()) {
+            return false;
+        }
+
+        Membership lockedMembership = membershipService.lockMembership(targetMembershipId.get()).orElse(null);
+        Optional<Payment> lockedOpt = paymentRepository.findByIdForUpdate(paymentId);
+        if (lockedOpt.isEmpty()) {
+            return false;
+        }
+
+        Payment lockedPayment = lockedOpt.get();
+        if (lockedMembership == null) {
+            lockedMembership = lockedPayment.getMembership();
+        }
+
+        if (lockedPayment.getStatus() == PaymentStatus.SUCCESS) {
+            return true;
+        }
+        if (lockedPayment.getStatus() != PaymentStatus.PENDING) {
+            return false;
+        }
+
+        Optional<Payment> concurrentTxOwner = findExistingByTransactionId(txId);
+        if (concurrentTxOwner.isPresent() && !concurrentTxOwner.get().getId().equals(lockedPayment.getId())) {
+            return false;
+        }
+
+        String expectedAccountNo = normalizeAccountForCompare(resolveExpectedAccountNo(lockedPayment));
+        String incomingAccountNo = normalizeAccountForCompare(accountNumber);
+        String incomingVa = normalizeAccountForCompare(va);
+        if (StringUtils.hasText(expectedAccountNo)
+                && (StringUtils.hasText(incomingAccountNo) || StringUtils.hasText(incomingVa))) {
+            boolean matchAcc = StringUtils.hasText(incomingAccountNo) && expectedAccountNo.equals(incomingAccountNo);
+            boolean matchVa = StringUtils.hasText(incomingVa) && expectedAccountNo.equals(incomingVa);
+            if (!matchAcc && !matchVa) {
+                return false;
+            }
+        }
+
+        if (amountInVnd < lockedPayment.getAmount()) {
+            return false;
+        }
+
+        if (lockedMembership != null
+                && lockedMembership.getStatus() != null
+                && lockedMembership.getStatus() != MembershipStatus.PENDING) {
+            return false;
+        }
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        lockedPayment.setStatus(PaymentStatus.SUCCESS);
+        lockedPayment.setPaidAt(now);
+        lockedPayment.setProvider(PROVIDER_SEPAY);
+        lockedPayment.setProviderTransactionId(txId);
+        lockedPayment.setBankReferenceCode(referenceNumber);
+        lockedPayment.setReceivedAmount(amountInVnd);
+        lockedPayment.setFailureReason(null);
+        paymentRepository.save(lockedPayment);
+
+        Long membershipIdToActivate = lockedMembership != null
+                ? lockedMembership.getId()
+                : lockedPayment.getMembership().getId();
+        membershipService.activateMembership(membershipIdToActivate);
+
+        saveLog(txId, rawItemJson, "SEPAY_API_V2", clock.instant().getEpochSecond(), true,
+                WebhookResult.PROCESSED,
+                "Payment confirmed via SePay API v2 active check and membership activated", lockedPayment);
+        log.info("Confirmed payment via SePay API v2 txId={} for paymentCode={}", txId, lockedPayment.getPaymentCode());
+        return true;
+    }
+
+    public boolean isTransactionIdAlreadyUsedOnOtherPayment(String txId, Long currentPaymentId) {
+        if (!StringUtils.hasText(txId)) {
+            return false;
+        }
+        return findExistingByTransactionId(txId)
+                .map(p -> !p.getId().equals(currentPaymentId))
+                .orElse(false);
+    }
+
+    public String resolveExpectedAccountForPayment(Payment payment) {
+        return normalizeAccountForCompare(resolveExpectedAccountNo(payment));
+    }
+
+    /**
      * Tiện ích tính chữ ký chuẩn SePay HMAC-SHA256: "sha256=" + hex(HMAC_SHA256(timestamp + "." + rawBody, secret)).
      */
     public static String computeSepaySignature(String secret, long timestampSeconds, String rawBody) {
@@ -396,8 +510,26 @@ public class PaymentWebhookService {
             String authorizationHeader
     ) {
         String configuredHmacSecret = sepayProperties != null ? sepayProperties.webhookSecret() : null;
+        String configuredApiKey = sepayProperties != null ? sepayProperties.webhookApiKey() : null;
+        boolean hasHmacSecret = isConfiguredSecret(configuredHmacSecret);
+        boolean hasApiKey = isConfiguredSecret(configuredApiKey);
 
-        if (isConfiguredSecret(configuredHmacSecret)) {
+        // Nếu SePay gửi Authorization: Apikey <key> (không có X-SePay-Signature), cho phép xác thực bằng SEPAY_WEBHOOK_API_KEY
+        // (hoặc fallback sang SEPAY_WEBHOOK_SECRET nếu người dùng điền API key vào biến SEPAY_WEBHOOK_SECRET)
+        if (!StringUtils.hasText(signatureHeader) && StringUtils.hasText(authorizationHeader)) {
+            if (hasApiKey && isLegacyApiKeyValid(configuredApiKey, authorizationHeader)) {
+                return new AuthVerification(true, false, WebhookResult.PROCESSED, "SePay Apikey verified", null);
+            }
+            if (!hasApiKey && hasHmacSecret && isLegacyApiKeyValid(configuredHmacSecret, authorizationHeader)) {
+                return new AuthVerification(true, false, WebhookResult.PROCESSED, "SePay Apikey verified (secret fallback)", null);
+            }
+        }
+
+        String effectiveHmacSecret = hasHmacSecret
+                ? configuredHmacSecret
+                : (StringUtils.hasText(signatureHeader) && hasApiKey ? configuredApiKey : null);
+
+        if (isConfiguredSecret(effectiveHmacSecret)) {
             if (!StringUtils.hasText(signatureHeader) || !StringUtils.hasText(timestampHeader) || parsedTimestamp == null) {
                 return new AuthVerification(false, false, WebhookResult.UNAUTHORIZED,
                         "Missing X-SePay-Signature or X-SePay-Timestamp header",
@@ -413,7 +545,7 @@ public class PaymentWebhookService {
 
             // BƯỚC 1: Luôn kiểm tra chữ ký mật mã HMAC-SHA256 TRƯỚC TIÊN để loại bỏ mọi webhook giả mạo
             String normalizedProvided = SIGNATURE_PREFIX + trimmedSig.substring(SIGNATURE_PREFIX.length()).trim().toLowerCase();
-            String expected = computeSepaySignature(configuredHmacSecret, parsedTimestamp, rawBody);
+            String expected = computeSepaySignature(effectiveHmacSecret, parsedTimestamp, rawBody);
 
             boolean validSignature = MessageDigest.isEqual(
                     expected.getBytes(StandardCharsets.UTF_8),
@@ -456,8 +588,7 @@ public class PaymentWebhookService {
         }
 
         // Fallback cho môi trường cấu hình xác thực SePay API Key (Header Authorization: Apikey <key>)
-        String configuredApiKey = sepayProperties != null ? sepayProperties.webhookApiKey() : null;
-        if (isConfiguredSecret(configuredApiKey) && isLegacyApiKeyValid(configuredApiKey, authorizationHeader)) {
+        if (hasApiKey && isLegacyApiKeyValid(configuredApiKey, authorizationHeader)) {
             return new AuthVerification(true, false, WebhookResult.PROCESSED, "SePay Apikey verified", null);
         }
 
@@ -475,23 +606,39 @@ public class PaymentWebhookService {
     }
 
     private boolean isLegacyApiKeyValid(String configuredKey, String authorizationHeader) {
-        if (!StringUtils.hasText(authorizationHeader)) {
+        if (!StringUtils.hasText(authorizationHeader) || !StringUtils.hasText(configuredKey)) {
             return false;
         }
-        String trimmed = authorizationHeader.trim();
-        String providedKey = null;
-        if (trimmed.regionMatches(true, 0, "Apikey ", 0, 7)) {
-            providedKey = trimmed.substring(7).trim();
-        } else if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            providedKey = trimmed.substring(7).trim();
-        }
-        if (!StringUtils.hasText(providedKey)) {
+        String normalizedExpected = extractRawApiKey(configuredKey);
+        String providedKey = extractRawApiKey(authorizationHeader);
+        if (!StringUtils.hasText(normalizedExpected) || !StringUtils.hasText(providedKey)) {
             return false;
         }
         return MessageDigest.isEqual(
-                configuredKey.trim().getBytes(StandardCharsets.UTF_8),
+                normalizedExpected.getBytes(StandardCharsets.UTF_8),
                 providedKey.getBytes(StandardCharsets.UTF_8)
         );
+    }
+
+    private static String extractRawApiKey(String raw) {
+        String trimmed = raw.trim();
+        if (trimmed.regionMatches(true, 0, "Apikey ", 0, 7)) {
+            return trimmed.substring(7).trim();
+        }
+        if (trimmed.regionMatches(true, 0, "Api-Key ", 0, 8)) {
+            return trimmed.substring(8).trim();
+        }
+        if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return trimmed.substring(7).trim();
+        }
+        return trimmed;
+    }
+
+    private static String normalizeAccountForCompare(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        return raw.trim().replaceAll("[\\s-]+", "");
     }
 
     private Optional<Payment> findExistingByTransactionId(String txId) {
@@ -503,13 +650,13 @@ public class PaymentWebhookService {
     }
 
     private String resolveExpectedAccountNo(Payment lockedPayment) {
-        if (mbBankProperties != null && StringUtils.hasText(mbBankProperties.accountNumber())) {
+        if (mbBankProperties != null && isConfiguredSecret(mbBankProperties.accountNumber())) {
             return mbBankProperties.accountNumber().trim();
         }
         if (StringUtils.hasText(lockedPayment.getBankAccountNo())) {
             return lockedPayment.getBankAccountNo().trim();
         }
-        if (vietQrProperties != null && StringUtils.hasText(vietQrProperties.accountNo())) {
+        if (vietQrProperties != null && isConfiguredSecret(vietQrProperties.accountNo())) {
             return vietQrProperties.accountNo().trim();
         }
         return null;

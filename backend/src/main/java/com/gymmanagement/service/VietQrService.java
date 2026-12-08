@@ -12,14 +12,16 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Dịch vụ tạo Dynamic QR chuẩn SePay VietQR cho tài khoản MB Bank.
- * Endpoint chính thức: https://vietqr.app/img?acc={acc}&bank={bank}&amount={amount}&des={des}
+ * Endpoint chính thức:
+ * https://vietqr.app/img?acc={acc}&bank={bank}&amount={amount}&des={des}
  */
 @Service
 public class VietQrService {
 
     public static final String MB_BANK_BIN = "970422";
-    private static final String DEFAULT_SEPAY_QR_BASE = "https://vietqr.app/img";
+    private static final String DEFAULT_VIETQR_IO_BASE = "https://img.vietqr.io/image";
     private static final String DEFAULT_MB_BANK_CODE = "MBBank";
+    private static final String DEFAULT_QR_TEMPLATE = "compact";
     private static final int DEFAULT_EXPIRES_MINUTES = 15;
 
     private final MbBankProperties mbBankProperties;
@@ -33,6 +35,22 @@ public class VietQrService {
 
     public VietQrService(MbBankProperties mbBankProperties) {
         this(mbBankProperties, null);
+    }
+
+    public String getConfiguredBankBin() {
+        if (vietQrProperties != null && isConfiguredValue(vietQrProperties.bankBin())) {
+            String bin = vietQrProperties.bankBin().trim();
+            if (bin.matches("^\\d{6}$")) {
+                return bin;
+            }
+        }
+        if (mbBankProperties != null && isConfiguredValue(mbBankProperties.bankCode())) {
+            String code = mbBankProperties.bankCode().trim();
+            if (code.matches("^\\d{6}$")) {
+                return code;
+            }
+        }
+        return MB_BANK_BIN;
     }
 
     public String getConfiguredBankCode() {
@@ -69,6 +87,16 @@ public class VietQrService {
         return null;
     }
 
+    public String getConfiguredTemplate() {
+        if (mbBankProperties != null && isConfiguredValue(mbBankProperties.qrTemplate())) {
+            return mbBankProperties.qrTemplate().trim();
+        }
+        if (vietQrProperties != null && isConfiguredValue(vietQrProperties.template())) {
+            return vietQrProperties.template().trim();
+        }
+        return null;
+    }
+
     public int getExpiresMinutes() {
         if (mbBankProperties != null && mbBankProperties.expiresMinutes() > 0) {
             return mbBankProperties.expiresMinutes();
@@ -88,17 +116,37 @@ public class VietQrService {
         }
 
         String accountNo = getConfiguredAccountNo();
-        String bankCode = getConfiguredBankCode();
+        String accountName = getConfiguredAccountName();
         String baseUrl = (mbBankProperties != null && StringUtils.hasText(mbBankProperties.qrBaseUrl()))
-                ? mbBankProperties.qrBaseUrl().trim()
-                : DEFAULT_SEPAY_QR_BASE;
-        String template = (mbBankProperties != null && StringUtils.hasText(mbBankProperties.qrTemplate()))
-                ? mbBankProperties.qrTemplate().trim()
-                : null;
+                ? mbBankProperties.qrBaseUrl().trim().replaceAll("/+$", "")
+                : DEFAULT_VIETQR_IO_BASE;
+        String template = getConfiguredTemplate();
+        String cleanTransferContent = transferContent.trim();
 
+        // Chuẩn VietQR Napas chính thức: https://img.vietqr.io/image/{BIN}-{ACCOUNT_NO}-{TEMPLATE}.png?amount=...&addInfo=...&accountName=...
+        if (baseUrl.contains("img.vietqr.io")) {
+            String bankBin = getConfiguredBankBin();
+            String effectiveTemplate = StringUtils.hasText(template) ? template : DEFAULT_QR_TEMPLATE;
+            String encodedAddInfo = UriUtils.encodeQueryParam(cleanTransferContent, StandardCharsets.UTF_8);
+
+            String imageBase = baseUrl.endsWith("/image") ? baseUrl : baseUrl + "/image";
+            StringBuilder url = new StringBuilder(imageBase)
+                    .append('/')
+                    .append(UriUtils.encodePathSegment(bankBin + "-" + accountNo + "-" + effectiveTemplate + ".png", StandardCharsets.UTF_8))
+                    .append("?amount=").append(amount)
+                    .append("&addInfo=").append(encodedAddInfo);
+
+            if (StringUtils.hasText(accountName)) {
+                url.append("&accountName=").append(UriUtils.encodeQueryParam(accountName, StandardCharsets.UTF_8));
+            }
+            return url.toString();
+        }
+
+        // Hỗ trợ chuẩn SePay QR (https://qr.sepay.vn/img hoặc https://vietqr.app/img)
+        String bankCode = getConfiguredBankCode();
         String encodedAcc = UriUtils.encodeQueryParam(accountNo, StandardCharsets.UTF_8);
         String encodedBank = UriUtils.encodeQueryParam(bankCode, StandardCharsets.UTF_8);
-        String encodedDes = UriUtils.encodeQueryParam(transferContent.trim(), StandardCharsets.UTF_8);
+        String encodedDes = UriUtils.encodeQueryParam(cleanTransferContent, StandardCharsets.UTF_8);
 
         StringBuilder url = new StringBuilder(baseUrl)
                 .append("?acc=").append(encodedAcc)
@@ -108,6 +156,9 @@ public class VietQrService {
 
         if (StringUtils.hasText(template)) {
             url.append("&template=").append(UriUtils.encodeQueryParam(template, StandardCharsets.UTF_8));
+        }
+        if (baseUrl.contains("qr.sepay.vn") && StringUtils.hasText(accountName)) {
+            url.append("&accountName=").append(UriUtils.encodeQueryParam(accountName, StandardCharsets.UTF_8));
         }
 
         return url.toString();

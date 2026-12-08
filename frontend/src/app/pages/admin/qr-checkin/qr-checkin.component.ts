@@ -22,6 +22,7 @@ import {
   CheckInStatus
 } from '../../../core/models/api.models';
 import { finalize } from 'rxjs';
+import jsQR from 'jsqr';
 
 export interface DetectedBarcodeItem {
   rawValue?: string;
@@ -61,15 +62,32 @@ export interface CameraDeviceOption {
                 {{ 'checkin.scannerCardSub' | t }}
               </p>
             </div>
-            <button
-              type="button"
-              class="btn btn-sm"
-              [ngClass]="cameraActive() ? 'btn-danger' : 'btn-primary'"
-              [disabled]="startingCamera()"
-              (click)="toggleCamera()"
-            >
-              {{ (startingCamera() ? 'checkin.openingCamera' : (cameraActive() ? 'checkin.stopCameraBtn' : 'checkin.startCameraBtn')) | t }}
-            </button>
+            <div class="gp-scanner-actions">
+              <input
+                #qrImageInput
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/*"
+                style="display:none;"
+                (change)="onQrImageSelected($event)"
+              />
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                [disabled]="decodingImage() || scanning()"
+                (click)="qrImageInput.click()"
+              >
+                {{ (decodingImage() ? 'checkin.scanningImageBtn' : 'checkin.scanFromImageBtn') | t }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                [ngClass]="cameraActive() ? 'btn-danger' : 'btn-primary'"
+                [disabled]="startingCamera()"
+                (click)="toggleCamera()"
+              >
+                {{ (startingCamera() ? 'checkin.openingCamera' : (cameraActive() ? 'checkin.stopCameraBtn' : 'checkin.startCameraBtn')) | t }}
+              </button>
+            </div>
           </div>
 
           <!-- Browser Unsupported Notice -->
@@ -298,6 +316,13 @@ export interface CameraDeviceOption {
       justify-content: space-between;
       align-items: flex-start;
       gap: 12px;
+      flex-wrap: wrap;
+    }
+    .gp-scanner-actions {
+      display: inline-flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
     }
     .gp-camera-box {
       margin-top: 14px;
@@ -412,6 +437,7 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
   scanCode = '';
   scanMethod: CheckInMethod = 'QR';
   scanning = signal(false);
+  decodingImage = signal(false);
   lastResult = signal<CheckInDto | null>(null);
   scanErrorBanner = signal<string | null>(null);
 
@@ -432,7 +458,8 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
   selectedDeviceId = '';
 
   private mediaStream: MediaStream | null = null;
-  private detector: NativeBarcodeDetector | null = null;
+  private scanCanvas: HTMLCanvasElement | null = null;
+  private scanCanvasCtx: CanvasRenderingContext2D | null = null;
   private detectTimer: ReturnType<typeof setInterval> | null = null;
   private detectingFrame = false;
   private lastDetectedValue = '';
@@ -485,16 +512,8 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (!this.isBarcodeDetectorSupported()) {
-      this.cameraUnsupportedKey.set('checkin.unsupportedBarcode');
-      return;
-    }
-
     this.startingCamera.set(true);
     try {
-      const DetectorCtor = (globalThis as unknown as { BarcodeDetector: BarcodeDetectorConstructor }).BarcodeDetector;
-      this.detector = new DetectorCtor({ formats: ['qr_code'] });
-
       const videoConstraints: MediaTrackConstraints = this.selectedDeviceId
         ? { deviceId: { exact: this.selectedDeviceId } }
         : { facingMode: { ideal: this.facingMode() } };
@@ -506,6 +525,7 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
 
       this.stopStreamTracks();
       this.mediaStream = stream;
+      this.ensureScanCanvas();
       this.cameraActive.set(true);
 
       await this.refreshCameraDevices();
@@ -581,6 +601,81 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
     this.executeScan(code, effectiveMethod);
   }
 
+  onQrImageSelected(event: Event): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    const input = event.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (input) {
+      input.value = '';
+    }
+    if (!file) return;
+
+    this.decodingImage.set(true);
+    this.scanErrorBanner.set(null);
+
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      try {
+        const decoded = this.decodeQrFromImageElement(img);
+        if (decoded) {
+          this.executeScan(decoded, 'QR');
+        } else {
+          const msg = this.i18n.t('checkin.errNoQrInImage');
+          this.lastResult.set(null);
+          this.scanErrorBanner.set(msg);
+          this.toast.error(this.i18n.t('checkin.toastScanError'), msg);
+        }
+      } finally {
+        this.decodingImage.set(false);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      this.decodingImage.set(false);
+      const msg = this.i18n.t('checkin.errNoQrInImage');
+      this.lastResult.set(null);
+      this.scanErrorBanner.set(msg);
+      this.toast.error(this.i18n.t('checkin.toastScanError'), msg);
+    };
+    img.src = objectUrl;
+  }
+
+  private decodeQrFromImageElement(img: HTMLImageElement): string | null {
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (srcW <= 0 || srcH <= 0) return null;
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+
+    for (const maxDim of [900, 480]) {
+      const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+      const drawW = Math.max(1, Math.round(srcW * scale));
+      const drawH = Math.max(1, Math.round(srcH * scale));
+      const pad = 20;
+      const canvasW = drawW + pad * 2;
+      const canvasH = drawH + pad * 2;
+
+      canvas.width = canvasW;
+      canvas.height = canvasH;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      ctx.drawImage(img, pad, pad, drawW, drawH);
+
+      const imageData = ctx.getImageData(0, 0, canvasW, canvasH);
+      const qrResult = jsQR(imageData.data, canvasW, canvasH, {
+        inversionAttempts: 'attemptBoth'
+      });
+      if (qrResult?.data?.trim()) {
+        return qrResult.data.trim();
+      }
+    }
+    return null;
+  }
+
   private executeScan(code: string, method: CheckInMethod): void {
     this.scanning.set(true);
     this.scanErrorBanner.set(null);
@@ -635,31 +730,62 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
     }, 0);
   }
 
+  private ensureScanCanvas(): void {
+    if (!isPlatformBrowser(this.platformId) || typeof document === 'undefined') {
+      return;
+    }
+    if (!this.scanCanvas) {
+      this.scanCanvas = document.createElement('canvas');
+      this.scanCanvasCtx = this.scanCanvas.getContext('2d', { willReadFrequently: true });
+    }
+  }
+
   private startDetectionLoop(): void {
     if (this.detectTimer) {
       clearInterval(this.detectTimer);
     }
-    this.detectTimer = setInterval(async () => {
-      if (!this.cameraActive() || !this.detector || this.detectingFrame || this.scanning()) {
+    this.detectTimer = setInterval(() => {
+      if (!this.cameraActive() || this.detectingFrame || this.scanning()) {
         return;
       }
       const videoEl = this.cameraVideoRef?.nativeElement;
-      if (!videoEl || videoEl.readyState < 2) {
+      if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
         return;
       }
+      this.ensureScanCanvas();
+      if (!this.scanCanvas || !this.scanCanvasCtx) {
+        return;
+      }
+
       this.detectingFrame = true;
       try {
-        const barcodes = await this.detector.detect(videoEl);
-        const found = barcodes?.find((b) => !!b.rawValue?.trim());
-        if (found?.rawValue) {
-          this.handleDetectedQrValue(found.rawValue);
+        const srcW = videoEl.videoWidth;
+        const srcH = videoEl.videoHeight;
+        const maxDim = 640;
+        const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+        const targetW = Math.max(1, Math.round(srcW * scale));
+        const targetH = Math.max(1, Math.round(srcH * scale));
+
+        if (this.scanCanvas.width !== targetW || this.scanCanvas.height !== targetH) {
+          this.scanCanvas.width = targetW;
+          this.scanCanvas.height = targetH;
+        }
+
+        this.scanCanvasCtx.drawImage(videoEl, 0, 0, targetW, targetH);
+        const imageData = this.scanCanvasCtx.getImageData(0, 0, targetW, targetH);
+        const qrResult = jsQR(imageData.data, targetW, targetH, {
+          inversionAttempts: 'attemptBoth'
+        });
+
+        if (qrResult?.data?.trim()) {
+          this.handleDetectedQrValue(qrResult.data);
         }
       } catch {
         // Bỏ qua frame lỗi tạm thời, không ngắt camera
       } finally {
         this.detectingFrame = false;
       }
-    }, 300);
+    }, 220);
   }
 
   private stopStreamTracks(): void {

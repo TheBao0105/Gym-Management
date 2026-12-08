@@ -1,6 +1,7 @@
 package com.gymmanagement.service;
 
 import com.gymmanagement.config.MbBankProperties;
+import com.gymmanagement.config.SepayProperties;
 import com.gymmanagement.config.SepayReconciliationProperties;
 import com.gymmanagement.dto.request.CancelPaymentRequest;
 import com.gymmanagement.dto.request.CreateDirectPaymentRequest;
@@ -308,6 +309,99 @@ class PaymentServiceTest {
         InOrder lockOrder = inOrder(membershipRepository, paymentRepository);
         lockOrder.verify(membershipRepository).findByIdForUpdate(50L);
         lockOrder.verify(paymentRepository).findByIdForUpdate(100L);
+    }
+
+    @Test
+    void getPaymentByIdActivelyPollsSepayApiV2WithFallbackAndConfirmsSuccess() throws Exception {
+        setPrincipal(memberUser);
+
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress(0), 0);
+        java.util.List<String> requestedQueries = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<String> authHeaders = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        server.createContext("/v2/transactions", exchange -> {
+            requestedQueries.add(exchange.getRequestURI().getQuery());
+            authHeaders.add(exchange.getRequestHeaders().getFirst("Authorization"));
+            String query = exchange.getRequestURI().getQuery();
+            String json;
+            if (query != null && query.contains("q=")) {
+                // Giả lập lần 1 tìm theo q không ra do ngân hàng chèn khoảng trắng/gạch ngang vào nội dung CK
+                json = "{\"status\":\"success\",\"data\":[]}";
+            } else {
+                json = """
+                        {
+                          "status": "success",
+                          "data": [
+                            {
+                              "id": "889911",
+                              "account_number": "000000000123",
+                              "va": null,
+                              "transfer_type": "in",
+                              "amount_in": 2400000,
+                              "transaction_content": "MBVCB.12345 GYM-ABC 123456 789 CT tu NGUYEN VAN A",
+                              "reference_number": "FT26342001",
+                              "transaction_date": "2026-12-08 09:20:00"
+                            }
+                          ]
+                        }
+                        """;
+            }
+            byte[] bytes = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (java.io.OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        server.start();
+
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/v2";
+            Payment payment = new Payment();
+            payment.setId(100L);
+            payment.setPaymentCode("GYMABC123456789");
+            payment.setTransferContent("GYMABC123456789");
+            payment.setBankAccountNo(SYNTHETIC_MB_ACC);
+            payment.setAmount(2400000L);
+            payment.setMethod(PaymentMethod.MB_BANK);
+            payment.setStatus(PaymentStatus.PENDING);
+            payment.setMember(pendingMembership.getMember());
+            payment.setMembership(pendingMembership);
+            payment.setGymPackage(pendingMembership.getGymPackage());
+
+            PaymentWebhookService webhookSvc = mock(PaymentWebhookService.class);
+            when(webhookSvc.resolveExpectedAccountForPayment(payment)).thenReturn(SYNTHETIC_MB_ACC);
+            when(webhookSvc.isTransactionIdAlreadyUsedOnOtherPayment("889911", 100L)).thenReturn(false);
+            when(webhookSvc.confirmPaymentFromSepayApi(
+                    eq(100L), eq("889911"), eq(SYNTHETIC_MB_ACC), any(), eq(2400000L), eq("FT26342001"), anyString()
+            )).thenAnswer(inv -> {
+                payment.setStatus(PaymentStatus.SUCCESS);
+                pendingMembership.setStatus(MembershipStatus.ACTIVE);
+                return true;
+            });
+
+            SepayReconciliationService reconSvc = new SepayReconciliationService(
+                    new SepayReconciliationProperties(false, baseUrl, "test-sepay-bearer-token", "", 120),
+                    new SepayProperties("test-key"),
+                    webhookSvc
+            );
+
+            PaymentService svc = new PaymentService(
+                    paymentRepository, membershipRepository, memberRepository, vietQrService, reconSvc, Clock.system(PaymentService.DEFAULT_APP_ZONE)
+            );
+            when(paymentRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(payment));
+
+            PaymentResponse res = svc.getPaymentById(100L);
+
+            assertThat(res.status()).isEqualTo(PaymentStatus.SUCCESS);
+            assertThat(res.membershipStatus()).isEqualTo(MembershipStatus.ACTIVE);
+            assertThat(authHeaders).containsOnly("Bearer test-sepay-bearer-token");
+            assertThat(requestedQueries).hasSize(2);
+            assertThat(requestedQueries.get(0)).contains("q=GYMABC123456789").contains("transfer_type=in");
+            assertThat(requestedQueries.get(1)).contains("per_page=20").contains("transfer_type=in");
+        } finally {
+            server.stop(0);
+        }
     }
 
     private void setPrincipal(User user) {
