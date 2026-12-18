@@ -1,6 +1,6 @@
 package com.gymmanagement.controller;
 
-import com.gymmanagement.dto.request.CancelMembershipRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateMembershipRequest;
 import com.gymmanagement.dto.request.RenewMembershipRequest;
 import com.gymmanagement.dto.response.ApiResponse;
@@ -90,7 +90,7 @@ public class MembershipController {
     @Operation(summary = "Hủy Membership")
     public ResponseEntity<ApiResponse<MembershipResponse>> cancelMembership(
             @PathVariable Long id,
-            @Valid @RequestBody(required = false) CancelMembershipRequest request
+            @Valid @RequestBody(required = false) CancelRequest request
     ) {
         return ResponseEntity.ok(ApiResponse.ok("Hủy Membership thành công", membershipService.cancelMembership(id, request)));
     }

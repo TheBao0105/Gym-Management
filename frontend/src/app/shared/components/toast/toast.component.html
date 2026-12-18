@@ -1,0 +1,19 @@
+<div class="gp-toast-container" *ngIf="toastService.toasts().length > 0">
+  <div
+    *ngFor="let toast of toastService.toasts()"
+    class="gp-toast-item"
+    [ngClass]="'gp-toast-' + toast.type"
+  >
+    <div class="gp-toast-icon">
+      <span *ngIf="toast.type === 'success'">✓</span>
+      <span *ngIf="toast.type === 'error'">✕</span>
+      <span *ngIf="toast.type === 'warning'">!</span>
+      <span *ngIf="toast.type === 'info'">i</span>
+    </div>
+    <div class="gp-toast-content">
+      <div class="gp-toast-title">{{ toast.title }}</div>
+      <div class="gp-toast-message" *ngIf="toast.message">{{ toast.message }}</div>
+    </div>
+    <button class="gp-toast-close" (click)="toastService.remove(toast.id)" [attr.aria-label]="'common.close' | t">✕</button>
+  </div>
+</div>

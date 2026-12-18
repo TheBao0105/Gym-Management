@@ -1,0 +1,121 @@
+<div class="gp-auth-shell">
+  <div class="gp-auth-grid">
+    <!-- Left Brand Panel -->
+    <div class="gp-auth-brand-panel">
+      <div class="gp-brand-top">
+        <span class="gp-brand-logo-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11" />
+          </svg>
+        </span>
+        <span class="gp-brand-title">GymPro</span>
+      </div>
+
+      <div class="gp-brand-copy">
+        <h1>{{ 'auth.brandTitle' | t }}</h1>
+        <p>
+          {{ 'auth.brandSubtitle' | t }}
+        </p>
+      </div>
+
+      <div class="gp-brand-highlights">
+        <div class="gp-highlight-item">
+          <span class="gp-hl-dot">✓</span>
+          <span>{{ 'auth.highlightQr' | t }}</span>
+        </div>
+        <div class="gp-highlight-item">
+          <span class="gp-hl-dot">✓</span>
+          <span>{{ 'auth.highlightPayment' | t }}</span>
+        </div>
+        <div class="gp-highlight-item">
+          <span class="gp-hl-dot">✓</span>
+          <span>{{ 'auth.highlightAi' | t }}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Login Form Card -->
+    <div class="gp-auth-form-panel">
+      <div class="gp-auth-topbar">
+        <div class="gp-mobile-brand">
+          <span class="gp-brand-logo-box small">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11" />
+            </svg>
+          </span>
+          <span>GymPro</span>
+        </div>
+        <app-lang-switcher></app-lang-switcher>
+      </div>
+
+      <div class="gp-form-header">
+        <h2>{{ 'auth.loginTitle' | t }}</h2>
+        <p>{{ 'auth.loginSubtitle' | t }}</p>
+      </div>
+
+      <div class="gp-alert gp-alert-danger" *ngIf="displayError()" style="margin-bottom: 16px;">
+        <span>{{ displayError() }}</span>
+      </div>
+
+      <form (ngSubmit)="onSubmit()" class="gp-auth-form">
+        <div class="gp-field">
+          <label class="gp-label" for="loginEmail">{{ 'auth.emailLabel' | t }}</label>
+          <input
+            id="loginEmail"
+            type="email"
+            class="gp-input"
+            [(ngModel)]="email"
+            name="email"
+            [placeholder]="'auth.emailPlaceholder' | t"
+            autocomplete="email"
+            required
+          />
+        </div>
+
+        <div class="gp-field">
+          <div class="gp-label-row">
+            <label class="gp-label" for="loginPassword">{{ 'auth.passwordLabel' | t }}</label>
+            <button
+              type="button"
+              class="gp-link-btn"
+              (click)="onForgotPassword()"
+            >
+              {{ 'auth.forgotPassword' | t }}
+            </button>
+          </div>
+          <div class="gp-password-wrap">
+            <input
+              id="loginPassword"
+              [type]="showPassword() ? 'text' : 'password'"
+              class="gp-input"
+              [(ngModel)]="password"
+              name="password"
+              placeholder="••••••••"
+              autocomplete="current-password"
+              required
+            />
+            <button
+              type="button"
+              class="gp-eye-btn"
+              (click)="showPassword.set(!showPassword())"
+              [attr.aria-label]="(showPassword() ? 'auth.hidePasswordAria' : 'auth.showPasswordAria') | t"
+            >
+              {{ (showPassword() ? 'auth.hidePassword' : 'auth.showPassword') | t }}
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-lg gp-submit-btn" [disabled]="isSubmitting()">
+          <span class="gp-spinner" *ngIf="isSubmitting()" style="border-top-color:#fff;border-color:rgba(255,255,255,0.3);"></span>
+          <span>{{ (isSubmitting() ? 'auth.signingIn' : 'auth.signIn') | t }}</span>
+        </button>
+      </form>
+
+      <div class="gp-auth-footer">
+        {{ 'auth.noAccount' | t }}
+        <a routerLink="/register" class="gp-footer-link">{{ 'auth.registerNow' | t }}</a>
+      </div>
+    </div>
+  </div>
+  <app-toast></app-toast>
+</div>

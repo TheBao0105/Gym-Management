@@ -1,6 +1,6 @@
 package com.gymmanagement;
 
-import com.gymmanagement.dto.request.CancelBookingRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateBookingRequest;
 import com.gymmanagement.dto.request.UpdateBookingStatusRequest;
 import com.gymmanagement.entity.*;
@@ -159,7 +159,7 @@ class BookingIntegrationTest {
         mockMvc.perform(patch("/bookings/{id}/cancel", bookingId)
                         .header("Authorization", "Bearer " + member1Token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CancelBookingRequest("Đổi lịch"))))
+                        .content(objectMapper.writeValueAsString(new CancelRequest("Đổi lịch"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CANCELLED"));
 

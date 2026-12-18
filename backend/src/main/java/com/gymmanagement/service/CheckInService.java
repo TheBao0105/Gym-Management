@@ -173,7 +173,7 @@ public class CheckInService {
         checkIn.setStatus(CheckInStatus.CHECKED_IN);
         checkIn.setProcessedBy(staff);
 
-        return toResponse(checkInRepository.save(checkIn));
+        return CheckInResponse.from(checkInRepository.save(checkIn));
     }
 
     @Transactional
@@ -186,7 +186,7 @@ public class CheckInService {
 
         checkIn.setCheckOutTime(currentDateTime());
         checkIn.setStatus(CheckInStatus.CHECKED_OUT);
-        return toResponse(checkInRepository.save(checkIn));
+        return CheckInResponse.from(checkInRepository.save(checkIn));
     }
 
     @Transactional(readOnly = true)
@@ -194,6 +194,7 @@ public class CheckInService {
             String keyword,
             Long memberId,
             CheckInStatus status,
+            boolean successfulOnly,
             LocalDateTime fromTime,
             LocalDateTime toTime,
             int page,
@@ -208,12 +209,16 @@ public class CheckInService {
 
         String sortField = ALLOWED_SORT_FIELDS.contains(sortBy) ? sortBy : "checkInTime";
         Sort.Direction direction = "asc".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
-        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100), Sort.by(direction, sortField));
+        Sort sort = Sort.by(direction, sortField);
+        if (!"id".equals(sortField)) {
+            sort = sort.and(Sort.by(direction, "id"));
+        }
+        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100), sort);
 
         String normalizedKeyword = StringUtils.hasText(keyword) ? keyword.trim() : null;
         Page<CheckInResponse> result = checkInRepository
-                .searchCheckIns(normalizedKeyword, effectiveMemberId, status, fromTime, toTime, pageable)
-                .map(this::toResponse);
+                .searchCheckIns(normalizedKeyword, effectiveMemberId, status, successfulOnly, fromTime, toTime, pageable)
+                .map(CheckInResponse::from);
         return PageResponse.from(result);
     }
 
@@ -304,7 +309,7 @@ public class CheckInService {
         denied.setStatus(CheckInStatus.DENIED);
         denied.setDenialReason(reason);
         denied.setProcessedBy(staff);
-        return toResponse(checkInRepository.save(denied));
+        return CheckInResponse.from(checkInRepository.save(denied));
     }
 
     private Member getCurrentMember() {
@@ -321,26 +326,5 @@ public class CheckInService {
             token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         } while (memberRepository.existsByCheckinToken(token));
         return token;
-    }
-
-    private CheckInResponse toResponse(CheckIn c) {
-        Member m = c.getMember();
-        Membership ms = c.getMembership();
-        return new CheckInResponse(
-                c.getId(),
-                m.getId(),
-                m.getMemberCode(),
-                m.getUser().getFullName(),
-                ms != null ? ms.getId() : null,
-                ms != null ? ms.getPackageName() : null,
-                c.getBooking() != null ? c.getBooking().getId() : null,
-                c.getCheckInTime(),
-                c.getCheckOutTime(),
-                c.getMethod().name(),
-                c.getStatus().name(),
-                c.getStatus() != CheckInStatus.DENIED,
-                c.getDenialReason(),
-                c.getCreatedAt()
-        );
     }
 }

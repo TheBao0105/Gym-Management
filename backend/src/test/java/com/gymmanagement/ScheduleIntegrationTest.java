@@ -1,8 +1,7 @@
 package com.gymmanagement;
 
-import com.gymmanagement.dto.request.CancelScheduleRequest;
-import com.gymmanagement.dto.request.CreateScheduleRequest;
-import com.gymmanagement.dto.request.UpdateScheduleRequest;
+import com.gymmanagement.dto.request.CancelRequest;
+import com.gymmanagement.dto.request.ScheduleRequest;
 import com.gymmanagement.entity.Room;
 import com.gymmanagement.entity.Trainer;
 import com.gymmanagement.entity.User;
@@ -73,7 +72,7 @@ class ScheduleIntegrationTest {
         LocalDateTime start = LocalDateTime.now().plusDays(2).withHour(18).withMinute(0).withSecond(0).withNano(0);
         LocalDateTime end = start.plusHours(1);
 
-        CreateScheduleRequest req = new CreateScheduleRequest(
+        ScheduleRequest req = new ScheduleRequest(
                 "HIIT Burn", "HIIT", ScheduleIntensity.HIGH, "Đốt mỡ",
                 room1Id, trainer1Id, start, end, 15
         );
@@ -94,7 +93,7 @@ class ScheduleIntegrationTest {
         mockMvc.perform(post("/schedules")
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CreateScheduleRequest(
+                        .content(objectMapper.writeValueAsString(new ScheduleRequest(
                                 "Trùng phòng", "YOGA", null, null,
                                 room1Id, trainer2Id, start.plusMinutes(30), end.plusMinutes(30), 10
                         ))))
@@ -104,7 +103,7 @@ class ScheduleIntegrationTest {
         mockMvc.perform(post("/schedules")
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CreateScheduleRequest(
+                        .content(objectMapper.writeValueAsString(new ScheduleRequest(
                                 "Trùng HLV", "YOGA", null, null,
                                 room2Id, trainer1Id, start.plusMinutes(15), end.plusMinutes(15), 10
                         ))))
@@ -121,7 +120,7 @@ class ScheduleIntegrationTest {
         mockMvc.perform(put("/schedules/{id}", scheduleId)
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new UpdateScheduleRequest(
+                        .content(objectMapper.writeValueAsString(new ScheduleRequest(
                                 "HIIT Burn Pro", "HIIT", ScheduleIntensity.EXTREME, "Nâng cao",
                                 room1Id, trainer1Id, start, end, 18
                         ))))
@@ -132,7 +131,7 @@ class ScheduleIntegrationTest {
         mockMvc.perform(delete("/schedules/{id}", scheduleId)
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CancelScheduleRequest("Bảo trì điện"))))
+                        .content(objectMapper.writeValueAsString(new CancelRequest("Bảo trì điện"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CANCELLED"));
     }
@@ -140,7 +139,7 @@ class ScheduleIntegrationTest {
     @Test
     void memberForbiddenOnWriteAndUnauthenticated401() throws Exception {
         LocalDateTime start = LocalDateTime.now().plusDays(2);
-        CreateScheduleRequest req = new CreateScheduleRequest(
+        ScheduleRequest req = new ScheduleRequest(
                 "No Auth", "YOGA", null, null, room1Id, trainer1Id, start, start.plusHours(1), 10
         );
         mockMvc.perform(post("/schedules")

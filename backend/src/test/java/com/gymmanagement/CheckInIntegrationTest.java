@@ -11,7 +11,6 @@ import com.gymmanagement.repository.*;
 import com.gymmanagement.security.CustomUserDetails;
 import com.gymmanagement.security.JwtTokenProvider;
 import com.gymmanagement.service.CheckInService;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -28,8 +27,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
+import javax.imageio.ImageIO;
+import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -72,17 +78,19 @@ class CheckInIntegrationTest {
     private String memberToken;
     private String expiredMemberToken;
 
-    @BeforeEach
-    void setUp() {
-        User employee = saveUser("emp.ci.test@apex.gym", "0900001101", Role.EMPLOYEE);
-        User memberUser = saveUser("mem.ci.test@apex.gym", "0900001102", Role.MEMBER);
-        User expiredUser = saveUser("exp.ci.test@apex.gym", "0900001103", Role.MEMBER);
+    private final String fixtureId = java.util.UUID.randomUUID().toString().substring(0, 8);
+    private int phoneSequence = java.util.concurrent.ThreadLocalRandom.current().nextInt(10000000, 99000000);
 
-        Member activeMember = saveMember(memberUser, "APX-CI-01", "ci-token-active");
-        saveMember(expiredUser, "APX-CI-02", "ci-token-expired");
+    private void createMemberFixtures() {
+        User employee = saveUser("emp.ci.test." + fixtureId + "@apex.gym", "09" + phoneSequence++, Role.EMPLOYEE);
+        User memberUser = saveUser("mem.ci.test." + fixtureId + "@apex.gym", "09" + phoneSequence++, Role.MEMBER);
+        User expiredUser = saveUser("exp.ci.test." + fixtureId + "@apex.gym", "09" + phoneSequence++, Role.MEMBER);
+
+        Member activeMember = saveMember(memberUser, "APX-CI-01" + fixtureId, "ci-token-active" + fixtureId);
+        saveMember(expiredUser, "APX-CI-02" + fixtureId, "ci-token-expired" + fixtureId);
 
         GymPackage pkg = new GymPackage();
-        pkg.setCode("CI-PKG-01");
+        pkg.setCode("CI-PKG-01" + fixtureId);
         pkg.setName("CheckIn Pkg");
         pkg.setPrice(new BigDecimal("900000"));
         pkg.setDurationDays(30);
@@ -109,12 +117,14 @@ class CheckInIntegrationTest {
 
     @Test
     void qrCheckInScanDuplicateCheckOutAndRotateFlow() throws Exception {
+        createMemberFixtures();
+
         // 1. Member gets personal QR (JSON + PNG image)
         MvcResult qrRes = mockMvc.perform(get("/checkin/my-qr")
                         .header("Authorization", "Bearer " + memberToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.memberCode").value("APX-CI-01"))
-                .andExpect(jsonPath("$.data.qrPayload").value("GYM_QR:ci-token-active"))
+                .andExpect(jsonPath("$.data.memberCode").value("APX-CI-01" + fixtureId))
+                .andExpect(jsonPath("$.data.qrPayload").value("GYM_QR:ci-token-active" + fixtureId))
                 .andExpect(jsonPath("$.data.qrImageBase64").isNotEmpty())
                 .andReturn();
 
@@ -127,12 +137,15 @@ class CheckInIntegrationTest {
                 .andExpect(content().contentType(MediaType.IMAGE_PNG))
                 .andReturn().getResponse().getContentAsByteArray();
         assertThat(png.length).isGreaterThan(100);
+        var source = new BufferedImageLuminanceSource(ImageIO.read(new ByteArrayInputStream(png)));
+        String scannedPayload = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText();
+        assertThat(scannedPayload).isEqualTo(qrPayload);
 
         // 2. Staff scans QR -> CHECKED_IN
         MvcResult scanRes = mockMvc.perform(post("/checkin/scan")
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CheckInScanRequest(qrPayload, CheckInMethod.QR, null))))
+                        .content(objectMapper.writeValueAsString(new CheckInScanRequest(scannedPayload, CheckInMethod.QR, null))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.allowed").value(true))
                 .andExpect(jsonPath("$.data.status").value("CHECKED_IN"))
@@ -170,7 +183,7 @@ class CheckInIntegrationTest {
         mockMvc.perform(post("/checkin/my-qr/rotate")
                         .header("Authorization", "Bearer " + memberToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.qrPayload").value(org.hamcrest.Matchers.not("GYM_QR:ci-token-active")));
+                .andExpect(jsonPath("$.data.qrPayload").value(org.hamcrest.Matchers.not("GYM_QR:ci-token-active" + fixtureId)));
 
         mockMvc.perform(post("/checkin/scan")
                         .header("Authorization", "Bearer " + employeeToken)
@@ -186,7 +199,51 @@ class CheckInIntegrationTest {
     }
 
     @Test
+    void memberWorkoutHistoryPaginatesSuccessfulVisitsForCurrentMember() throws Exception {
+        createMemberFixtures();
+
+        Member member = memberRepository.findByMemberCodeWithUser("APX-CI-01" + fixtureId).orElseThrow();
+        Member otherMember = memberRepository.findByMemberCodeWithUser("APX-CI-02" + fixtureId).orElseThrow();
+        LocalDateTime firstVisit = LocalDateTime.of(2026, 1, 10, 8, 0);
+        saveHistoryCheckIn(member, CheckInStatus.CHECKED_OUT, firstVisit);
+        saveHistoryCheckIn(member, CheckInStatus.CHECKED_IN, firstVisit.plusDays(1));
+        saveHistoryCheckIn(member, CheckInStatus.DENIED, firstVisit.plusDays(2));
+        saveHistoryCheckIn(otherMember, CheckInStatus.CHECKED_OUT, firstVisit.plusDays(3));
+
+        mockMvc.perform(get("/checkin/history")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .param("memberId", otherMember.getId().toString())
+                        .param("successfulOnly", "true")
+                        .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2))
+                .andExpect(jsonPath("$.data.totalPages").value(2))
+                .andExpect(jsonPath("$.data.content[0].memberCode").value("APX-CI-01" + fixtureId))
+                .andExpect(jsonPath("$.data.content[0].status").value("CHECKED_IN"));
+
+        mockMvc.perform(get("/checkin/history")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .param("successfulOnly", "true")
+                        .param("page", "1")
+                        .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].status").value("CHECKED_OUT"))
+                .andExpect(jsonPath("$.data.content[0].checkOutTime").isNotEmpty());
+
+        mockMvc.perform(get("/checkin/history")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .param("status", "DENIED")
+                        .param("successfulOnly", "true")
+                        .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.content").isEmpty());
+    }
+
+    @Test
     void expiredMemberDeniedAndRoleAccessChecks() throws Exception {
+        createMemberFixtures();
+
         // Expired member gets QR and scans -> DENIED
         mockMvc.perform(get("/checkin/my-qr")
                         .header("Authorization", "Bearer " + expiredMemberToken))
@@ -195,7 +252,7 @@ class CheckInIntegrationTest {
         mockMvc.perform(post("/checkin/scan")
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-expired", CheckInMethod.QR, null))))
+                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-expired" + fixtureId, CheckInMethod.QR, null))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.allowed").value(false))
                 .andExpect(jsonPath("$.data.status").value("DENIED"));
@@ -204,7 +261,7 @@ class CheckInIntegrationTest {
         mockMvc.perform(post("/checkin/scan")
                         .header("Authorization", "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-active", CheckInMethod.QR, null))))
+                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-active" + fixtureId, CheckInMethod.QR, null))))
                 .andExpect(status().isForbidden());
 
         // Unauthenticated -> 401
@@ -214,9 +271,11 @@ class CheckInIntegrationTest {
 
     @Test
     void scanBoundaryStatesLockedUserSuspendedMemberExpiredFutureAndCancelledMembership() throws Exception {
+        createMemberFixtures();
+
         LocalDate today = LocalDate.now(CheckInService.DEFAULT_APP_ZONE);
         GymPackage pkg = packageRepository.findAll().stream()
-                .filter(p -> "CI-PKG-01".equals(p.getCode()))
+                .filter(p -> ("CI-PKG-01" + fixtureId).equals(p.getCode()))
                 .findFirst()
                 .orElseThrow();
 
@@ -228,38 +287,38 @@ class CheckInIntegrationTest {
                 .andExpect(status().isNotFound());
 
         // 2. User không hoạt động (LOCKED) -> DENIED
-        User lockedU = saveUser("locked.u.ci@apex.gym", "0900001104", Role.MEMBER);
+        User lockedU = saveUser("locked.u.ci." + fixtureId + "@apex.gym", "09" + phoneSequence++, Role.MEMBER);
         lockedU.setStatus(UserStatus.LOCKED);
         userRepository.saveAndFlush(lockedU);
-        saveMember(lockedU, "APX-CI-LOCKU", "ci-token-locku");
+        saveMember(lockedU, "APX-CI-LOCKU" + fixtureId, "ci-token-locku" + fixtureId);
 
         mockMvc.perform(post("/checkin/scan")
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-locku", CheckInMethod.QR, null))))
+                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-locku" + fixtureId, CheckInMethod.QR, null))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.allowed").value(false))
                 .andExpect(jsonPath("$.data.status").value("DENIED"))
                 .andExpect(jsonPath("$.data.denialReason").value(org.hamcrest.Matchers.containsString("bị khóa")));
 
         // 3. Member bị khóa (SUSPENDED) -> DENIED
-        User suspU = saveUser("susp.m.ci@apex.gym", "0900001105", Role.MEMBER);
-        Member suspM = saveMember(suspU, "APX-CI-SUSPM", "ci-token-suspm");
+        User suspU = saveUser("susp.m.ci." + fixtureId + "@apex.gym", "09" + phoneSequence++, Role.MEMBER);
+        Member suspM = saveMember(suspU, "APX-CI-SUSPM" + fixtureId, "ci-token-suspm" + fixtureId);
         suspM.setStatus(MemberStatus.SUSPENDED);
         memberRepository.saveAndFlush(suspM);
 
         mockMvc.perform(post("/checkin/scan")
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-suspm", CheckInMethod.QR, null))))
+                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-suspm" + fixtureId, CheckInMethod.QR, null))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.allowed").value(false))
                 .andExpect(jsonPath("$.data.status").value("DENIED"))
                 .andExpect(jsonPath("$.data.denialReason").value(org.hamcrest.Matchers.containsString("SUSPENDED")));
 
         // 4. Membership hết hạn (endDate < today) -> DENIED
-        User expMsU = saveUser("expms.ci@apex.gym", "0900001106", Role.MEMBER);
-        Member expMsM = saveMember(expMsU, "APX-CI-EXPMS", "ci-token-expms");
+        User expMsU = saveUser("expms.ci." + fixtureId + "@apex.gym", "09" + phoneSequence++, Role.MEMBER);
+        Member expMsM = saveMember(expMsU, "APX-CI-EXPMS" + fixtureId, "ci-token-expms" + fixtureId);
         Membership expMs = new Membership();
         expMs.setMember(expMsM);
         expMs.setGymPackage(pkg);
@@ -275,14 +334,14 @@ class CheckInIntegrationTest {
         mockMvc.perform(post("/checkin/scan")
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-expms", CheckInMethod.QR, null))))
+                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-expms" + fixtureId, CheckInMethod.QR, null))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.allowed").value(false))
                 .andExpect(jsonPath("$.data.status").value("DENIED"));
 
         // 5. Membership chưa đến ngày hiệu lực (startDate > today) -> DENIED rõ lý do
-        User futMsU = saveUser("futms.ci@apex.gym", "0900001107", Role.MEMBER);
-        Member futMsM = saveMember(futMsU, "APX-CI-FUTMS", "ci-token-futms");
+        User futMsU = saveUser("futms.ci." + fixtureId + "@apex.gym", "09" + phoneSequence++, Role.MEMBER);
+        Member futMsM = saveMember(futMsU, "APX-CI-FUTMS" + fixtureId, "ci-token-futms" + fixtureId);
         Membership futMs = new Membership();
         futMs.setMember(futMsM);
         futMs.setGymPackage(pkg);
@@ -298,15 +357,15 @@ class CheckInIntegrationTest {
         mockMvc.perform(post("/checkin/scan")
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-futms", CheckInMethod.QR, null))))
+                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-futms" + fixtureId, CheckInMethod.QR, null))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.allowed").value(false))
                 .andExpect(jsonPath("$.data.status").value("DENIED"))
                 .andExpect(jsonPath("$.data.denialReason").value(org.hamcrest.Matchers.containsString("chưa đến ngày bắt đầu hiệu lực")));
 
         // 6. Membership bị hủy (CANCELLED) -> DENIED
-        User canMsU = saveUser("canms.ci@apex.gym", "0900001108", Role.MEMBER);
-        Member canMsM = saveMember(canMsU, "APX-CI-CANMS", "ci-token-canms");
+        User canMsU = saveUser("canms.ci." + fixtureId + "@apex.gym", "09" + phoneSequence++, Role.MEMBER);
+        Member canMsM = saveMember(canMsU, "APX-CI-CANMS" + fixtureId, "ci-token-canms" + fixtureId);
         Membership canMs = new Membership();
         canMs.setMember(canMsM);
         canMs.setGymPackage(pkg);
@@ -322,7 +381,7 @@ class CheckInIntegrationTest {
         mockMvc.perform(post("/checkin/scan")
                         .header("Authorization", "Bearer " + employeeToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-canms", CheckInMethod.QR, null))))
+                        .content(objectMapper.writeValueAsString(new CheckInScanRequest("GYM_QR:ci-token-canms" + fixtureId, CheckInMethod.QR, null))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.allowed").value(false))
                 .andExpect(jsonPath("$.data.status").value("DENIED"));
@@ -345,10 +404,10 @@ class CheckInIntegrationTest {
                 User memU = saveUser("conc.ci.mem." + suffix + "@apex.gym",
                         "095" + String.format("%07d", (int) (Math.abs(System.nanoTime() + 17) % 10_000_000L)), Role.MEMBER);
                 String qrTok = "conc-ci-tok-" + suffix;
-                Member mem = saveMember(memU, "APX-CIC-" + roundIdx + "-" + suffix.substring(0, 4), qrTok);
+                Member mem = saveMember(memU, "APX-CIC-" + roundIdx + "-" + fixtureId, qrTok);
 
                 GymPackage pkg = new GymPackage();
-                pkg.setCode("CIC-PKG-" + roundIdx + "-" + suffix.substring(0, 4));
+                pkg.setCode("CIC-PKG-" + roundIdx + "-" + fixtureId);
                 pkg.setName("Concurrent CheckIn Pkg");
                 pkg.setPrice(new BigDecimal("900000"));
                 pkg.setDurationDays(30);
@@ -433,6 +492,18 @@ class CheckInIntegrationTest {
                 });
             }
         }
+    }
+
+    private void saveHistoryCheckIn(Member member, CheckInStatus status, LocalDateTime checkInTime) {
+        CheckIn checkIn = new CheckIn();
+        checkIn.setMember(member);
+        checkIn.setMethod(CheckInMethod.MANUAL);
+        checkIn.setStatus(status);
+        checkIn.setCheckInTime(checkInTime);
+        if (status == CheckInStatus.CHECKED_OUT) {
+            checkIn.setCheckOutTime(checkInTime.plusHours(1));
+        }
+        checkInRepository.save(checkIn);
     }
 
     private User saveUser(String email, String phone, Role role) {

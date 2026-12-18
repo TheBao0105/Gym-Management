@@ -1,0 +1,143 @@
+<div class="gp-page">
+  <div class="gp-page-header">
+    <div>
+      <h1 class="gp-page-title">{{ 'statistics.title' | t }}</h1>
+      <p class="gp-page-subtitle">{{ 'statistics.subtitle' | t }}</p>
+    </div>
+    <div class="gp-tabs">
+      <button type="button" class="gp-tab" [class.active]="months() === 3" (click)="changeMonths(3)">{{ 'statistics.monthsTab' | t: { count: 3 } }}</button>
+      <button type="button" class="gp-tab" [class.active]="months() === 6" (click)="changeMonths(6)">{{ 'statistics.monthsTab' | t: { count: 6 } }}</button>
+      <button type="button" class="gp-tab" [class.active]="months() === 12" (click)="changeMonths(12)">{{ 'statistics.monthsTab' | t: { count: 12 } }}</button>
+    </div>
+  </div>
+
+  <!-- Loading -->
+  <div class="gp-card gp-state-box" *ngIf="loading()">
+    <div class="gp-spinner"></div>
+    <h3>{{ 'statistics.loading' | t }}</h3>
+  </div>
+
+  <!-- Error -->
+  <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+    <h3>{{ 'statistics.errorTitle' | t }}</h3>
+    <p>{{ error() }}</p>
+    <button type="button" class="btn btn-primary" (click)="loadAll()">{{ 'common.retry' | t }}</button>
+  </div>
+
+  <ng-container *ngIf="!loading() && !error() && revenue() as rev">
+    <!-- Revenue KPIs -->
+    <div class="gp-kpi-grid">
+      <div class="gp-card gp-kpi-card">
+        <span class="gp-kpi-label">{{ 'statistics.totalRevenue' | t }}</span>
+        <span class="gp-kpi-value tabular-nums">{{ rev.totalRevenue | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</span>
+        <span class="gp-kpi-meta tabular-nums">{{ 'statistics.successfulTxCount' | t: { count: rev.totalSuccessfulTransactions } }}</span>
+      </div>
+
+      <div class="gp-card gp-kpi-card">
+        <span class="gp-kpi-label">{{ 'statistics.currentMonthRevenue' | t }}</span>
+        <span class="gp-kpi-value tabular-nums">{{ rev.currentMonthRevenue | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</span>
+        <span class="gp-kpi-meta tabular-nums">{{ 'statistics.prevMonthPrefix' | t }} {{ rev.previousMonthRevenue | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</span>
+      </div>
+
+      <div class="gp-card gp-kpi-card" *ngIf="memberStats() as ms">
+        <span class="gp-kpi-label">{{ 'statistics.activeNewMembers' | t }}</span>
+        <span class="gp-kpi-value tabular-nums">{{ ms.activeMembers }}</span>
+        <span class="gp-kpi-meta tabular-nums">{{ 'statistics.newMembersMeta' | t: { count: ms.newMembersThisMonth } }}</span>
+      </div>
+
+      <div class="gp-card gp-kpi-card" *ngIf="checkInStats() as cs">
+        <span class="gp-kpi-label">{{ 'statistics.todayCheckins' | t }}</span>
+        <span class="gp-kpi-value tabular-nums">{{ cs.todaySuccessfulCheckIns }}</span>
+        <span class="gp-kpi-meta tabular-nums">{{ 'statistics.inClubDeniedMeta' | t: { inClub: cs.currentlyCheckedIn, denied: cs.deniedToday } }}</span>
+      </div>
+    </div>
+
+    <!-- Monthly Revenue Bar Chart -->
+    <div class="gp-card gp-card-pad" style="margin-bottom: 20px;">
+      <div class="gp-card-head">
+        <h3>{{ 'statistics.revenueChartTitle' | t: { months: months() } }}</h3>
+        <span class="gp-cell-sub">{{ 'statistics.unitVnd' | t }}</span>
+      </div>
+
+      <div *ngIf="!rev.monthlyBreakdown.length" class="gp-empty-inline">
+        {{ 'statistics.emptyMonthlyRevenue' | t }}
+      </div>
+
+      <div class="gp-chart-bars" *ngIf="rev.monthlyBreakdown.length">
+        <div class="gp-bar-col" *ngFor="let item of rev.monthlyBreakdown">
+          <div class="gp-bar-value tabular-nums">{{ shortCurrency(item.revenue) }}</div>
+          <div class="gp-bar-track">
+            <div
+              class="gp-bar-fill"
+              [style.height.%]="barPercent(item.revenue, maxRevenue())"
+              [title]="(item.revenue | number:'1.0-0') + ' ' + ('common.currencySymbol' | t) + ' (' + item.transactionCount + ' ' + ('statistics.txShortUnit' | t) + ')'"
+            ></div>
+          </div>
+          <div class="gp-bar-label tabular-nums">{{ item.month }}/{{ item.year }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Member & Check-in Breakdown -->
+    <div class="gp-two-col">
+      <div class="gp-card gp-card-pad" *ngIf="memberStats() as ms">
+        <h3 class="gp-section-title">{{ 'statistics.memberBreakdownTitle' | t }}</h3>
+        <div class="gp-stat-list">
+          <div class="gp-stat-item">
+            <span>{{ 'statistics.totalRegisteredMembers' | t }}</span>
+            <strong class="tabular-nums">{{ ms.totalMembers }}</strong>
+          </div>
+          <div class="gp-stat-item">
+            <span>{{ 'statistics.activeMembersRow' | t }}</span>
+            <strong class="tabular-nums gp-text-success">{{ ms.activeMembers }}</strong>
+          </div>
+          <div class="gp-stat-item">
+            <span>{{ 'statistics.inactiveSuspendedRow' | t }}</span>
+            <strong class="tabular-nums">{{ ms.inactiveMembers + ms.suspendedMembers }}</strong>
+          </div>
+          <div class="gp-stat-item">
+            <span>{{ 'statistics.activeMembershipsRow' | t }}</span>
+            <strong class="tabular-nums gp-text-primary">{{ ms.activeMemberships }}</strong>
+          </div>
+          <div class="gp-stat-item">
+            <span>{{ 'statistics.pendingMembershipsRow' | t }}</span>
+            <strong class="tabular-nums">{{ ms.pendingMemberships }}</strong>
+          </div>
+          <div class="gp-stat-item">
+            <span>{{ 'statistics.expiredMembershipsRow' | t }}</span>
+            <strong class="tabular-nums">{{ ms.expiredMemberships }}</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="gp-card gp-card-pad" *ngIf="checkInStats() as cs">
+        <div class="gp-card-head">
+          <h3 class="gp-section-title" style="margin:0;">{{ 'statistics.recentCheckinsTitle' | t }}</h3>
+          <select class="gp-select" style="width:120px;" [(ngModel)]="days" (change)="loadCheckInStats()">
+            <option [ngValue]="7">{{ 'statistics.daysOption' | t: { count: 7 } }}</option>
+            <option [ngValue]="14">{{ 'statistics.daysOption' | t: { count: 14 } }}</option>
+            <option [ngValue]="30">{{ 'statistics.daysOption' | t: { count: 30 } }}</option>
+          </select>
+        </div>
+        <div class="gp-table-wrap">
+          <table class="gp-table">
+            <thead>
+              <tr>
+                <th>{{ 'statistics.colDate' | t }}</th>
+                <th>{{ 'statistics.colValid' | t }}</th>
+                <th>{{ 'statistics.colDenied' | t }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let d of cs.dailyBreakdown">
+                <td class="tabular-nums">{{ d.date }}</td>
+                <td class="tabular-nums"><strong>{{ d.successfulCount }}</strong></td>
+                <td class="tabular-nums">{{ d.deniedCount }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+</div>

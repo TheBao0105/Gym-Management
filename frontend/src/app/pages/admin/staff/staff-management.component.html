@@ -1,0 +1,207 @@
+<div class="gp-page">
+  <div class="gp-page-header">
+    <div>
+      <h1 class="gp-page-title">{{ 'employee.title' | t }}</h1>
+      <p class="gp-page-subtitle">{{ 'employee.subtitle' | t }}</p>
+    </div>
+    <button type="button" class="btn btn-primary" (click)="openCreateModal()">
+      {{ 'employee.addBtn' | t }}
+    </button>
+  </div>
+
+  <!-- Filter -->
+  <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
+    <div class="gp-toolbar">
+      <div class="gp-search-box">
+        <input
+          type="text"
+          class="gp-input"
+          [(ngModel)]="keyword"
+          (keyup.enter)="search()"
+          [placeholder]="'employee.searchPlaceholder' | t"
+        />
+      </div>
+      <select class="gp-select" style="width: 180px;" [(ngModel)]="statusFilter" (change)="search()">
+        <option value="">{{ 'common.allStatuses' | t }}</option>
+        <option value="ACTIVE">{{ 'employee.statusActiveOpt' | t }}</option>
+        <option value="ON_LEAVE">{{ 'employee.statusOnLeaveOpt' | t }}</option>
+        <option value="TERMINATED">{{ 'employee.statusTerminatedOpt' | t }}</option>
+      </select>
+      <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.search' | t }}</button>
+    </div>
+  </div>
+
+  <!-- Loading -->
+  <div class="gp-card gp-state-box" *ngIf="loading()">
+    <div class="gp-spinner"></div>
+    <h3>{{ 'employee.loading' | t }}</h3>
+  </div>
+
+  <!-- Error -->
+  <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+    <h3>{{ 'employee.errorTitle' | t }}</h3>
+    <p>{{ error() }}</p>
+    <button type="button" class="btn btn-primary" (click)="loadEmployees()">{{ 'common.retry' | t }}</button>
+  </div>
+
+  <!-- Empty -->
+  <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && employees().length === 0">
+    <h3>{{ 'employee.emptyTitle' | t }}</h3>
+  </div>
+
+  <!-- Table -->
+  <div class="gp-card" *ngIf="!loading() && !error() && employees().length > 0">
+    <div class="gp-table-wrap">
+      <table class="gp-table">
+        <thead>
+          <tr>
+            <th>{{ 'employee.colCode' | t }}</th>
+            <th>{{ 'employee.colEmployee' | t }}</th>
+            <th>{{ 'employee.colPositionShift' | t }}</th>
+            <th>{{ 'employee.colSalary' | t }}</th>
+            <th>{{ 'common.status' | t }}</th>
+            <th class="text-right">{{ 'common.actions' | t }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let e of employees()">
+            <td class="mono">{{ e.employeeCode }}</td>
+            <td>
+              <div class="gp-cell-title">{{ e.fullName }}</div>
+              <div class="gp-cell-sub">{{ e.email }} · {{ e.phone || '—' }}</div>
+            </td>
+            <td>
+              <div>{{ e.position || ('employee.defaultPosition' | t) }}</div>
+              <div class="gp-cell-sub">{{ e.shift || 'FULL_TIME' }}</div>
+            </td>
+            <td class="tabular-nums">{{ e.salary ? (e.salary | number:'1.0-0') + ' ' + ('common.currencySymbol' | t) : '—' }}</td>
+            <td>
+              <span class="gp-badge" [ngClass]="statusClass(e.status)">
+                {{ statusLabel(e.status) }}
+              </span>
+            </td>
+            <td class="text-right">
+              <div class="gp-row-actions">
+                <button type="button" class="btn btn-secondary btn-sm" (click)="openEditModal(e)">{{ 'common.edit' | t }}</button>
+                <button type="button" class="btn btn-secondary btn-sm" (click)="openStatusModal(e)">{{ 'common.status' | t }}</button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <app-pagination
+      [page]="page()"
+      [size]="size"
+      [totalElements]="totalElements()"
+      [totalPages]="totalPages()"
+      (pageChange)="onPageChange($event)"
+    ></app-pagination>
+  </div>
+
+  <!-- Create / Edit Modal -->
+  <div class="gp-modal-backdrop" *ngIf="modalOpen()" (click)="closeModals()">
+    <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
+      <div class="gp-modal-header">
+        <h3>{{ (editingEmployee() ? 'employee.editModalTitle' : 'employee.createModalTitle') | t }}</h3>
+        <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
+      </div>
+      <form (ngSubmit)="saveEmployee()">
+        <div class="gp-modal-body">
+          <div class="gp-modal-form-grid">
+          <div class="gp-field">
+            <label class="gp-label">{{ 'member.fullNameLabel' | t }}</label>
+            <input type="text" class="gp-input" [(ngModel)]="form.fullName" name="fullName" required />
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'member.emailLabel' | t }}</label>
+            <input type="email" class="gp-input" [(ngModel)]="form.email" name="email" [disabled]="!!editingEmployee()" required />
+          </div>
+          <div class="gp-field" *ngIf="!editingEmployee()">
+            <label class="gp-label">{{ 'member.initPasswordLabel' | t }}</label>
+            <input type="password" class="gp-input" [(ngModel)]="form.password" name="password" [placeholder]="'auth.passwordMinPlaceholder' | t" minlength="6" required />
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'member.phoneLabel' | t }}</label>
+            <input type="tel" class="gp-input" [(ngModel)]="form.phone" name="phone" />
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'employee.positionLabel' | t }}</label>
+            <input type="text" class="gp-input" [(ngModel)]="form.position" name="position" [placeholder]="'employee.positionPlaceholder' | t" />
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'employee.shiftLabel' | t }}</label>
+            <select class="gp-select" [(ngModel)]="form.shift" name="shift">
+              <option value="FULL_TIME">{{ 'employee.shiftFullTime' | t }}</option>
+              <option value="MORNING">{{ 'employee.shiftMorning' | t }}</option>
+              <option value="AFTERNOON">{{ 'employee.shiftAfternoon' | t }}</option>
+              <option value="EVENING">{{ 'employee.shiftEvening' | t }}</option>
+            </select>
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'employee.salaryLabel' | t }}</label>
+            <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.salary" name="salary" min="0" />
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'employee.hireDateLabel' | t }}</label>
+            <input type="date" class="gp-input" [(ngModel)]="form.hireDate" name="hireDate" />
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'member.genderLabel' | t }}</label>
+            <select class="gp-select" [(ngModel)]="form.gender" name="gender">
+              <option value="">{{ 'common.selectOption' | t }}</option>
+              <option value="MALE">{{ 'common.gender.MALE' | t }}</option>
+              <option value="FEMALE">{{ 'common.gender.FEMALE' | t }}</option>
+              <option value="OTHER">{{ 'common.gender.OTHER' | t }}</option>
+            </select>
+          </div>
+          <div class="gp-field">
+            <label class="gp-label">{{ 'member.addressLabel' | t }}</label>
+            <input type="text" class="gp-input" [(ngModel)]="form.address" name="address" />
+          </div>
+          </div>
+        </div>
+        <div class="gp-modal-footer">
+          <button type="button" class="btn btn-secondary" (click)="closeModals()">{{ 'common.cancel' | t }}</button>
+          <button type="submit" class="btn btn-primary" [disabled]="submitting()">
+            {{ (submitting() ? 'common.saving' : (editingEmployee() ? 'common.saveChanges' : 'employee.createSubmit')) | t }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Status Modal -->
+  <div class="gp-modal-backdrop" *ngIf="statusModalOpen()" (click)="closeModals()">
+    <div class="gp-modal" style="max-width:440px;" (click)="$event.stopPropagation()">
+      <div class="gp-modal-header">
+        <h3>{{ 'employee.statusModalTitle' | t }}</h3>
+        <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
+      </div>
+      <div class="gp-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+        <p style="font-size:0.875rem;color:var(--gp-muted);">
+          {{ 'employee.employeePrefix' | t }} <strong>{{ selectedEmployee()?.fullName }}</strong>
+        </p>
+        <div class="gp-field">
+          <label class="gp-label">{{ 'member.newStatusLabel' | t }}</label>
+          <select class="gp-select" [(ngModel)]="nextStatus" name="nextStatus">
+            <option value="ACTIVE">{{ 'employee.statusOptActive' | t }}</option>
+            <option value="ON_LEAVE">{{ 'employee.statusOptOnLeave' | t }}</option>
+            <option value="TERMINATED">{{ 'employee.statusOptTerminated' | t }}</option>
+          </select>
+        </div>
+        <label class="gp-checkbox-row" *ngIf="nextStatus === 'TERMINATED'">
+          <input type="checkbox" [(ngModel)]="lockUserAccount" name="lockUserAccount" />
+          <span>{{ 'employee.lockLinkedAccount' | t }}</span>
+        </label>
+      </div>
+      <div class="gp-modal-footer">
+        <button type="button" class="btn btn-secondary" (click)="closeModals()">{{ 'common.cancel' | t }}</button>
+        <button type="button" class="btn btn-primary" (click)="submitStatusChange()" [disabled]="submitting()">
+          {{ 'member.updateBtn' | t }}
+        </button>
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,4 +1,19 @@
-import { UserRole } from './gym.model';
+export type UserRole = 'ADMIN' | 'EMPLOYEE' | 'MEMBER';
+
+export interface User {
+  id: string;
+  username: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  phone: string;
+  avatar: string;
+  avatarUrl?: string;
+  status: 'ACTIVE' | 'LOCKED' | 'BLOCKED';
+  createdAt: string;
+  memberId?: string;
+  staffId?: string;
+}
 
 export interface PageResponse<T> {
   content: T[];
@@ -87,8 +102,6 @@ export interface MemberDto {
   notes: string | null;
   hasActiveMembership: boolean;
   totalMemberships: number;
-  checkinToken?: string | null;
-  qrPayload?: string | null;
   createdAt: string;
   updatedAt: string;
   account: LinkedAccountInfo;
@@ -305,6 +318,16 @@ export interface AiCoachChatResponseDto {
 }
 
 export interface DashboardStatisticsDto {
+  membershipGrowth?: { month: string; count: number }[];
+  topTrainers?: {
+    id: number;
+    fullName: string;
+    specialties: string | null;
+    experienceYears: number;
+    classCount: number;
+    bookedTotal: number;
+    capacity: number;
+  }[];
   role: UserRole;
   admin: {
     totalMembers: number;

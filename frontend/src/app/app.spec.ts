@@ -1,11 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
-import { of } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
+import { I18nService } from './core/services/i18n.service';
 import { App } from './app';
 import { PaginationComponent } from './shared/components/pagination/pagination.component';
 import { ToastService } from './core/services/toast.service';
-import { GymApiService } from './core/services/gym-api.service';
+import { GymApiService, toLocalIsoDateTime } from './core/services/gym-api.service';
 import { MemberMyQrComponent } from './pages/member/my-qr/member-my-qr.component';
 import { MemberPaymentComponent } from './pages/member/payment/member-payment.component';
 import { PaymentManagementComponent } from './pages/admin/payments/payment-management.component';
@@ -17,7 +18,7 @@ import { MembershipManagementComponent } from './pages/admin/memberships/members
 import { QrCheckinComponent } from './pages/admin/qr-checkin/qr-checkin.component';
 import { SidebarComponent } from './shared/components/sidebar/sidebar.component';
 import { AuthService } from './core/services/auth.service';
-import { MembershipDto, PaymentDto } from './core/models/api.models';
+import { MemberDto, MembershipDto, PaymentDto, ScheduleDto } from './core/models/api.models';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -210,34 +211,78 @@ describe('ERR-05: VietQR reopen validation in Member & Admin payment screens', (
 });
 
 describe('ERR-13: MemberBookingComponent local Vietnam datetime formatting', () => {
-  it('formats local date-time without UTC shift and preserves 7-day schedule filtering', async () => {
-    let capturedFromTime = '';
-    await TestBed.configureTestingModule({
+  type ScheduleRequest = { page: number; fromTime: string; toTime: string; keyword?: string };
+
+  function setupBooking(getSchedules: (params: ScheduleRequest) => Observable<{
+    page: number; totalPages: number; content: { id: number }[];
+  }>) {
+    TestBed.configureTestingModule({
       imports: [MemberBookingComponent],
       providers: [
         provideRouter([]),
         provideHttpClient(),
-        {
-          provide: GymApiService,
-          useValue: {
-            getSchedules: (params: { fromTime?: string }) => {
-              capturedFromTime = params?.fromTime || '';
-              return of({ content: [], page: 0, size: 100, totalElements: 0, totalPages: 0, first: true, last: true });
-            }
-          }
-        }
+        { provide: GymApiService, useValue: { getSchedules } }
       ]
-    }).compileComponents();
+    });
+    return TestBed.createComponent(MemberBookingComponent);
+  }
 
-    const comp = TestBed.createComponent(MemberBookingComponent).componentInstance;
+  it('loads all schedule pages in order with the same search window', () => {
+    const requests: ScheduleRequest[] = [];
+    const component = setupBooking(params => {
+      requests.push(params);
+      return of({ page: params.page, totalPages: 2, content: [{ id: params.page + 1 }] });
+    }).componentInstance;
+    component.keyword = '  yoga  ';
+    component.loadSchedules();
+
+    expect(requests.map(request => request.page)).toEqual([0, 1]);
+    expect(requests[0].keyword).toBe('yoga');
+    expect(requests[1]).toEqual({ ...requests[0], page: 1 });
+    expect(component.schedules().map(schedule => schedule.id)).toEqual([1, 2]);
+    expect(component.loading()).toBe(false);
+  });
+
+  it('formats local date-time without UTC shift and preserves 7-day schedule filtering', () => {
+    let capturedFromTime = '';
+    let capturedToTime = '';
+    const fixture = setupBooking(params => {
+      capturedFromTime = params.fromTime;
+      capturedToTime = params.toTime;
+      return of({ content: [], page: 0, size: 100, totalElements: 0, totalPages: 0, first: true, last: true });
+    });
+    const comp = fixture.componentInstance;
     const sampleDate = new Date(2026, 10, 30, 16, 45, 9); // 2026-11-30 16:45:09 local
-    expect(comp.toLocalIsoDateTime(sampleDate)).toBe('2026-11-30T16:45:09');
-    expect(comp.next7Days.length).toBe(7);
+    expect(toLocalIsoDateTime(sampleDate)).toBe('2026-11-30T16:45:09');
+    expect(comp.next7Days().length).toBe(7);
 
     comp.loadSchedules();
     const now = new Date();
     const expectedPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}`;
     expect(capturedFromTime.startsWith(expectedPrefix)).toBe(true);
+    now.setDate(now.getDate() + 7);
+    now.setHours(0, 0, 0, 0);
+    expect(capturedToTime).toBe(toLocalIsoDateTime(now));
+    const days = comp.next7Days();
+    const [first, last, outside] = [days[0].isoDate, days[6].isoDate, capturedToTime.slice(0, 10)]
+      .map((date, id) => ({ id, startTime: date + 'T23:30:00' } as ScheduleDto));
+    comp.schedules.set([first, last, outside]);
+    expect(comp.filteredSchedules()).toEqual([first, last]);
+    comp.selectDate(days[6].isoDate);
+    expect(comp.filteredSchedules()).toEqual([last]);
+
+    comp.i18n.setLang('en');
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.textContent).toContain('Next 7 days');
+    expect(page.textContent).toContain('No classes scheduled');
+    comp.error.set(true);
+    fixture.detectChanges();
+    expect(page.textContent).toContain('Could not load open classes.');
+    comp.i18n.setLang('vi');
+    fixture.detectChanges();
+    expect(page.textContent).toContain('Không thể tải danh sách lớp học.');
+    expect(page.textContent).toContain('Hôm nay');
   });
 });
 
@@ -341,6 +386,9 @@ describe('Blue Ocean SaaS Dashboard & Navigation', () => {
             getDashboardStats: () =>
               of({
                 role: 'ADMIN',
+                membershipGrowth: [{ month: new Date().toLocaleDateString('sv-SE').slice(0, 7), count: 101 }],
+                topTrainers: [{ id: 1, fullName: 'Hoàng Tuấn Anh', specialties: 'Strength', experienceYears: 5,
+                  classCount: 31, bookedTotal: 155, capacity: 310 }],
                 admin: {
                   totalMembers: 120,
                   activeMembers: 98,
@@ -376,30 +424,6 @@ describe('Blue Ocean SaaS Dashboard & Navigation', () => {
                 deniedToday: 1,
                 dailyBreakdown: []
               }),
-            getMemberships: () =>
-              of({
-                content: [
-                  {
-                    id: 1,
-                    status: 'ACTIVE',
-                    activatedAt: new Date().toISOString(),
-                    createdAt: new Date().toISOString()
-                  }
-                ]
-              }),
-            getTrainers: () =>
-              of({
-                content: [
-                  {
-                    id: 1,
-                    code: 'PT-01',
-                    fullName: 'Hoàng Tuấn Anh',
-                    specialties: ['Strength', 'HIIT'],
-                    experienceYears: 5,
-                    status: 'ACTIVE'
-                  }
-                ]
-              }),
             getSchedules: () =>
               of({
                 content: [
@@ -423,21 +447,20 @@ describe('Blue Ocean SaaS Dashboard & Navigation', () => {
       ]
     }).compileComponents();
 
+    const i18n = TestBed.inject(I18nService);
     const sidebarFixture = TestBed.createComponent(SidebarComponent);
-    sidebarFixture.detectChanges();
-    const sidebarText = sidebarFixture.nativeElement.textContent as string;
-    for (const navLabel of [
-      'Overview',
-      'Members',
-      'Employees',
-      'Trainers',
-      'Packages',
-      'Memberships',
-      'Payments',
-      'Analytics',
-      'Settings'
-    ]) {
-      expect(sidebarText).toContain(navLabel);
+    const routes = ['dashboard', 'members', 'staff', 'trainers', 'packages', 'memberships', 'payments', 'reports', 'accounts'];
+    const labels = {
+      vi: ['Tổng quan', 'Hội viên', 'Nhân viên', 'Huấn luyện viên', 'Gói tập', 'Đăng ký gói', 'Thanh toán', 'Báo cáo & Thống kê', 'Tài khoản & Cài đặt'],
+      en: ['Overview', 'Members', 'Employees', 'Trainers', 'Packages', 'Memberships', 'Payments', 'Analytics', 'Settings']
+    };
+    for (const lang of ['vi', 'en'] as const) {
+      i18n.setLang(lang);
+      sidebarFixture.detectChanges();
+      routes.forEach((route, index) => {
+        const link = sidebarFixture.nativeElement.querySelector('nav a[href="/admin/' + route + '"]');
+        expect(link?.textContent.trim()).toBe(labels[lang][index]);
+      });
     }
 
     const dashFixture = TestBed.createComponent(AdminDashboardComponent);
@@ -450,6 +473,9 @@ describe('Blue Ocean SaaS Dashboard & Navigation', () => {
     expect(dashEl.textContent).toContain("Today's Schedule");
     expect(dashEl.textContent).toContain('Hoàng Tuấn Anh');
     expect(dashEl.textContent).toContain('Morning HIIT Burn');
+    expect(dashFixture.componentInstance.totalGrowthCount()).toBe(101);
+    expect(dashFixture.componentInstance.topTrainers()[0].utilizationPct).toBe(50);
+    i18n.setLang('vi');
   });
 });
 
@@ -850,6 +876,53 @@ describe('Feature 03: QR Check-in Camera Scanner (BarcodeDetector, permission de
     expect(comp.lastResult()?.allowed).toBe(true);
 
     comp.ngOnDestroy();
+  });
+
+  type QrRequest = (memberId: number) => Observable<{ memberId: number; qrPayload: string }>;
+
+  function setupMemberQr(api: { getMemberQr: QrRequest; generateMemberQr: QrRequest }) {
+    TestBed.configureTestingModule({
+      imports: [MemberManagementComponent],
+      providers: [provideRouter([]), provideHttpClient(), { provide: GymApiService, useValue: api }]
+    });
+    return TestBed.createComponent(MemberManagementComponent).componentInstance;
+  }
+
+  it('closes a failed QR lookup but keeps the current code when regeneration fails', () => {
+    const failed = throwError(() => new Error('QR unavailable'));
+    const comp = setupMemberQr({
+      getMemberQr: id => id === 7 ? of({ memberId: id, qrPayload: 'current' }) : failed,
+      generateMemberQr: () => failed
+    });
+    comp.openQrModal({ id: 7 } as MemberDto);
+    comp.regenerateMemberQr();
+    expect(comp.qrModalOpen()).toBe(true);
+    expect(comp.activeMemberQr()?.qrPayload).toBe('current');
+    expect(comp.qrLoading()).toBe(false);
+
+    comp.closeQrModal();
+    comp.openQrModal({ id: 8 } as MemberDto);
+    expect(comp.qrModalOpen()).toBe(false);
+    expect(comp.activeMemberQr()).toBeNull();
+    expect(comp.qrLoading()).toBe(false);
+  });
+
+  it('opens the current member QR without rotating it or caching it in the members list', () => {
+    const calls: string[] = [];
+    const comp = setupMemberQr({
+      getMemberQr: id => { calls.push('read'); return of({ memberId: id, qrPayload: 'current' }); },
+      generateMemberQr: id => { calls.push('rotate'); return of({ memberId: id, qrPayload: 'new' }); }
+    });
+    const profile = { id: 7 } as MemberDto;
+    comp.members.set([profile]);
+    comp.openQrModal(profile);
+    expect(calls).toEqual(['read']);
+    expect(comp.activeMemberQr()?.qrPayload).toBe('current');
+    comp.regenerateMemberQr();
+    expect(calls).toEqual(['read', 'rotate']);
+    expect(comp.members()[0]).not.toHaveProperty('qrPayload');
+    comp.closeQrModal();
+    expect(comp.activeMemberQr()).toBeNull();
   });
 
   it('MemberMyQrComponent prioritizes validForUse=true membership over newer future renewal', async () => {

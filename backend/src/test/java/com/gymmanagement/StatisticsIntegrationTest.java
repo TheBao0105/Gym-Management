@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -47,6 +48,8 @@ class StatisticsIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+    @Autowired
+    private JdbcTemplate jdbc;
     @Autowired
     private ObjectMapper objectMapper;
     @Autowired
@@ -106,7 +109,9 @@ class StatisticsIntegrationTest {
                         .header("Authorization", "Bearer " + memberToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.role").value("MEMBER"))
-                .andExpect(jsonPath("$.data.member.memberCode").value("APX-STAT-01"));
+                .andExpect(jsonPath("$.data.member.memberCode").value("APX-STAT-01"))
+                .andExpect(jsonPath("$.data.membershipGrowth").doesNotExist())
+                .andExpect(jsonPath("$.data.topTrainers").doesNotExist());
 
         // Revenue is ADMIN only
         mockMvc.perform(get("/statistics/revenue")
@@ -139,6 +144,41 @@ class StatisticsIntegrationTest {
 
         mockMvc.perform(get("/statistics/dashboard"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void dashboardAggregatesBeyondFirstPageAndExcludesCancelledRecords() throws Exception {
+        LocalDate month = LocalDate.now(com.gymmanagement.service.CheckInService.DEFAULT_APP_ZONE).withDayOfMonth(1);
+        long baseline = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM memberships WHERE status <> 'CANCELLED'
+                AND COALESCE(activated_at, start_date, created_at) >= ?
+                AND COALESCE(activated_at, start_date, created_at) < ?
+                """, Long.class, month, month.plusMonths(1));
+        jdbc.update("""
+                WITH seq AS (SELECT 1 n UNION ALL SELECT n + 1 FROM seq WHERE n < 102)
+                INSERT INTO memberships(member_id, package_id, package_name, duration_months, duration_days,
+                                        price_at_purchase, status, created_at)
+                SELECT ?, (SELECT MIN(id) FROM gym_packages), 'Stats', 1, 30, 100000,
+                       CASE WHEN n = 102 THEN 'CANCELLED' ELSE 'PENDING' END, ?
+                FROM seq OPTION (MAXRECURSION 102)
+                """, testMember.getId(), month);
+        jdbc.update("INSERT INTO trainers(code, full_name) VALUES ('STAT-COACH', 'Ranking test')");
+        jdbc.update("""
+                WITH seq AS (SELECT 1 n UNION ALL SELECT n + 1 FROM seq WHERE n < 32)
+                INSERT INTO schedules(title, room_id, trainer_id, start_time, end_time, capacity, booked_count, status)
+                SELECT 'Stats', (SELECT MIN(id) FROM rooms), (SELECT id FROM trainers WHERE code = 'STAT-COACH'),
+                       DATEADD(day, n, SYSDATETIME()), DATEADD(hour, 1, DATEADD(day, n, SYSDATETIME())), 10, 5,
+                       CASE WHEN n = 32 THEN 'CANCELLED' ELSE 'SCHEDULED' END FROM seq
+                """);
+        for (String token : java.util.List.of(adminToken, employeeToken)) {
+            mockMvc.perform(get("/statistics/dashboard").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.membershipGrowth[-1].month").value(month.toString().substring(0, 7)))
+                    .andExpect(jsonPath("$.data.membershipGrowth[-1].count").value(baseline + 101))
+                    .andExpect(jsonPath("$.data.topTrainers[0].fullName").value("Ranking test"))
+                    .andExpect(jsonPath("$.data.topTrainers[0].classCount").value(31))
+                    .andExpect(jsonPath("$.data.topTrainers[0].bookedTotal").value(155));
+        }
     }
 
     @Test

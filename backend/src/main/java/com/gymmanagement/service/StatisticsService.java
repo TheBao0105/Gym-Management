@@ -5,6 +5,8 @@ import com.gymmanagement.dto.response.CheckInStatisticsResponse.DailyCheckInItem
 import com.gymmanagement.dto.response.DashboardStatisticsResponse.AdminDashboard;
 import com.gymmanagement.dto.response.DashboardStatisticsResponse.EmployeeDashboard;
 import com.gymmanagement.dto.response.DashboardStatisticsResponse.MemberDashboard;
+import com.gymmanagement.dto.response.DashboardStatisticsResponse.MonthlyGrowth;
+import com.gymmanagement.dto.response.DashboardStatisticsResponse.TrainerRank;
 import com.gymmanagement.dto.response.RevenueStatisticsResponse.MonthlyRevenueItem;
 import com.gymmanagement.entity.Member;
 import com.gymmanagement.entity.Membership;
@@ -51,10 +53,13 @@ public class StatisticsService {
     @Transactional(readOnly = true)
     public DashboardStatisticsResponse getDashboard() {
         Role role = SecurityUtils.getCurrentUserRole();
+        LocalDate today = LocalDate.now(CheckInService.DEFAULT_APP_ZONE);
         return switch (role) {
-            case ADMIN -> new DashboardStatisticsResponse(role, buildAdminDashboard(), null, null);
-            case EMPLOYEE -> new DashboardStatisticsResponse(role, null, buildEmployeeDashboard(), null);
-            case MEMBER -> new DashboardStatisticsResponse(role, null, null, buildMemberDashboard());
+            case ADMIN -> new DashboardStatisticsResponse(role, buildAdminDashboard(), null, null,
+                    membershipGrowth(today), topTrainers(today));
+            case EMPLOYEE -> new DashboardStatisticsResponse(role, null, buildEmployeeDashboard(), null,
+                    membershipGrowth(today), topTrainers(today));
+            case MEMBER -> new DashboardStatisticsResponse(role, null, null, buildMemberDashboard(), null, null);
         };
     }
 
@@ -174,6 +179,34 @@ public class StatisticsService {
         return new CheckInStatisticsResponse(totalSuccess, todaySuccess, currentlyInside, deniedToday, daily);
     }
 
+    private List<MonthlyGrowth> membershipGrowth(LocalDate today) {
+        LocalDate month = today.withDayOfMonth(1);
+        return jdbcTemplate.query("""
+                SELECT CONVERT(char(7), activity_date, 126) AS period, COUNT_BIG(*) AS registrations
+                FROM memberships
+                CROSS APPLY (VALUES (COALESCE(activated_at, start_date, created_at))) d(activity_date)
+                WHERE status <> 'CANCELLED' AND activity_date >= ? AND activity_date < ?
+                GROUP BY CONVERT(char(7), activity_date, 126)
+                ORDER BY period
+                """, (rs, row) -> new MonthlyGrowth(rs.getString("period"), rs.getLong("registrations")),
+                month.minusMonths(11).atStartOfDay(), month.plusMonths(1).atStartOfDay());
+    }
+
+    private List<TrainerRank> topTrainers(LocalDate today) {
+        return jdbcTemplate.query("""
+                SELECT TOP (4) t.id, t.full_name, t.specialties, t.experience_years,
+                       COUNT_BIG(s.id) AS classes, COALESCE(SUM(s.booked_count), 0) AS booked,
+                       COALESCE(SUM(s.capacity), 0) AS capacity
+                FROM trainers t
+                LEFT JOIN schedules s ON s.trainer_id = t.id AND s.status = 'SCHEDULED' AND s.start_time >= ?
+                WHERE t.deleted = 0 AND t.status = 'ACTIVE'
+                GROUP BY t.id, t.full_name, t.specialties, t.experience_years
+                ORDER BY booked DESC, classes DESC, t.experience_years DESC, t.id
+                """, (rs, row) -> new TrainerRank(rs.getLong("id"), rs.getString("full_name"),
+                rs.getString("specialties"), rs.getInt("experience_years"), rs.getLong("classes"),
+                rs.getLong("booked"), rs.getLong("capacity")), today.atStartOfDay());
+    }
+
     private AdminDashboard buildAdminDashboard() {
         LocalDate today = LocalDate.now();
         LocalDateTime monthStart = today.withDayOfMonth(1).atStartOfDay();
@@ -244,24 +277,9 @@ public class StatisticsService {
                 .getContent();
 
         List<CheckInResponse> recentCheckIns = checkInRepository
-                .searchCheckIns(null, null, null, null, null,
+                .searchCheckIns(null, null, null, false, null, null,
                         PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "checkInTime")))
-                .map(c -> new CheckInResponse(
-                        c.getId(),
-                        c.getMember().getId(),
-                        c.getMember().getMemberCode(),
-                        c.getMember().getUser().getFullName(),
-                        c.getMembership() != null ? c.getMembership().getId() : null,
-                        c.getMembership() != null ? c.getMembership().getPackageName() : null,
-                        c.getBooking() != null ? c.getBooking().getId() : null,
-                        c.getCheckInTime(),
-                        c.getCheckOutTime(),
-                        c.getMethod().name(),
-                        c.getStatus().name(),
-                        c.getStatus().name().equals("CHECKED_IN") || c.getStatus().name().equals("CHECKED_OUT"),
-                        c.getDenialReason(),
-                        c.getCreatedAt()
-                ))
+                .map(CheckInResponse::from)
                 .getContent();
 
         return new EmployeeDashboard(

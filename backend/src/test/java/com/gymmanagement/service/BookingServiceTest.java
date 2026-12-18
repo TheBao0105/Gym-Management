@@ -1,6 +1,6 @@
 package com.gymmanagement.service;
 
-import com.gymmanagement.dto.request.CancelBookingRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateBookingRequest;
 import com.gymmanagement.dto.request.UpdateBookingStatusRequest;
 import com.gymmanagement.dto.response.BookingResponse;
@@ -267,7 +267,7 @@ class BookingServiceTest {
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
         when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        BookingResponse res = bookingService.cancelBooking(80L, new CancelBookingRequest("Bận việc"));
+        BookingResponse res = bookingService.cancelBooking(80L, new CancelRequest("Bận việc"));
 
         assertThat(res.status()).isEqualTo(BookingStatus.CANCELLED);
         assertThat(futureSchedule.getBookedCount()).isEqualTo(1);
@@ -286,7 +286,7 @@ class BookingServiceTest {
         when(bookingRepository.findByIdWithDetails(80L)).thenReturn(Optional.of(booking));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
 
-        assertThatThrownBy(() -> bookingService.cancelBooking(80L, new CancelBookingRequest("Muộn")))
+        assertThatThrownBy(() -> bookingService.cancelBooking(80L, new CancelRequest("Muộn")))
                 .isInstanceOf(BadRequestException.class);
     }
 

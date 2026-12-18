@@ -1,0 +1,259 @@
+<div class="gp-page">
+  <div class="gp-page-header">
+    <div>
+      <h1 class="gp-page-title">{{ 'checkin.title' | t }}</h1>
+      <p class="gp-page-subtitle">{{ 'checkin.subtitle' | t }}</p>
+    </div>
+  </div>
+
+  <div class="gp-checkin-grid">
+    <!-- Scanner / Input Card -->
+    <div class="gp-card gp-card-pad">
+      <div class="gp-scanner-head">
+        <div>
+          <h3 class="gp-card-title">{{ 'checkin.scannerCardTitle' | t }}</h3>
+          <p class="gp-card-sub" style="margin-bottom:0;">
+            {{ 'checkin.scannerCardSub' | t }}
+          </p>
+        </div>
+        <div class="gp-scanner-actions">
+          <input
+            #qrImageInput
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/*"
+            style="display:none;"
+            (change)="onQrImageSelected($event)"
+          />
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            [disabled]="decodingImage() || scanning()"
+            (click)="qrImageInput.click()"
+          >
+            {{ (decodingImage() ? 'checkin.scanningImageBtn' : 'checkin.scanFromImageBtn') | t }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm"
+            [ngClass]="cameraActive() ? 'btn-danger' : 'btn-primary'"
+            [disabled]="startingCamera()"
+            (click)="toggleCamera()"
+          >
+            {{ (startingCamera() ? 'checkin.openingCamera' : (cameraActive() ? 'checkin.stopCameraBtn' : 'checkin.startCameraBtn')) | t }}
+          </button>
+        </div>
+      </div>
+
+      <!-- Browser Unsupported Notice -->
+      <div class="gp-alert gp-alert-warning" *ngIf="cameraUnsupportedMessage()" style="margin-top:12px;">
+        <span>{{ cameraUnsupportedMessage() }}</span>
+      </div>
+
+      <!-- Camera Permission / Device Error -->
+      <div class="gp-alert gp-alert-danger" *ngIf="cameraError()" style="margin-top:12px;">
+        <span>{{ cameraError() }}</span>
+      </div>
+
+      <!-- Live Camera Viewport -->
+      <div class="gp-camera-box" *ngIf="cameraActive()">
+        <div class="gp-camera-toolbar">
+          <select
+            *ngIf="availableCameras().length > 1"
+            class="gp-select gp-select-sm"
+            [(ngModel)]="selectedDeviceId"
+            name="selectedDeviceId"
+            (change)="onCameraDeviceChange()"
+          >
+            <option value="">{{ 'checkin.autoCameraOpt' | t: { mode: (facingMode() === 'environment' ? 'checkin.rearCamera' : 'checkin.frontCamera') | t } }}</option>
+            <option *ngFor="let cam of availableCameras()" [value]="cam.deviceId">
+              {{ cam.label }}
+            </option>
+          </select>
+
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="switchFacingMode()"
+          >
+            {{ 'checkin.switchCameraBtn' | t: { mode: (facingMode() === 'environment' ? 'checkin.frontCamera' : 'checkin.rearCamera') | t } }}
+          </button>
+        </div>
+
+        <div class="gp-video-wrap">
+          <video
+            #cameraVideo
+            autoplay
+            playsinline
+            muted
+            class="gp-camera-video"
+          ></video>
+          <div class="gp-scan-frame"></div>
+        </div>
+        <p class="gp-camera-hint">
+          {{ 'checkin.cameraHint' | t }}
+        </p>
+      </div>
+
+      <div class="gp-divider-label">{{ 'checkin.manualDivider' | t }}</div>
+
+      <form (ngSubmit)="submitScan()" class="gp-scan-form">
+        <div class="gp-field">
+          <label class="gp-label">{{ 'checkin.codeInputLabel' | t }}</label>
+          <input
+            #manualScanInput
+            type="text"
+            class="gp-input mono"
+            [(ngModel)]="scanCode"
+            name="scanCode"
+            [placeholder]="'checkin.codeInputPlaceholder' | t"
+            autofocus
+          />
+        </div>
+
+        <div class="gp-scan-row">
+          <div class="gp-field" style="flex:1;">
+            <label class="gp-label">{{ 'checkin.methodLabel' | t }}</label>
+            <select class="gp-select" [(ngModel)]="scanMethod" name="scanMethod">
+              <option value="QR">{{ 'checkin.methodQrOpt' | t }}</option>
+              <option value="MANUAL">{{ 'checkin.methodManualOpt' | t }}</option>
+            </select>
+          </div>
+          <button
+            type="submit"
+            class="btn btn-primary"
+            style="margin-top:20px;"
+            [disabled]="scanning() || !scanCode.trim()"
+          >
+            {{ (scanning() ? 'checkin.verifyingBtn' : 'checkin.verifyCheckinBtn') | t }}
+          </button>
+        </div>
+      </form>
+
+      <!-- Invalid / Forged QR Error Banner -->
+      <div class="gp-result-banner result-denied" *ngIf="scanErrorBanner()">
+        <div class="gp-result-header">
+          <span class="gp-result-pill">{{ 'checkin.deniedInvalidPill' | t }}</span>
+        </div>
+        <h4>{{ 'checkin.cannotVerifyMember' | t }}</h4>
+        <p>{{ 'checkin.reasonPrefix' | t }} <strong>{{ scanErrorBanner() }}</strong></p>
+      </div>
+
+      <!-- Result Banner -->
+      <div
+        class="gp-result-banner"
+        *ngIf="lastResult() as res"
+        [class.result-allowed]="res.allowed"
+        [class.result-denied]="!res.allowed"
+      >
+        <div class="gp-result-header">
+          <span class="gp-result-pill">
+            {{ (res.allowed ? 'checkin.allowedPill' : 'checkin.deniedPill') | t }}
+          </span>
+          <span class="mono">{{ res.memberCode }} · {{ res.method }}</span>
+        </div>
+        <h4>{{ res.memberName }}</h4>
+        <p *ngIf="res.allowed">
+          {{ 'checkin.packagePrefix' | t }} <strong>{{ res.packageName || ('membership.statusActive' | t) }}</strong> ·
+          {{ 'checkin.checkInTimePrefix' | t }} <span class="tabular-nums">{{ formatTime(res.checkInTime) }}</span>
+        </p>
+        <p *ngIf="!res.allowed">
+          {{ 'checkin.packagePrefix' | t }} <strong>{{ res.packageName || ('checkin.noValidPackage' | t) }}</strong><br />
+          {{ 'checkin.denialReasonPrefix' | t }} <strong>{{ res.denialReason || ('checkin.invalidCardFallback' | t) }}</strong>
+        </p>
+      </div>
+    </div>
+
+    <!-- History Table -->
+    <div class="gp-card">
+      <div class="gp-card-pad" style="border-bottom:1px solid var(--gp-border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <h3 class="gp-card-title" style="margin:0;">{{ 'checkin.historyTitle' | t }}</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input
+            type="text"
+            class="gp-input"
+            style="width:200px;"
+            [(ngModel)]="keyword"
+            (keyup.enter)="search()"
+            [placeholder]="'checkin.historySearchPlaceholder' | t"
+          />
+          <select class="gp-select" style="width:155px;" [(ngModel)]="statusFilter" (change)="search()">
+            <option value="">{{ 'common.allStatuses' | t }}</option>
+            <option value="CHECKED_IN">{{ 'checkin.statusInOpt' | t }}</option>
+            <option value="CHECKED_OUT">{{ 'checkin.statusOutOpt' | t }}</option>
+            <option value="DENIED">{{ 'checkin.statusDeniedOpt' | t }}</option>
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" (click)="search()">{{ 'common.filter' | t }}</button>
+        </div>
+      </div>
+
+      <div class="gp-state-box" *ngIf="loading()">
+        <div class="gp-spinner"></div>
+        <h3>{{ 'checkin.loadingHistory' | t }}</h3>
+      </div>
+
+      <div class="gp-state-box" *ngIf="!loading() && error()">
+        <h3>{{ 'checkin.errorHistoryTitle' | t }}</h3>
+        <p>{{ error() }}</p>
+        <button type="button" class="btn btn-primary" (click)="loadHistory()">{{ 'common.retry' | t }}</button>
+      </div>
+
+      <div class="gp-state-box" *ngIf="!loading() && !error() && history().length === 0">
+        <h3>{{ 'checkin.emptyHistory' | t }}</h3>
+      </div>
+
+      <div class="gp-table-wrap" *ngIf="!loading() && !error() && history().length > 0">
+        <table class="gp-table">
+          <thead>
+            <tr>
+              <th>{{ 'member.colMember' | t }}</th>
+              <th>{{ 'member.colPackage' | t }}</th>
+              <th>{{ 'checkin.colInOutTime' | t }}</th>
+              <th>{{ 'common.status' | t }}</th>
+              <th class="text-right">{{ 'common.actions' | t }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let c of history()">
+              <td>
+                <div class="gp-cell-title">{{ c.memberName }}</div>
+                <div class="gp-cell-sub mono">{{ c.memberCode }} · {{ c.method }}</div>
+              </td>
+              <td>
+                <div>{{ c.packageName || '—' }}</div>
+                <div class="gp-cell-sub" *ngIf="c.denialReason">{{ c.denialReason }}</div>
+              </td>
+              <td class="tabular-nums">
+                <div>{{ 'checkin.inPrefix' | t }} {{ formatDateTime(c.checkInTime) }}</div>
+                <div class="gp-cell-sub" *ngIf="c.checkOutTime">{{ 'checkin.outPrefix' | t }} {{ formatTime(c.checkOutTime) }}</div>
+              </td>
+              <td>
+                <span class="gp-badge" [ngClass]="statusClass(c.status)">
+                  {{ statusLabel(c.status) }}
+                </span>
+              </td>
+              <td class="text-right">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  *ngIf="c.status === 'CHECKED_IN'"
+                  (click)="doCheckOut(c)"
+                >
+                  {{ 'checkin.checkoutBtn' | t }}
+                </button>
+                <span *ngIf="c.status !== 'CHECKED_IN'" class="gp-cell-sub">—</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <app-pagination
+        [page]="page()"
+        [size]="size"
+        [totalElements]="totalElements()"
+        [totalPages]="totalPages()"
+        (pageChange)="onPageChange($event)"
+      ></app-pagination>
+    </div>
+  </div>
+</div>

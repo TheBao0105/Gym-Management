@@ -1,0 +1,228 @@
+<div class="gp-page">
+  <div class="gp-page-header">
+    <div>
+      <h1 class="gp-page-title">{{ 'schedule.title' | t }}</h1>
+      <p class="gp-page-subtitle">{{ 'schedule.subtitle' | t }}</p>
+    </div>
+    <button type="button" class="btn btn-primary" (click)="openCreateModal()">
+      {{ 'schedule.addBtn' | t }}
+    </button>
+  </div>
+
+  <!-- Filter -->
+  <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
+    <div class="gp-toolbar">
+      <div class="gp-search-box">
+        <input
+          type="text"
+          class="gp-input"
+          [(ngModel)]="keyword"
+          (keyup.enter)="search()"
+          [placeholder]="'schedule.searchPlaceholder' | t"
+        />
+      </div>
+      <select class="gp-select" style="width: 170px;" [(ngModel)]="roomFilter" (change)="search()">
+        <option [ngValue]="null">{{ 'schedule.allRooms' | t }}</option>
+        <option *ngFor="let r of rooms()" [ngValue]="r.id">{{ r.name }}</option>
+      </select>
+      <select class="gp-select" style="width: 170px;" [(ngModel)]="trainerFilter" (change)="search()">
+        <option [ngValue]="null">{{ 'schedule.allTrainers' | t }}</option>
+        <option *ngFor="let t of trainers()" [ngValue]="t.id">{{ t.fullName }}</option>
+      </select>
+      <select class="gp-select" style="width: 165px;" [(ngModel)]="statusFilter" (change)="search()">
+        <option value="">{{ 'common.allStatuses' | t }}</option>
+        <option value="SCHEDULED">{{ 'schedule.statusScheduled' | t }}</option>
+        <option value="COMPLETED">{{ 'schedule.statusCompleted' | t }}</option>
+        <option value="CANCELLED">{{ 'schedule.statusCancelled' | t }}</option>
+      </select>
+      <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.filter' | t }}</button>
+    </div>
+  </div>
+
+  <!-- Loading -->
+  <div class="gp-card gp-state-box" *ngIf="loading()">
+    <div class="gp-spinner"></div>
+    <h3>{{ 'schedule.loading' | t }}</h3>
+  </div>
+
+  <!-- Error -->
+  <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+    <h3>{{ 'schedule.errorTitle' | t }}</h3>
+    <p>{{ error() }}</p>
+    <button type="button" class="btn btn-primary" (click)="loadSchedules()">{{ 'common.retry' | t }}</button>
+  </div>
+
+  <!-- Empty -->
+  <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && schedules().length === 0">
+    <h3>{{ 'schedule.emptyTitle' | t }}</h3>
+    <p>{{ 'schedule.emptyDesc' | t }}</p>
+  </div>
+
+  <!-- Table -->
+  <div class="gp-card" *ngIf="!loading() && !error() && schedules().length > 0">
+    <div class="gp-table-wrap">
+      <table class="gp-table">
+        <thead>
+          <tr>
+            <th>{{ 'schedule.colClass' | t }}</th>
+            <th>{{ 'schedule.colRoomTrainer' | t }}</th>
+            <th>{{ 'schedule.colTime' | t }}</th>
+            <th>{{ 'schedule.colCapacity' | t }}</th>
+            <th>{{ 'schedule.colIntensity' | t }}</th>
+            <th>{{ 'common.status' | t }}</th>
+            <th class="text-right">{{ 'common.actions' | t }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let s of schedules()">
+            <td>
+              <div class="gp-cell-title">{{ s.title }}</div>
+              <div class="gp-cell-sub">{{ s.category || 'Group-X' }}</div>
+            </td>
+            <td>
+              <div>{{ s.roomName }}</div>
+              <div class="gp-cell-sub">{{ s.trainerName || ('common.unknownTrainer' | t) }}</div>
+            </td>
+            <td class="tabular-nums">
+              <div>{{ formatDate(s.startTime) }}</div>
+              <div class="gp-cell-sub">{{ formatTime(s.startTime) }} – {{ formatTime(s.endTime) }}</div>
+            </td>
+            <td class="tabular-nums">
+              <strong>{{ s.bookedCount }}/{{ s.capacity }}</strong>
+              <div class="gp-cell-sub">{{ 'schedule.spotsLeft' | t: { spots: s.availableSpots } }}</div>
+            </td>
+            <td>
+              <span class="gp-badge gp-badge-neutral">{{ s.intensity || 'MEDIUM' }}</span>
+            </td>
+            <td>
+              <span class="gp-badge" [ngClass]="statusClass(s.status)">
+                {{ statusLabel(s.status) }}
+              </span>
+            </td>
+            <td class="text-right">
+              <div class="gp-row-actions">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  *ngIf="s.status === 'SCHEDULED'"
+                  (click)="openEditModal(s)"
+                >
+                  {{ 'common.edit' | t }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger btn-sm"
+                  *ngIf="s.status === 'SCHEDULED'"
+                  (click)="askCancel(s)"
+                >
+                  {{ 'schedule.cancelClassBtn' | t }}
+                </button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <app-pagination
+      [page]="page()"
+      [size]="size"
+      [totalElements]="totalElements()"
+      [totalPages]="totalPages()"
+      (pageChange)="onPageChange($event)"
+    ></app-pagination>
+  </div>
+
+  <!-- Create / Edit Modal -->
+  <div class="gp-modal-backdrop" *ngIf="modalOpen()" (click)="closeModal()">
+    <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
+      <div class="gp-modal-header">
+        <h3>{{ (editingSchedule() ? 'schedule.editModalTitle' : 'schedule.createModalTitle') | t }}</h3>
+        <button type="button" class="gp-modal-close" (click)="closeModal()">✕</button>
+      </div>
+      <form (ngSubmit)="saveSchedule()">
+        <div class="gp-modal-body">
+          <div class="gp-alert gp-alert-danger" *ngIf="displayModalError()" style="margin-bottom:14px;">
+            {{ displayModalError() }}
+          </div>
+          <div class="gp-modal-form-grid">
+            <div class="gp-field gp-col-span-2">
+              <label class="gp-label">{{ 'schedule.classNameLabel' | t }}</label>
+              <input type="text" class="gp-input" [(ngModel)]="form.title" name="title" [placeholder]="'schedule.classNamePlaceholder' | t" required />
+            </div>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'schedule.categoryLabel' | t }}</label>
+              <input type="text" class="gp-input" [(ngModel)]="form.category" name="category" [placeholder]="'schedule.categoryPlaceholder' | t" />
+            </div>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'schedule.intensityLabel' | t }}</label>
+              <select class="gp-select" [(ngModel)]="form.intensity" name="intensity">
+                <option value="LOW">{{ 'schedule.intensityLow' | t }}</option>
+                <option value="MEDIUM">{{ 'schedule.intensityMedium' | t }}</option>
+                <option value="HIGH">{{ 'schedule.intensityHigh' | t }}</option>
+                <option value="EXTREME">{{ 'schedule.intensityExtreme' | t }}</option>
+              </select>
+            </div>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'schedule.roomLabel' | t }}</label>
+              <select class="gp-select" [(ngModel)]="form.roomId" name="roomId" required>
+                <option [ngValue]="null">{{ 'schedule.selectRoomOpt' | t }}</option>
+                <option *ngFor="let r of rooms()" [ngValue]="r.id">
+                  {{ r.name }} ({{ 'schedule.roomMaxCapacity' | t: { cap: r.capacity } }})
+                </option>
+              </select>
+            </div>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'schedule.trainerLabel' | t }}</label>
+              <select class="gp-select" [(ngModel)]="form.trainerId" name="trainerId">
+                <option [ngValue]="null">{{ 'schedule.notRequiredOpt' | t }}</option>
+                <option *ngFor="let t of trainers()" [ngValue]="t.id">{{ t.fullName }}</option>
+              </select>
+            </div>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'schedule.startTimeLabel' | t }}</label>
+              <input type="datetime-local" class="gp-input" [(ngModel)]="form.startTime" name="startTime" required />
+            </div>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'schedule.endTimeLabel' | t }}</label>
+              <input type="datetime-local" class="gp-input" [(ngModel)]="form.endTime" name="endTime" required />
+            </div>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'schedule.maxSpotsLabel' | t }}</label>
+              <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.capacity" name="capacity" min="1" required />
+            </div>
+
+            <div class="gp-field gp-col-span-2">
+              <label class="gp-label">{{ 'schedule.classDescLabel' | t }}</label>
+              <textarea class="gp-textarea" rows="2" [(ngModel)]="form.description" name="description"></textarea>
+            </div>
+          </div>
+        </div>
+        <div class="gp-modal-footer">
+          <button type="button" class="btn btn-secondary" (click)="closeModal()">{{ 'common.cancel' | t }}</button>
+          <button type="submit" class="btn btn-primary" [disabled]="submitting()">
+            {{ (submitting() ? 'schedule.checkingAndSaving' : (editingSchedule() ? 'common.saveUpdate' : 'schedule.createSubmit')) | t }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <app-confirm-dialog
+    [open]="cancelDialogOpen()"
+    [title]="'schedule.cancelDialogTitle' | t"
+    [message]="'schedule.cancelDialogMsg' | t: { title: cancellingSchedule()?.title || '' }"
+    [confirmText]="'schedule.cancelDialogConfirm' | t"
+    variant="danger"
+    [loading]="submitting()"
+    (cancelled)="cancelDialogOpen.set(false)"
+    (confirmed)="confirmCancel()"
+  ></app-confirm-dialog>
+</div>

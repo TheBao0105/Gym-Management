@@ -23,8 +23,6 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     boolean existsByMembershipIdAndStatusIn(Long membershipId, Collection<PaymentStatus> statuses);
 
-    List<Payment> findByMembershipIdAndStatus(Long membershipId, PaymentStatus status);
-
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT p FROM Payment p
@@ -42,8 +40,6 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     @Query("SELECT p.membership.id FROM Payment p WHERE p.id = :id")
     Optional<Long> findMembershipIdById(@Param("id") Long id);
-
-    Optional<Payment> findByPaymentCode(String paymentCode);
 
     Optional<Payment> findByProviderTransactionId(String providerTransactionId);
 

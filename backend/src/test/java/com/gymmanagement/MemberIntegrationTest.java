@@ -115,6 +115,7 @@ class MemberIntegrationTest {
                 .andExpect(jsonPath("$.data.memberCode").value("APX-TEST-7744"))
                 .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
                 .andExpect(jsonPath("$.data.checkinToken").doesNotExist())
+                .andExpect(jsonPath("$.data.qrPayload").doesNotExist())
                 .andReturn();
 
         JsonNode created = objectMapper.readTree(createRes.getResponse().getContentAsString());
@@ -128,11 +129,15 @@ class MemberIntegrationTest {
                         .param("sortBy", "joinDate")
                         .param("sortDir", "desc"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.totalElements").value(1));
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].checkinToken").doesNotExist())
+                .andExpect(jsonPath("$.data.content[0].qrPayload").doesNotExist());
 
         mockMvc.perform(get("/members/{id}", memberId)
                         .header("Authorization", "Bearer " + employeeToken))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.checkinToken").doesNotExist())
+                .andExpect(jsonPath("$.data.qrPayload").doesNotExist())
                 .andExpect(jsonPath("$.data.emergencyContactName").value("Anh Tuấn"));
 
         mockMvc.perform(put("/members/{id}", memberId)

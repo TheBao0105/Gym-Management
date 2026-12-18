@@ -1,0 +1,90 @@
+<div
+  class="gp-sidebar-backdrop"
+  *ngIf="mobileOpen()"
+  (click)="closeMobile.emit()"
+></div>
+
+<aside
+  class="gp-sidebar"
+  [class.mobile-open]="mobileOpen()"
+>
+  <!-- Brand Logo -->
+  <div class="gp-sidebar-brand">
+    <a
+      [routerLink]="auth.isMember() ? '/portal/dashboard' : '/admin/dashboard'"
+      class="gp-brand-link"
+      (click)="closeMobile.emit()"
+    >
+      <span class="gp-brand-icon" aria-hidden="true">
+        <app-gp-icon name="dumbbell" [size]="20" [strokeWidth]="2.2"></app-gp-icon>
+      </span>
+      <span class="gp-brand-text-wrap">
+        <span class="gp-brand-name">GymPro</span>
+        <span class="gp-staff-sub">
+          {{ (auth.isMember() ? 'navigation.brandMember' : 'navigation.brandAdmin') | t }}
+        </span>
+      </span>
+    </a>
+    <button
+      type="button"
+      class="gp-drawer-close"
+      (click)="closeMobile.emit()"
+      [attr.aria-label]="'navigation.closeMenu' | t"
+    >
+      <app-gp-icon name="close" [size]="18"></app-gp-icon>
+    </button>
+  </div>
+
+  <!-- Admin / Employee Navigation -->
+  <nav class="gp-nav" *ngIf="!auth.isMember()" [attr.aria-label]="'navigation.adminNavAria' | t">
+    <div class="gp-nav-group" *ngFor="let group of staffNavGroups">
+      <div class="gp-nav-group-title" *ngIf="group.titleKey && hasVisibleItems(group)">
+        {{ group.titleKey | t }}
+      </div>
+      <ng-container *ngFor="let item of group.items">
+        <a
+          *ngIf="!item.adminOnly || auth.isAdmin()"
+          [routerLink]="item.route"
+          routerLinkActive="active"
+          class="gp-nav-item"
+          (click)="closeMobile.emit()"
+        >
+          <app-gp-icon [name]="item.icon" [size]="18" class="gp-nav-icon"></app-gp-icon>
+          <span>{{ item.labelKey | t }}</span>
+        </a>
+      </ng-container>
+    </div>
+  </nav>
+
+  <!-- Member Navigation -->
+  <nav class="gp-nav" *ngIf="auth.isMember()" [attr.aria-label]="'navigation.memberNavAria' | t">
+    <div class="gp-nav-group">
+      <div class="gp-nav-group-title">{{ 'navigation.groupPortal' | t }}</div>
+      <a
+        *ngFor="let item of memberNavItems"
+        [routerLink]="item.route"
+        routerLinkActive="active"
+        class="gp-nav-item"
+        (click)="closeMobile.emit()"
+      >
+        <app-gp-icon [name]="item.icon" [size]="18" class="gp-nav-icon"></app-gp-icon>
+        <span>{{ item.labelKey | t }}</span>
+      </a>
+    </div>
+  </nav>
+
+  <!-- User Footer Card -->
+  <div class="gp-sidebar-footer">
+    <div class="gp-user-mini">
+      <div class="gp-user-avatar">{{ userInitials() }}</div>
+      <div class="gp-user-meta">
+        <div class="gp-user-name">{{ auth.currentUser()?.fullName || ('common.roles.userFallback' | t) }}</div>
+        <div class="gp-user-role">{{ roleLabel() }}</div>
+      </div>
+    </div>
+    <button type="button" class="gp-logout-btn" (click)="auth.logout()" [attr.title]="'navigation.logout' | t">
+      <app-gp-icon name="logout" [size]="15"></app-gp-icon>
+      <span>{{ 'navigation.logout' | t }}</span>
+    </button>
+  </div>
+</aside>

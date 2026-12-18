@@ -1,0 +1,22 @@
+.gp-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--gp-border);
+  background: #fff;
+  border-bottom-left-radius: var(--gp-radius);
+  border-bottom-right-radius: var(--gp-radius);
+}
+.gp-pagination-info {
+  font-size: 0.8125rem;
+  color: var(--gp-muted);
+}
+.gp-pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

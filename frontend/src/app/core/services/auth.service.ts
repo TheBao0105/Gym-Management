@@ -1,7 +1,7 @@
 import { Injectable, signal, computed, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { Observable, tap, map, catchError, throwError, finalize } from 'rxjs';
-import { User, UserRole } from '../models/gym.model';
+import { User, UserRole } from '../models/api.models';
 import { ApiService } from './api.service';
 import { StorageService } from './storage.service';
 

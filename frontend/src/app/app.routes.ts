@@ -137,6 +137,12 @@ export const routes: Routes = [
         data: { roles: ['MEMBER', 'ADMIN'] }
       },
       {
+        path: 'portal/workout-history',
+        loadComponent: () => import('./pages/member/workout-history/member-workout-history.component').then(m => m.MemberWorkoutHistoryComponent),
+        canActivate: [roleGuard],
+        data: { roles: ['MEMBER'] }
+      },
+      {
         path: 'portal/payment',
         loadComponent: () => import('./pages/member/payment/member-payment.component').then(m => m.MemberPaymentComponent),
         canActivate: [roleGuard],

@@ -1,6 +1,6 @@
 package com.gymmanagement.controller;
 
-import com.gymmanagement.dto.request.CancelPaymentRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateDirectPaymentRequest;
 import com.gymmanagement.dto.request.CreateQrPaymentRequest;
 import com.gymmanagement.dto.request.RefundPaymentRequest;
@@ -76,7 +76,7 @@ public class PaymentController {
     @Operation(summary = "Hủy giao dịch thanh toán đang PENDING")
     public ResponseEntity<ApiResponse<PaymentResponse>> cancelPayment(
             @PathVariable Long id,
-            @Valid @RequestBody(required = false) CancelPaymentRequest request) {
+            @Valid @RequestBody(required = false) CancelRequest request) {
         return ResponseEntity.ok(ApiResponse.ok("Hủy giao dịch thành công", paymentService.cancelPayment(id, request)));
     }
 

@@ -1,0 +1,166 @@
+<div class="gp-page">
+  <div class="gp-page-header">
+    <div>
+      <h1 class="gp-page-title">Hồ sơ cá nhân & Bảo mật</h1>
+      <p class="gp-page-subtitle">Cập nhật thông tin liên hệ, chỉ số cơ thể và đổi mật khẩu tài khoản</p>
+    </div>
+  </div>
+
+  <div class="gp-tabs" style="margin-bottom: 20px;">
+    <button
+      type="button"
+      class="gp-tab"
+      [class.active]="activeTab() === 'profile'"
+      (click)="activeTab.set('profile')"
+    >
+      Thông tin cá nhân
+    </button>
+    <button
+      type="button"
+      class="gp-tab"
+      [class.active]="activeTab() === 'password'"
+      (click)="activeTab.set('password')"
+    >
+      Đổi mật khẩu
+    </button>
+  </div>
+
+  <!-- Loading -->
+  <div class="gp-card gp-state-box" *ngIf="loading() && activeTab() === 'profile'">
+    <div class="gp-spinner"></div>
+    <h3>Đang tải hồ sơ hội viên...</h3>
+  </div>
+
+  <!-- Error -->
+  <div class="gp-card gp-state-box" *ngIf="!loading() && error() && activeTab() === 'profile'">
+    <h3>Không thể tải hồ sơ</h3>
+    <p>{{ error() }}</p>
+    <button type="button" class="btn btn-primary" (click)="loadProfile()">Thử lại</button>
+  </div>
+
+  <!-- Profile Tab -->
+  <div class="gp-profile-grid" *ngIf="!loading() && !error() && activeTab() === 'profile' && profile()">
+    <div class="gp-card gp-profile-summary">
+      <div class="gp-profile-avatar">{{ initials() }}</div>
+      <h3 class="gp-profile-name">{{ profile()!.fullName }}</h3>
+      <span class="gp-code-pill mono">{{ profile()!.memberCode }}</span>
+
+      <div class="gp-profile-stats">
+        <div class="gp-stat-row">
+          <span>Trạng thái hội viên</span>
+          <span class="gp-badge" [ngClass]="profile()!.status === 'ACTIVE' ? 'gp-badge-success' : 'gp-badge-neutral'">
+            {{ profile()!.status }}
+          </span>
+        </div>
+        <div class="gp-stat-row">
+          <span>Ngày tham gia</span>
+          <strong class="tabular-nums">{{ profile()!.joinDate }}</strong>
+        </div>
+        <div class="gp-stat-row">
+          <span>Tổng lượt đăng ký gói</span>
+          <strong class="tabular-nums">{{ profile()!.totalMemberships }}</strong>
+        </div>
+      </div>
+    </div>
+
+    <form class="gp-card gp-card-pad" (ngSubmit)="saveProfile()">
+      <h3 class="gp-section-title">Chi tiết hồ sơ</h3>
+
+      <div class="gp-form-grid">
+        <div class="gp-field">
+          <label class="gp-label">Họ và tên *</label>
+          <input type="text" class="gp-input" [(ngModel)]="form.fullName" name="fullName" required />
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label">Email đăng nhập</label>
+          <input type="email" class="gp-input" [value]="profile()!.email" disabled />
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label">Số điện thoại</label>
+          <input type="tel" class="gp-input" [(ngModel)]="form.phone" name="phone" />
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label">Giới tính</label>
+          <select class="gp-select" [(ngModel)]="form.gender" name="gender">
+            <option value="">-- Chọn giới tính --</option>
+            <option value="MALE">Nam</option>
+            <option value="FEMALE">Nữ</option>
+            <option value="OTHER">Khác</option>
+          </select>
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label">Ngày sinh</label>
+          <input type="date" class="gp-input" [(ngModel)]="form.dateOfBirth" name="dateOfBirth" />
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label">Địa chỉ</label>
+          <input type="text" class="gp-input" [(ngModel)]="form.address" name="address" placeholder="Quận/Huyện, Thành phố" />
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label">Chiều cao (cm)</label>
+          <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.heightCm" name="heightCm" min="100" max="250" />
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label">Cân nặng (kg)</label>
+          <input type="number" step="0.1" class="gp-input tabular-nums" [(ngModel)]="form.weightKg" name="weightKg" min="25" max="300" />
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label">Người liên hệ khẩn cấp</label>
+          <input type="text" class="gp-input" [(ngModel)]="form.emergencyContactName" name="emergencyContactName" />
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label">SĐT người liên hệ khẩn cấp</label>
+          <input type="tel" class="gp-input" [(ngModel)]="form.emergencyContactPhone" name="emergencyContactPhone" />
+        </div>
+      </div>
+
+      <div class="gp-form-actions">
+        <button type="submit" class="btn btn-primary" [disabled]="savingProfile()">
+          {{ savingProfile() ? 'Đang lưu...' : 'Lưu thay đổi' }}
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Password Tab -->
+  <div class="gp-card gp-card-pad gp-password-card" *ngIf="activeTab() === 'password'">
+    <h3 class="gp-section-title">Đổi mật khẩu tài khoản</h3>
+    <p class="gp-section-desc">Sử dụng mật khẩu mạnh từ 6 ký tự trở lên để bảo vệ tài khoản hội viên của bạn.</p>
+
+    <div class="gp-alert gp-alert-danger" *ngIf="passwordError()" style="margin-bottom: 14px;">
+      {{ passwordError() }}
+    </div>
+
+    <form (ngSubmit)="submitChangePassword()" class="gp-password-form">
+      <div class="gp-field">
+        <label class="gp-label">Mật khẩu hiện tại *</label>
+        <input type="password" class="gp-input" [(ngModel)]="pwdForm.currentPassword" name="currentPassword" required />
+      </div>
+
+      <div class="gp-field">
+        <label class="gp-label">Mật khẩu mới *</label>
+        <input type="password" class="gp-input" [(ngModel)]="pwdForm.newPassword" name="newPassword" required />
+      </div>
+
+      <div class="gp-field">
+        <label class="gp-label">Xác nhận mật khẩu mới *</label>
+        <input type="password" class="gp-input" [(ngModel)]="pwdForm.confirmPassword" name="confirmPassword" required />
+      </div>
+
+      <div class="gp-form-actions">
+        <button type="submit" class="btn btn-primary" [disabled]="savingPassword()">
+          {{ savingPassword() ? 'Đang cập nhật...' : 'Cập nhật mật khẩu' }}
+        </button>
+      </div>
+    </form>
+  </div>
+</div>

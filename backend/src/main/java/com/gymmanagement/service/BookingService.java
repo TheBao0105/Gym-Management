@@ -1,6 +1,6 @@
 package com.gymmanagement.service;
 
-import com.gymmanagement.dto.request.CancelBookingRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateBookingRequest;
 import com.gymmanagement.dto.request.UpdateBookingStatusRequest;
 import com.gymmanagement.dto.response.BookingResponse;
@@ -158,7 +158,7 @@ public class BookingService {
     }
 
     @Transactional
-    public BookingResponse cancelBooking(Long id, CancelBookingRequest request) {
+    public BookingResponse cancelBooking(Long id, CancelRequest request) {
         Booking booking = findBookingOrThrow(id);
         Role currentRole = SecurityUtils.getCurrentUserRole();
 

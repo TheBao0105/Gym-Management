@@ -44,37 +44,35 @@ public interface CheckInRepository extends JpaRepository<CheckIn, Long> {
             """)
     boolean existsRecentSuccessfulCheckIn(@Param("memberId") Long memberId, @Param("since") LocalDateTime since);
 
+    String HISTORY_FILTERS = """
+            WHERE (:memberId IS NULL OR mb.id = :memberId)
+              AND (:status IS NULL OR c.status = :status)
+              AND (:successfulOnly = false OR c.status <> com.gymmanagement.enums.CheckInStatus.DENIED)
+              AND (:fromTime IS NULL OR c.checkInTime >= :fromTime)
+              AND (:toTime IS NULL OR c.checkInTime <= :toTime)
+              AND (:keyword IS NULL
+                   OR LOWER(mb.memberCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            """;
+
     @Query(
             value = """
                     SELECT c FROM CheckIn c
                     JOIN FETCH c.member mb
                     JOIN FETCH mb.user u
                     LEFT JOIN FETCH c.membership ms
-                    WHERE (:memberId IS NULL OR mb.id = :memberId)
-                      AND (:status IS NULL OR c.status = :status)
-                      AND (:fromTime IS NULL OR c.checkInTime >= :fromTime)
-                      AND (:toTime IS NULL OR c.checkInTime <= :toTime)
-                      AND (:keyword IS NULL
-                           OR LOWER(mb.memberCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                           OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%')))
-                    """,
+                    """ + HISTORY_FILTERS,
             countQuery = """
                     SELECT COUNT(c) FROM CheckIn c
                     JOIN c.member mb
                     JOIN mb.user u
-                    WHERE (:memberId IS NULL OR mb.id = :memberId)
-                      AND (:status IS NULL OR c.status = :status)
-                      AND (:fromTime IS NULL OR c.checkInTime >= :fromTime)
-                      AND (:toTime IS NULL OR c.checkInTime <= :toTime)
-                      AND (:keyword IS NULL
-                           OR LOWER(mb.memberCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                           OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%')))
-                    """
+                    """ + HISTORY_FILTERS
     )
     Page<CheckIn> searchCheckIns(
             @Param("keyword") String keyword,
             @Param("memberId") Long memberId,
             @Param("status") CheckInStatus status,
+            @Param("successfulOnly") boolean successfulOnly,
             @Param("fromTime") LocalDateTime fromTime,
             @Param("toTime") LocalDateTime toTime,
             Pageable pageable

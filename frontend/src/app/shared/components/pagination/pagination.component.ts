@@ -6,68 +6,8 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
   selector: 'app-pagination',
   standalone: true,
   imports: [CommonModule, TranslatePipe],
-  template: `
-    <div class="gp-pagination" *ngIf="totalPages() > 0 && totalElements() > 0">
-      <span class="gp-pagination-info tabular-nums">
-        {{ 'common.paginationRange' | t: { start: startItem(), end: endItem(), total: totalElements() } }}
-      </span>
-
-      <div class="gp-pagination-controls" *ngIf="totalPages() > 1">
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
-          [disabled]="page() <= 0"
-          (click)="goTo(page() - 1)"
-        >
-          {{ 'common.prevPage' | t }}
-        </button>
-
-        <button
-          *ngFor="let p of visiblePages()"
-          type="button"
-          class="btn btn-sm tabular-nums"
-          [class.btn-primary]="p === page()"
-          [class.btn-secondary]="p !== page()"
-          (click)="goTo(p)"
-        >
-          {{ p + 1 }}
-        </button>
-
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
-          [disabled]="page() >= totalPages() - 1"
-          (click)="goTo(page() + 1)"
-        >
-          {{ 'common.nextPage' | t }}
-        </button>
-      </div>
-    </div>
-  `,
-  styles: [`
-    .gp-pagination {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px;
-      padding: 14px 20px;
-      border-top: 1px solid var(--gp-border);
-      background: #fff;
-      border-bottom-left-radius: var(--gp-radius);
-      border-bottom-right-radius: var(--gp-radius);
-    }
-    .gp-pagination-info {
-      font-size: 0.8125rem;
-      color: var(--gp-muted);
-    }
-    .gp-pagination-controls {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-  `]
+  templateUrl: './pagination.component.html',
+  styleUrl: './pagination.component.scss'
 })
 export class PaginationComponent {
   page = input<number>(0);

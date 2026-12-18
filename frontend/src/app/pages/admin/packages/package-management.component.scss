@@ -1,0 +1,13 @@
+.line-through { text-decoration: line-through; }
+.gp-checkboxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.gp-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.875rem;
+  cursor: pointer;
+}

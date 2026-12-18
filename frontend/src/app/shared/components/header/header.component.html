@@ -1,0 +1,54 @@
+<header class="gp-header">
+  <div class="gp-header-left">
+    <button
+      type="button"
+      class="gp-menu-trigger"
+      (click)="toggleSidebar.emit()"
+      [attr.aria-label]="'header.openMenu' | t"
+    >
+      <app-gp-icon name="menu" [size]="19"></app-gp-icon>
+    </button>
+
+    <div class="gp-header-titles">
+      <h2 class="gp-header-title">{{ pageTitleKey() | t }}</h2>
+      <p class="gp-header-subtitle">
+        <ng-container *ngIf="customSubtitleKey() as subKey; else greetingTpl">
+          {{ subKey | t }}
+        </ng-container>
+        <ng-template #greetingTpl>
+          {{ 'header.greetingPrefix' | t }} <strong>{{ greetingName() }}</strong> · {{ 'header.greetingSuffix' | t }}
+        </ng-template>
+      </p>
+    </div>
+  </div>
+
+  <div class="gp-header-right">
+    <app-lang-switcher></app-lang-switcher>
+
+    <div class="gp-date-pill" [attr.title]="'header.currentDate' | t">
+      <app-gp-icon name="calendar" [size]="15"></app-gp-icon>
+      <span>{{ formattedToday() }}</span>
+    </div>
+
+    <a
+      *ngIf="!auth.isMember()"
+      routerLink="/admin/qr-checkin"
+      class="btn btn-outline btn-sm gp-quick-checkin"
+    >
+      <app-gp-icon name="qr" [size]="15"></app-gp-icon>
+      <span>{{ 'header.quickCheckin' | t }}</span>
+    </a>
+
+    <app-chatbot-widget></app-chatbot-widget>
+    <a
+      [routerLink]="auth.isMember() ? '/portal/profile' : (auth.isAdmin() ? '/admin/accounts' : '/admin/dashboard')"
+      class="gp-header-user"
+    >
+      <span class="gp-header-avatar">{{ initials() }}</span>
+      <span class="gp-header-user-info">
+        <span class="gp-header-name">{{ auth.currentUser()?.fullName }}</span>
+        <span class="gp-header-role">{{ roleText() }}</span>
+      </span>
+    </a>
+  </div>
+</header>

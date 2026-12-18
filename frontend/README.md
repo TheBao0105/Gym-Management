@@ -32,8 +32,7 @@ frontend/src/
 │   │   │   ├── auth.interceptor.ts          # Đính kèm Bearer JWT & tự động Refresh Token
 │   │   │   └── error.interceptor.ts         # Thông báo lỗi HTTP toàn cục
 │   │   ├── models/
-│   │   │   ├── api.models.ts                # Toàn bộ DTO khớp với Spring Boot Backend
-│   │   │   └── gym.model.ts                 # Kiểu User & UserRole ('ADMIN' | 'EMPLOYEE' | 'MEMBER')
+│   │   │   └── api.models.ts                # DTO của API và các kiểu User, UserRole
 │   │   └── services/
 │   │       ├── ai-chatbot.service.ts        # Kết nối API /api/ai-coach (chat, history, clear)
 │   │       ├── api.service.ts               # HTTP client cơ sở đọc environment.apiUrl

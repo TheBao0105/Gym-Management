@@ -1,0 +1,11 @@
+.gp-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.gp-list { display: flex; flex-direction: column; gap: 10px; }
+.gp-list-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--gp-border);
+  background: #f8fafc;
+}

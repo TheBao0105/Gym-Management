@@ -1,0 +1,106 @@
+<div class="gp-auth-shell">
+  <div class="gp-register-card">
+    <div class="gp-register-topbar">
+      <app-lang-switcher></app-lang-switcher>
+    </div>
+
+    <div class="gp-register-header">
+      <div class="gp-brand-badge">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11" />
+        </svg>
+      </div>
+      <h1>{{ 'auth.registerTitle' | t }}</h1>
+      <p>{{ 'auth.registerSubtitle' | t }}</p>
+    </div>
+
+    <div class="gp-alert gp-alert-danger" *ngIf="displayError()" style="margin-bottom: 16px;">
+      <span>{{ displayError() }}</span>
+    </div>
+
+    <form (ngSubmit)="onSubmit()" class="gp-register-form">
+      <div class="gp-field">
+        <label class="gp-label" for="regName">{{ 'auth.fullNameLabel' | t }}</label>
+        <input
+          id="regName"
+          type="text"
+          class="gp-input"
+          [(ngModel)]="fullName"
+          name="fullName"
+          [placeholder]="'auth.fullNamePlaceholder' | t"
+          required
+        />
+      </div>
+
+      <div class="gp-two-col">
+        <div class="gp-field">
+          <label class="gp-label" for="regEmail">{{ 'auth.regEmailLabel' | t }}</label>
+          <input
+            id="regEmail"
+            type="email"
+            class="gp-input"
+            [(ngModel)]="email"
+            name="email"
+            [placeholder]="'auth.regEmailPlaceholder' | t"
+            autocomplete="email"
+            required
+          />
+        </div>
+
+        <div class="gp-field">
+          <label class="gp-label" for="regPhone">{{ 'auth.phoneLabel' | t }}</label>
+          <input
+            id="regPhone"
+            type="tel"
+            class="gp-input"
+            [(ngModel)]="phone"
+            name="phone"
+            [placeholder]="'auth.phonePlaceholder' | t"
+            required
+          />
+        </div>
+      </div>
+
+      <div class="gp-field">
+        <label class="gp-label" for="regPassword">{{ 'auth.regPasswordLabel' | t }}</label>
+        <div class="gp-password-wrap">
+          <input
+            id="regPassword"
+            [type]="showPassword() ? 'text' : 'password'"
+            class="gp-input"
+            [(ngModel)]="password"
+            name="password"
+            [placeholder]="'auth.passwordMinPlaceholder' | t"
+            autocomplete="new-password"
+            required
+          />
+          <button
+            type="button"
+            class="gp-eye-btn"
+            (click)="showPassword.set(!showPassword())"
+            [attr.aria-label]="(showPassword() ? 'auth.hidePasswordAria' : 'auth.showPasswordAria') | t"
+          >
+            {{ (showPassword() ? 'auth.hidePassword' : 'auth.showPassword') | t }}
+          </button>
+        </div>
+      </div>
+
+      <div class="gp-benefits-box">
+        <div>{{ 'auth.benefitQr' | t }}</div>
+        <div>{{ 'auth.benefitVietQr' | t }}</div>
+        <div>{{ 'auth.benefitAi' | t }}</div>
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-lg gp-submit-btn" [disabled]="isSubmitting()">
+        <span class="gp-spinner" *ngIf="isSubmitting()" style="border-top-color:#fff;border-color:rgba(255,255,255,0.3);"></span>
+        <span>{{ (isSubmitting() ? 'auth.creatingAccount' : 'auth.createMemberAccount') | t }}</span>
+      </button>
+    </form>
+
+    <div class="gp-register-footer">
+      {{ 'auth.hasAccount' | t }}
+      <a routerLink="/login" class="gp-footer-link">{{ 'auth.loginHere' | t }}</a>
+    </div>
+  </div>
+  <app-toast></app-toast>
+</div>

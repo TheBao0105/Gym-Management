@@ -1,0 +1,131 @@
+<div class="gp-page">
+  <div class="gp-page-header">
+    <div>
+      <h1 class="gp-page-title">Thẻ QR Check-in của tôi</h1>
+      <p class="gp-page-subtitle">Xuất trình mã QR tại quầy lễ tân hoặc máy quét để vào phòng tập</p>
+    </div>
+  </div>
+
+  <!-- Loading -->
+  <div class="gp-card gp-state-box" *ngIf="loading()">
+    <div class="gp-spinner"></div>
+    <h3>Đang tải thẻ QR hội viên...</h3>
+  </div>
+
+  <!-- Error -->
+  <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+    <h3>Không thể tải mã QR</h3>
+    <p>{{ error() }}</p>
+    <button type="button" class="btn btn-primary" (click)="loadAll()">Thử lại</button>
+  </div>
+
+  <!-- QR Card & Check-in History -->
+  <div class="gp-qr-grid" *ngIf="!loading() && !error() && qrData() as qr">
+    <div class="gp-card gp-qr-card">
+      <div class="gp-card-dark-top">
+        <div>
+          <div class="gp-card-brand">GymPro Member Pass</div>
+          <div class="gp-card-holder">{{ auth.currentUser()?.fullName || 'Hội viên GymPro' }}</div>
+          <div class="gp-card-email" *ngIf="auth.currentUser()?.email">{{ auth.currentUser()?.email }}</div>
+        </div>
+        <span class="gp-code-tag mono">{{ qr.memberCode }}</span>
+      </div>
+
+      <div class="gp-qr-body">
+        <img
+          [src]="resolveQrSrc(qr.qrImageBase64)"
+          alt="Mã QR Check-in"
+          class="gp-qr-img"
+        />
+        <div class="gp-qr-payload mono">{{ qr.qrPayload }}</div>
+
+        <!-- Gói đang hiệu lực sử dụng hôm nay (validForUse === true) -->
+        <div class="gp-membership-pill" *ngIf="activeMembership() as ms; else nonCurrentMembershipTpl">
+          <span class="gp-badge gp-badge-success">Đang hiệu lực · {{ ms.packageName }}</span>
+          <span class="tabular-nums">Đến {{ ms.endDate }}</span>
+        </div>
+
+        <!-- Nếu đồng thời có gói gia hạn nối tiếp ở tương lai -->
+        <div class="gp-upcoming-note" *ngIf="activeMembership() && upcomingMembership() as nextMs">
+          Đã gia hạn nối tiếp: <strong>{{ nextMs.packageName }}</strong> (bắt đầu từ {{ nextMs.startDate }})
+        </div>
+
+        <ng-template #nonCurrentMembershipTpl>
+          <div class="gp-alert gp-alert-info" *ngIf="upcomingMembership() as upMs; else noValidOrUpcomingTpl" style="margin-top:12px;text-align:left;">
+            <div>
+              <strong>Gói {{ upMs.packageName }} chưa đến ngày hiệu lực</strong><br />
+              <span>Thời gian áp dụng: {{ upMs.startDate }} → {{ upMs.endDate }}</span>
+            </div>
+          </div>
+          <ng-template #noValidOrUpcomingTpl>
+            <div class="gp-alert gp-alert-warning" style="margin-top:12px;text-align:left;">
+              <span>{{ fallbackMembershipMessage() }}</span>
+              <a routerLink="/portal/payment" class="btn btn-primary btn-sm">Đăng ký / Gia hạn</a>
+            </div>
+          </ng-template>
+        </ng-template>
+
+        <div class="gp-qr-actions">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            [disabled]="rotating()"
+            (click)="rotateQr()"
+          >
+            {{ rotating() ? 'Đang làm mới...' : 'Đổi mã QR bảo mật' }}
+          </button>
+          <button type="button" class="btn btn-primary" (click)="downloadQrPng()">
+            Tải ảnh PNG
+          </button>
+        </div>
+
+        <p class="gp-qr-note" *ngIf="qr.rotatedAt">
+          Lần làm mới gần nhất: <span class="tabular-nums">{{ formatDateTime(qr.rotatedAt) }}</span>
+        </p>
+      </div>
+    </div>
+
+    <div class="gp-card gp-card-pad">
+      <div class="gp-card-head">
+        <h3>Lịch sử Check-in của bạn</h3>
+        <a routerLink="/portal/workout-history" class="btn btn-secondary btn-sm">
+          {{ 'workoutHistory.title' | t }}
+        </a>
+      </div>
+
+      <div class="gp-state-box" *ngIf="history().length === 0" style="padding:32px 16px;">
+        <h3>Chưa có lượt check-in nào</h3>
+        <p>Quét mã QR bên cạnh khi đến phòng tập để ghi nhận buổi tập.</p>
+      </div>
+
+      <div class="gp-table-wrap" *ngIf="history().length > 0">
+        <table class="gp-table">
+          <thead>
+            <tr>
+              <th>Thời gian vào</th>
+              <th>Gói áp dụng</th>
+              <th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let c of history()">
+              <td class="tabular-nums">
+                <div>{{ formatDateTime(c.checkInTime) }}</div>
+                <div class="gp-cell-sub" *ngIf="c.checkOutTime">Ra: {{ formatTime(c.checkOutTime) }}</div>
+              </td>
+              <td>
+                <div>{{ c.packageName || '—' }}</div>
+                <div class="gp-cell-sub" *ngIf="c.denialReason">{{ c.denialReason }}</div>
+              </td>
+              <td>
+                <span class="gp-badge" [ngClass]="c.allowed ? 'gp-badge-success' : 'gp-badge-danger'">
+                  {{ c.allowed ? (c.status === 'CHECKED_OUT' ? 'Đã ra về' : 'Hợp lệ') : 'Từ chối' }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>

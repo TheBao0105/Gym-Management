@@ -48,6 +48,14 @@
             }
           },
           "configurations": {
+            "selenium": {
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.selenium.ts"
+                }
+              ]
+            },
             "production": {
               "optimization": {
                 "fonts": false
@@ -77,6 +85,9 @@
         "serve": {
           "builder": "@angular/build:dev-server",
           "configurations": {
+            "selenium": {
+              "buildTarget": "frontend:build:development,selenium"
+            },
             "production": {
               "buildTarget": "frontend:build:production"
             },

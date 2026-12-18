@@ -1,3 +1,4 @@
+import { formatDate } from '@angular/common';
 import { Injectable, inject } from '@angular/core';
 import { Observable, map } from 'rxjs';
 import { ApiService } from './api.service';
@@ -40,9 +41,14 @@ import {
   TrainerDto,
   TrainerScheduleItemDto,
   TrainerStatus,
-  UserDto
+  UserDto,
+  UserRole
 } from '../models/api.models';
-import { UserRole } from '../models/gym.model';
+
+// Spring LocalDateTime expects the local clock time without a UTC offset.
+export function toLocalIsoDateTime(date: Date): string {
+  return formatDate(date, "yyyy-MM-dd'T'HH:mm:ss", 'en-US');
+}
 
 @Injectable({
   providedIn: 'root'
@@ -53,9 +59,6 @@ export class GymApiService {
   // ===== USERS (ADMIN) =====
   getUsers(params?: { keyword?: string; role?: UserRole; status?: AccountStatus; page?: number; size?: number }): Observable<PageResponse<UserDto>> {
     return this.api.get<PageResponse<UserDto>>('/users', params).pipe(map(r => r.data));
-  }
-  getUserById(id: number): Observable<UserDto> {
-    return this.api.get<UserDto>(`/users/${id}`).pipe(map(r => r.data));
   }
   createUser(body: { fullName: string; email: string; phone?: string; password: string; role: UserRole }): Observable<UserDto> {
     return this.api.post<UserDto>('/users', body).pipe(map(r => r.data));
@@ -113,9 +116,6 @@ export class GymApiService {
   // ===== MEMBERS =====
   getMembers(params?: { keyword?: string; status?: MemberStatus; gender?: GenderType; page?: number; size?: number }): Observable<PageResponse<MemberDto>> {
     return this.api.get<PageResponse<MemberDto>>('/members', params).pipe(map(r => r.data));
-  }
-  getMemberById(id: number): Observable<MemberDto> {
-    return this.api.get<MemberDto>(`/members/${id}`).pipe(map(r => r.data));
   }
   getMyMemberProfile(): Observable<MemberDto> {
     return this.api.get<MemberDto>('/members/me').pipe(map(r => r.data));
@@ -412,7 +412,7 @@ export class GymApiService {
   checkOut(id: number): Observable<CheckInDto> {
     return this.api.patch<CheckInDto>(`/checkin/${id}/checkout`, {}).pipe(map(r => r.data));
   }
-  getCheckInHistory(params?: { keyword?: string; memberId?: number; status?: CheckInStatus; page?: number; size?: number }): Observable<PageResponse<CheckInDto>> {
+  getCheckInHistory(params?: { keyword?: string; memberId?: number; status?: CheckInStatus; successfulOnly?: boolean; page?: number; size?: number }): Observable<PageResponse<CheckInDto>> {
     return this.api.get<PageResponse<CheckInDto>>('/checkin/history', params).pipe(map(r => r.data));
   }
 

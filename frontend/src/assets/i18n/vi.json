@@ -81,6 +81,21 @@
       "userFallback": "Người dùng"
     }
   },
+  "workoutHistory": {
+    "title": "Lịch sử tập luyện",
+    "subtitle": "Các lượt vào phòng tập đã được ghi nhận, mới nhất trước",
+    "loading": "Đang tải lịch sử tập luyện…",
+    "error": "Không thể tải lịch sử tập luyện",
+    "empty": "Chưa có buổi tập nào được ghi nhận",
+    "checkIn": "Giờ vào",
+    "checkOut": "Giờ ra",
+    "package": "Gói tập",
+    "status": {
+      "CHECKED_IN": "Đã vào phòng tập",
+      "CHECKED_OUT": "Đã ra về",
+      "DENIED": "Từ chối"
+    }
+  },
   "navigation": {
     "brandAdmin": "Hệ thống quản trị",
     "brandMember": "Cổng hội viên",
@@ -250,10 +265,10 @@
     "monthShort": "T{{month}}",
     "monthYearFull": "Tháng {{month}}/{{year}}",
     "topTrainers": "Huấn luyện viên nổi bật",
-    "topTrainersSub": "Huấn luyện viên nổi bật & tỷ lệ học viên đặt lớp",
+    "topTrainersSub": "Theo lượt đặt lớp từ hôm nay trở đi",
     "emptyTrainers": "Chưa có dữ liệu huấn luyện viên đang hoạt động.",
     "defaultSpecialty": "Huấn luyện viên cá nhân",
-    "trainerBookedCount": "{{count}} HV",
+    "trainerBookedCount": "{{count}} lượt",
     "trainerClassCount": "{{count}} lớp",
     "attendanceTitle": "Chuyên cần & Lượt Check-in",
     "attendanceSub": "Lượt hội viên check-in 7 ngày qua & công suất phòng tập",
@@ -756,7 +771,8 @@
       "trainerField": "Huấn luyện viên:",
       "notesForTrainer": "Ghi chú cho huấn luyện viên (tùy chọn)",
       "notesPlaceholder": "VD: Người mới tập lần đầu...",
-      "policyNote": "Lưu ý: Bạn có thể hủy đặt lịch miễn phí trước giờ bắt đầu tối thiểu 2 tiếng.",
+      "policyNote": "Bạn chỉ có thể hủy khi còn hơn 2 giờ trước giờ học.",
+      "bookingError": "Kiểm tra gói tập hoặc chỗ trống.",
       "toastBookedMsg": "Bạn đã giữ chỗ lớp {{title}}."
     },
     "history": {

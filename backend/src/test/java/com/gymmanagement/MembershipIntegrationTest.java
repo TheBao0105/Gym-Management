@@ -1,6 +1,6 @@
 package com.gymmanagement;
 
-import com.gymmanagement.dto.request.CancelMembershipRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CheckInScanRequest;
 import com.gymmanagement.dto.request.CreateBookingRequest;
 import com.gymmanagement.dto.request.CreateMembershipRequest;
@@ -192,7 +192,7 @@ class MembershipIntegrationTest {
                 mockMvc.perform(patch("/memberships/{id}/cancel", renewedId)
                                 .header("Authorization", "Bearer " + memberToken)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(new CancelMembershipRequest("Hủy gia hạn"))))
+                                .content(objectMapper.writeValueAsString(new CancelRequest("Hủy gia hạn"))))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$.data.status").value("CANCELLED"));
 
@@ -418,7 +418,7 @@ class MembershipIntegrationTest {
                 mockMvc.perform(patch("/memberships/{id}/cancel", membershipId)
                                 .header("Authorization", "Bearer " + memberToken)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(new CancelMembershipRequest("Đổi gói khác"))))
+                                .content(objectMapper.writeValueAsString(new CancelRequest("Đổi gói khác"))))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$.data.status").value("CANCELLED"));
 
@@ -493,21 +493,21 @@ class MembershipIntegrationTest {
                                 .header("Authorization", "Bearer " + adminToken)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper
-                                                .writeValueAsString(new CancelMembershipRequest("Hủy gói quá hạn"))))
+                                                .writeValueAsString(new CancelRequest("Hủy gói quá hạn"))))
                                 .andExpect(status().isBadRequest());
 
                 mockMvc.perform(patch("/memberships/{id}/cancel", overdueActive.getId())
                                 .header("Authorization", "Bearer " + employeeToken)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper
-                                                .writeValueAsString(new CancelMembershipRequest("Hủy gói quá hạn"))))
+                                                .writeValueAsString(new CancelRequest("Hủy gói quá hạn"))))
                                 .andExpect(status().isBadRequest());
 
                 // MEMBER vẫn bị chặn 403 trên gói ACTIVE (bảo toàn phân quyền)
                 mockMvc.perform(patch("/memberships/{id}/cancel", overdueActive.getId())
                                 .header("Authorization", "Bearer " + memberToken)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(new CancelMembershipRequest("Tự hủy"))))
+                                .content(objectMapper.writeValueAsString(new CancelRequest("Tự hủy"))))
                                 .andExpect(status().isForbidden());
 
                 // Tạo thêm 1 gói ACTIVE còn hạn để đảm bảo quét bù khi khởi động không chạm
@@ -540,7 +540,7 @@ class MembershipIntegrationTest {
                                 .header("Authorization", "Bearer " + employeeToken)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(
-                                                new CancelMembershipRequest("Nhân viên hủy hợp lệ"))))
+                                                new CancelRequest("Nhân viên hủy hợp lệ"))))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$.data.status").value("CANCELLED"));
         }
@@ -632,7 +632,7 @@ class MembershipIntegrationTest {
                                                         .header("Authorization", "Bearer " + memJwt)
                                                         .contentType(MediaType.APPLICATION_JSON)
                                                         .content(objectMapper.writeValueAsString(
-                                                                        new CancelMembershipRequest("Hủy đồng thời"))))
+                                                                        new CancelRequest("Hủy đồng thời"))))
                                                         .andReturn()
                                                         .getResponse()
                                                         .getStatus();

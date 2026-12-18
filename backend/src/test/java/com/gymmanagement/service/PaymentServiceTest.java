@@ -3,7 +3,7 @@ package com.gymmanagement.service;
 import com.gymmanagement.config.MbBankProperties;
 import com.gymmanagement.config.SepayProperties;
 import com.gymmanagement.config.SepayReconciliationProperties;
-import com.gymmanagement.dto.request.CancelPaymentRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateDirectPaymentRequest;
 import com.gymmanagement.dto.request.CreateQrPaymentRequest;
 import com.gymmanagement.dto.request.RefundPaymentRequest;
@@ -281,7 +281,7 @@ class PaymentServiceTest {
         when(paymentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(payment));
         when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        PaymentResponse res = paymentService.cancelPayment(100L, new CancelPaymentRequest("Đổi phương thức"));
+        PaymentResponse res = paymentService.cancelPayment(100L, new CancelRequest("Đổi phương thức"));
         assertThat(res.status()).isEqualTo(PaymentStatus.FAILED);
 
         InOrder lockOrder = inOrder(membershipRepository, paymentRepository);

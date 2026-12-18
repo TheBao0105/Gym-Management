@@ -1,0 +1,65 @@
+<div class="gp-page">
+  <div class="gp-page-header">
+    <div>
+      <h1 class="gp-page-title">{{ 'workoutHistory.title' | t }}</h1>
+      <p class="gp-page-subtitle">{{ 'workoutHistory.subtitle' | t }}</p>
+    </div>
+    <a routerLink="/portal/history" class="btn btn-secondary">{{ 'navigation.portalHistory' | t }}</a>
+  </div>
+
+  @if (loading()) {
+    <div class="gp-card gp-state-box" role="status">
+      <div class="gp-spinner" aria-hidden="true"></div>
+      <h3>{{ 'workoutHistory.loading' | t }}</h3>
+    </div>
+  } @else if (loadFailed()) {
+    <div class="gp-card gp-state-box">
+      <h3 role="alert">{{ 'workoutHistory.error' | t }}</h3>
+      <button type="button" class="btn btn-primary" (click)="loadVisits()">{{ 'common.retry' | t }}</button>
+    </div>
+  } @else if (visits(); as history) {
+    @if (history.content.length === 0) {
+      <div class="gp-card gp-state-box">
+        <h3>{{ 'workoutHistory.empty' | t }}</h3>
+        <a routerLink="/portal/my-qr" class="btn btn-primary">{{ 'navigation.portalMyQr' | t }}</a>
+      </div>
+    } @else {
+      <div class="gp-card">
+        <div class="gp-table-wrap">
+          <table class="gp-table gp-table-cards" [attr.aria-label]="'workoutHistory.title' | t">
+            <thead>
+              <tr>
+                <th scope="col">{{ 'workoutHistory.checkIn' | t }}</th>
+                <th scope="col">{{ 'workoutHistory.checkOut' | t }}</th>
+                <th scope="col">{{ 'workoutHistory.package' | t }}</th>
+                <th scope="col">{{ 'common.status' | t }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (visit of history.content; track visit.id) {
+                <tr>
+                  <td class="tabular-nums" [attr.data-label]="'workoutHistory.checkIn' | t">{{ visit.checkInTime | date: visitFormat }}</td>
+                  <td class="tabular-nums" [attr.data-label]="'workoutHistory.checkOut' | t">{{ (visit.checkOutTime | date: visitFormat) || '—' }}</td>
+                  <td [attr.data-label]="'workoutHistory.package' | t">{{ visit.packageName || '—' }}</td>
+                  <td [attr.data-label]="'common.status' | t">
+                    <span class="gp-badge" [class.gp-badge-success]="visit.status === 'CHECKED_OUT'"
+                      [class.gp-badge-info]="visit.status === 'CHECKED_IN'">
+                      {{ ('workoutHistory.status.' + visit.status) | t }}
+                    </span>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <app-pagination
+          [page]="history.page"
+          [size]="history.size"
+          [totalElements]="history.totalElements"
+          [totalPages]="history.totalPages"
+          (pageChange)="loadVisits($event)"
+        ></app-pagination>
+      </div>
+    }
+  }
+</div>

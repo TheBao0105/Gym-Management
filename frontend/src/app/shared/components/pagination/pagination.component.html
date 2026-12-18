@@ -1,0 +1,36 @@
+<div class="gp-pagination" *ngIf="totalPages() > 0 && totalElements() > 0">
+  <span class="gp-pagination-info tabular-nums">
+    {{ 'common.paginationRange' | t: { start: startItem(), end: endItem(), total: totalElements() } }}
+  </span>
+
+  <div class="gp-pagination-controls" *ngIf="totalPages() > 1">
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm"
+      [disabled]="page() <= 0"
+      (click)="goTo(page() - 1)"
+    >
+      {{ 'common.prevPage' | t }}
+    </button>
+
+    <button
+      *ngFor="let p of visiblePages()"
+      type="button"
+      class="btn btn-sm tabular-nums"
+      [class.btn-primary]="p === page()"
+      [class.btn-secondary]="p !== page()"
+      (click)="goTo(p)"
+    >
+      {{ p + 1 }}
+    </button>
+
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm"
+      [disabled]="page() >= totalPages() - 1"
+      (click)="goTo(page() + 1)"
+    >
+      {{ 'common.nextPage' | t }}
+    </button>
+  </div>
+</div>

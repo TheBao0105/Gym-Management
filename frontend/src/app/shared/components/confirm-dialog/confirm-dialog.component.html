@@ -1,0 +1,42 @@
+<div class="gp-modal-backdrop" *ngIf="open()" (click)="onBackdropClick()">
+  <div class="gp-modal gp-confirm-modal" (click)="$event.stopPropagation()">
+    <div class="gp-modal-header">
+      <div class="gp-confirm-title-wrap">
+        <span class="gp-confirm-icon" [ngClass]="'icon-' + variant()">
+          {{ variant() === 'danger' ? '!' : variant() === 'warning' ? '⚠' : '?' }}
+        </span>
+        <h3>{{ title() || ('common.confirmActionTitle' | t) }}</h3>
+      </div>
+      <button type="button" class="gp-modal-close" (click)="cancelled.emit()" [disabled]="loading()" [attr.aria-label]="'common.close' | t">✕</button>
+    </div>
+
+    <div class="gp-modal-body">
+      <p class="gp-confirm-message">{{ message() || ('common.confirmActionMessage' | t) }}</p>
+
+      <div class="gp-field" *ngIf="showReasonInput()" style="margin-top: 14px;">
+        <label class="gp-label">{{ reasonLabel() || ('common.reasonOptional' | t) }}</label>
+        <textarea
+          class="gp-textarea"
+          rows="2"
+          [(ngModel)]="reasonText"
+          [placeholder]="reasonPlaceholder() || ('common.enterReason' | t)"
+        ></textarea>
+      </div>
+    </div>
+
+    <div class="gp-modal-footer">
+      <button type="button" class="btn btn-secondary" (click)="cancelled.emit()" [disabled]="loading()">
+        {{ cancelText() || ('common.cancel' | t) }}
+      </button>
+      <button
+        type="button"
+        class="btn"
+        [ngClass]="variant() === 'danger' ? 'btn-danger' : 'btn-primary'"
+        [disabled]="loading() || (requireReason() && !reasonText.trim())"
+        (click)="confirmAction()"
+      >
+        {{ loading() ? ('common.processing' | t) : (confirmText() || ('common.confirm' | t)) }}
+      </button>
+    </div>
+  </div>
+</div>

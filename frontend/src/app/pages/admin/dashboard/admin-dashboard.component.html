@@ -1,0 +1,444 @@
+<div class="gp-dash">
+  <!-- Top Quick Action Strip -->
+  <div class="gp-dash-topbar">
+    <div class="gp-dash-welcome">
+      <p class="gp-dash-desc">
+        {{ 'dashboard.description' | t }}
+      </p>
+    </div>
+    <div class="gp-dash-actions">
+      <button
+        type="button"
+        class="btn btn-secondary btn-sm"
+        [disabled]="loading()"
+        (click)="loadDashboardData()"
+      >
+        <app-gp-icon name="refresh" [size]="15"></app-gp-icon>
+        <span>{{ 'common.refresh' | t }}</span>
+      </button>
+      <a routerLink="/admin/payments" class="btn btn-outline btn-sm">
+        <app-gp-icon name="payments" [size]="15"></app-gp-icon>
+        <span>{{ 'dashboard.managePayments' | t }}</span>
+      </a>
+      <a routerLink="/admin/qr-checkin" class="btn btn-primary btn-sm">
+        <app-gp-icon name="qr" [size]="15"></app-gp-icon>
+        <span>{{ 'dashboard.scanQrCheckin' | t }}</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Loading Skeleton -->
+  <div class="gp-card gp-state-box" *ngIf="loading()">
+    <div class="gp-spinner"></div>
+    <h3>{{ 'dashboard.loadingTitle' | t }}</h3>
+    <p>{{ 'dashboard.loadingDesc' | t }}</p>
+  </div>
+
+  <!-- Error State -->
+  <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
+    <h3>{{ 'dashboard.errorTitle' | t }}</h3>
+    <p>{{ error() }}</p>
+    <button type="button" class="btn btn-primary" (click)="loadDashboardData()">{{ 'common.retry' | t }}</button>
+  </div>
+
+  <!-- DASHBOARD CONTENT -->
+  <ng-container *ngIf="!loading() && !error() && stats()">
+    <!-- 1. FOUR OVERVIEW STAT CARDS -->
+    <section class="gp-stat-grid" [attr.aria-label]="'dashboard.kpiAria' | t">
+      <!-- Stat 1: Total Members -->
+      <a routerLink="/admin/members" class="gp-stat-card">
+        <div class="gp-stat-top">
+          <span class="gp-stat-label">{{ 'dashboard.totalMembers' | t }}</span>
+          <span class="gp-icon-tile">
+            <app-gp-icon name="users" [size]="19"></app-gp-icon>
+          </span>
+        </div>
+        <div class="gp-stat-value tabular-nums">{{ kpiTotalMembers() | number:'1.0-0' }}</div>
+        <div class="gp-stat-foot">
+          <span class="gp-stat-pill">
+            <app-gp-icon name="trend-up" [size]="13"></app-gp-icon>
+            {{ 'dashboard.newThisMonth' | t: { count: memberStats()?.newMembersThisMonth ?? 0 } }}
+          </span>
+          <span class="gp-stat-sub tabular-nums">{{ 'dashboard.activeCount' | t: { count: kpiActiveMembers() } }}</span>
+        </div>
+      </a>
+
+      <!-- Stat 2: Active Memberships -->
+      <a routerLink="/admin/memberships" class="gp-stat-card">
+        <div class="gp-stat-top">
+          <span class="gp-stat-label">{{ 'dashboard.activeMemberships' | t }}</span>
+          <span class="gp-icon-tile">
+            <app-gp-icon name="membership" [size]="19"></app-gp-icon>
+          </span>
+        </div>
+        <div class="gp-stat-value tabular-nums">{{ kpiActiveMemberships() | number:'1.0-0' }}</div>
+        <div class="gp-stat-foot">
+          <span class="gp-stat-pill">
+            {{ 'dashboard.activeRatio' | t: { pct: activeMembershipRatio() } }}
+          </span>
+          <span class="gp-stat-sub tabular-nums">
+            {{ 'dashboard.pendingCount' | t: { count: memberStats()?.pendingMemberships ?? 0 } }}
+          </span>
+        </div>
+      </a>
+
+      <!-- Stat 3: Monthly Revenue (Admin) / Today's Classes (Employee) -->
+      <a
+        *ngIf="stats()?.admin as adm; else empThirdCard"
+        routerLink="/admin/payments"
+        class="gp-stat-card"
+      >
+        <div class="gp-stat-top">
+          <span class="gp-stat-label">{{ 'dashboard.monthlyRevenue' | t }}</span>
+          <span class="gp-icon-tile">
+            <app-gp-icon name="revenue" [size]="19"></app-gp-icon>
+          </span>
+        </div>
+        <div class="gp-stat-value tabular-nums">{{ formatCompactVnd(adm.monthlyRevenue) }}</div>
+        <div class="gp-stat-foot">
+          <span class="gp-stat-pill">{{ 'dashboard.thisMonth' | t }}</span>
+          <span class="gp-stat-sub tabular-nums">
+            {{ 'dashboard.totalRevenueSub' | t: { amount: formatCompactVnd(adm.totalRevenue) } }}
+          </span>
+        </div>
+      </a>
+      <ng-template #empThirdCard>
+        <a routerLink="/admin/schedule" class="gp-stat-card">
+          <div class="gp-stat-top">
+            <span class="gp-stat-label">{{ 'dashboard.todayClasses' | t }}</span>
+            <span class="gp-icon-tile">
+              <app-gp-icon name="calendar" [size]="19"></app-gp-icon>
+            </span>
+          </div>
+          <div class="gp-stat-value tabular-nums">{{ stats()?.employee?.todaySchedulesCount ?? 0 }}</div>
+          <div class="gp-stat-foot">
+            <span class="gp-stat-pill">{{ 'dashboard.todaySchedulePill' | t }}</span>
+            <span class="gp-stat-sub tabular-nums">
+              {{ 'dashboard.upcomingClassesSub' | t: { count: stats()?.employee?.upcomingSchedulesCount ?? 0 } }}
+            </span>
+          </div>
+        </a>
+      </ng-template>
+
+      <!-- Stat 4: Today's Check-ins -->
+      <a routerLink="/admin/qr-checkin" class="gp-stat-card">
+        <div class="gp-stat-top">
+          <span class="gp-stat-label">{{ 'dashboard.todayCheckins' | t }}</span>
+          <span class="gp-icon-tile">
+            <app-gp-icon name="activity" [size]="19"></app-gp-icon>
+          </span>
+        </div>
+        <div class="gp-stat-value tabular-nums">{{ kpiTodayCheckIns() | number:'1.0-0' }}</div>
+        <div class="gp-stat-foot">
+          <span class="gp-stat-pill">
+            {{ 'dashboard.inClubCount' | t: { count: checkInStats()?.currentlyCheckedIn ?? stats()?.employee?.currentlyCheckedInCount ?? 0 } }}
+          </span>
+          <span class="gp-stat-sub tabular-nums">
+            {{ 'dashboard.sevenDaysCheckins' | t: { count: weeklyTotalCheckIns() } }}
+          </span>
+        </div>
+      </a>
+    </section>
+
+    <!-- 2. MIDDLE ROW: MEMBERSHIP GROWTH CHART + TOP TRAINERS -->
+    <section class="gp-mid-grid">
+      <!-- Membership Growth Card -->
+      <div class="gp-card gp-panel">
+        <div class="gp-panel-head">
+          <div>
+            <h2 class="gp-panel-title">{{ 'dashboard.membershipGrowth' | t }}</h2>
+            <p class="gp-panel-sub">
+              {{ 'dashboard.membershipGrowthSub' | t: { months: growthRange() } }}
+            </p>
+          </div>
+          <div class="gp-tabs">
+            <button
+              type="button"
+              class="gp-tab"
+              [class.active]="growthRange() === 6"
+              (click)="setGrowthRange(6)"
+            >
+              {{ 'dashboard.range6M' | t }}
+            </button>
+            <button
+              type="button"
+              class="gp-tab"
+              [class.active]="growthRange() === 12"
+              (click)="setGrowthRange(12)"
+            >
+              {{ 'dashboard.range12M' | t }}
+            </button>
+          </div>
+        </div>
+
+        <div class="gp-growth-summary">
+          <div class="gp-growth-metric">
+            <span class="gp-growth-k">{{ 'dashboard.periodTotal' | t }}</span>
+            <strong class="gp-growth-v tabular-nums">{{ 'dashboard.packagesUnit' | t: { count: totalGrowthCount() } }}</strong>
+          </div>
+          <div class="gp-growth-divider"></div>
+          <div class="gp-growth-metric">
+            <span class="gp-growth-k">{{ 'dashboard.currentMonth' | t }}</span>
+            <strong class="gp-growth-v tabular-nums">{{ 'dashboard.packagesUnit' | t: { count: currentMonthGrowthCount() } }}</strong>
+          </div>
+          <div class="gp-growth-divider"></div>
+          <div class="gp-growth-metric">
+            <span class="gp-growth-k">{{ 'dashboard.activeNow' | t }}</span>
+            <strong class="gp-growth-v is-blue tabular-nums">{{ 'dashboard.packagesUnit' | t: { count: kpiActiveMemberships() } }}</strong>
+          </div>
+        </div>
+
+        <!-- SVG Smooth Blue Ocean Line & Area Chart -->
+        <div class="gp-line-chart-wrap">
+          <svg
+            class="gp-line-svg"
+            viewBox="0 0 640 220"
+            preserveAspectRatio="none"
+            role="img"
+            [attr.aria-label]="'dashboard.growthChartAria' | t"
+          >
+            <defs>
+              <linearGradient id="gpBlueOceanArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#1685E8" stop-opacity="0.20" />
+                <stop offset="100%" stop-color="#55B6F5" stop-opacity="0.01" />
+              </linearGradient>
+            </defs>
+
+            <!-- Horizontal subtle grid lines -->
+            <line x1="28" y1="26" x2="616" y2="26" class="gp-grid-line" />
+            <line x1="28" y1="78" x2="616" y2="78" class="gp-grid-line" />
+            <line x1="28" y1="130" x2="616" y2="130" class="gp-grid-line" />
+            <line x1="28" y1="182" x2="616" y2="182" class="gp-grid-baseline" />
+
+            <!-- Area fill -->
+            <path *ngIf="growthAreaPath()" [attr.d]="growthAreaPath()" fill="url(#gpBlueOceanArea)" />
+
+            <!-- Smooth curve line -->
+            <path
+              *ngIf="growthLinePath()"
+              [attr.d]="growthLinePath()"
+              fill="none"
+              stroke="#1685E8"
+              stroke-width="2.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+
+            <!-- Data points -->
+            <g *ngFor="let pt of growthPoints(); let idx = index">
+              <circle
+                [attr.cx]="pt.x"
+                [attr.cy]="pt.y"
+                [attr.r]="hoveredGrowthIndex() === idx ? 6 : 4.2"
+                fill="#FFFFFF"
+                stroke="#1685E8"
+                stroke-width="2.6"
+                class="gp-chart-dot"
+                (mouseenter)="hoveredGrowthIndex.set(idx)"
+                (mouseleave)="hoveredGrowthIndex.set(null)"
+              />
+            </g>
+          </svg>
+
+          <!-- Interactive Tooltip Pill -->
+          <div
+            class="gp-chart-tooltip tabular-nums"
+            *ngIf="activeGrowthPoint() as activePt"
+          >
+            <span>{{ activePt.subLabel }}:</span>
+            <strong>{{ 'dashboard.registrationsUnit' | t: { count: activePt.count } }}</strong>
+          </div>
+
+          <!-- X-Axis Month Labels -->
+          <div
+            class="gp-x-labels"
+            [style.grid-template-columns]="'repeat(' + growthPoints().length + ', minmax(0, 1fr))'"
+          >
+            <button
+              type="button"
+              class="gp-x-label-btn"
+              *ngFor="let pt of growthPoints(); let idx = index"
+              [class.is-active]="hoveredGrowthIndex() === idx"
+              (mouseenter)="hoveredGrowthIndex.set(idx)"
+              (mouseleave)="hoveredGrowthIndex.set(null)"
+            >
+              <span class="gp-x-val tabular-nums">{{ pt.count }}</span>
+              <span class="gp-x-mo">{{ pt.label }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top Trainers Card -->
+      <div class="gp-card gp-panel">
+        <div class="gp-panel-head">
+          <div>
+            <h2 class="gp-panel-title">{{ 'dashboard.topTrainers' | t }}</h2>
+            <p class="gp-panel-sub">{{ 'dashboard.topTrainersSub' | t }}</p>
+          </div>
+          <a routerLink="/admin/trainers" class="gp-view-link">
+            <span>{{ 'common.viewAll' | t }}</span>
+            <app-gp-icon name="arrow-right" [size]="14"></app-gp-icon>
+          </a>
+        </div>
+
+        <div class="gp-empty-inline" *ngIf="!topTrainers().length">
+          {{ 'dashboard.emptyTrainers' | t }}
+        </div>
+
+        <div class="gp-trainer-list" *ngIf="topTrainers().length">
+          <div class="gp-trainer-row" *ngFor="let tr of topTrainers(); let i = index">
+            <div class="gp-trainer-avatar" [class.is-top]="i === 0">
+              {{ tr.initials }}
+            </div>
+
+            <div class="gp-trainer-info">
+              <div class="gp-trainer-name-row">
+                <span class="gp-trainer-name">{{ tr.fullName }}</span>
+                <span class="gp-trainer-exp tabular-nums" *ngIf="tr.experienceYears > 0">
+                  {{ 'common.yearsExp' | t: { years: tr.experienceYears } }}
+                </span>
+              </div>
+              <div class="gp-trainer-spec">{{ tr.specialty }}</div>
+              <div class="gp-trainer-bar-track">
+                <div
+                  class="gp-trainer-bar-fill"
+                  [style.width.%]="tr.utilizationPct"
+                ></div>
+              </div>
+            </div>
+
+            <div class="gp-trainer-stats tabular-nums">
+              <strong class="gp-trainer-booked">{{ 'dashboard.trainerBookedCount' | t: { count: tr.bookedTotal } }}</strong>
+              <span class="gp-trainer-classes">{{ 'dashboard.trainerClassCount' | t: { count: tr.classCount } }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. BOTTOM ROW: CLASS/MEMBER ATTENDANCE + TODAY'S SCHEDULE -->
+    <section class="gp-bot-grid">
+      <!-- Class / Member Attendance Card -->
+      <div class="gp-card gp-panel">
+        <div class="gp-panel-head">
+          <div>
+            <h2 class="gp-panel-title">{{ 'dashboard.attendanceTitle' | t }}</h2>
+            <p class="gp-panel-sub">{{ 'dashboard.attendanceSub' | t }}</p>
+          </div>
+          <a
+            *ngIf="auth.isAdmin()"
+            routerLink="/admin/reports"
+            class="gp-view-link"
+          >
+            <span>{{ 'dashboard.analyticsLink' | t }}</span>
+            <app-gp-icon name="arrow-right" [size]="14"></app-gp-icon>
+          </a>
+        </div>
+
+        <!-- 7-Day Blue Ocean Column Chart -->
+        <div class="gp-att-chart">
+          <div class="gp-att-col" *ngFor="let bar of attendanceBars()">
+            <span class="gp-att-count tabular-nums">{{ bar.count }}</span>
+            <div class="gp-att-track">
+              <div
+                class="gp-att-fill"
+                [class.is-today]="bar.isToday"
+                [style.height.%]="bar.heightPct"
+              ></div>
+            </div>
+            <span class="gp-att-day" [class.is-today]="bar.isToday">{{ bar.dayLabel }}</span>
+            <span class="gp-att-date tabular-nums">{{ bar.shortDate }}</span>
+          </div>
+        </div>
+
+        <!-- Utilization Footer Box -->
+        <div class="gp-util-box">
+          <div class="gp-util-row">
+            <div>
+              <div class="gp-util-title">{{ 'dashboard.utilizationTitle' | t }}</div>
+              <div class="gp-util-sub tabular-nums">
+                {{ 'dashboard.utilizationSub' | t: { classes: totalUpcomingClasses(), checkins: weeklyTotalCheckIns() } }}
+              </div>
+            </div>
+            <span class="gp-util-pct tabular-nums">{{ utilizationRate() | number:'1.0-1' }}%</span>
+          </div>
+          <div class="gp-progress-track">
+            <div
+              class="gp-progress-bar"
+              [style.width.%]="utilizationRate() > 100 ? 100 : utilizationRate()"
+            ></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Today's Schedule Card -->
+      <div class="gp-card gp-panel">
+        <div class="gp-panel-head">
+          <div>
+            <div class="gp-title-with-pill">
+              <h2 class="gp-panel-title">{{ 'dashboard.todaySchedule' | t }}</h2>
+              <span class="gp-badge gp-badge-info tabular-nums">
+                {{ displayedSchedules().length }} {{ 'common.classes' | t }}
+              </span>
+            </div>
+            <p class="gp-panel-sub">
+              {{ (showingUpcomingFallback() ? 'dashboard.scheduleFallbackSub' : 'dashboard.scheduleTodaySub') | t }}
+            </p>
+          </div>
+          <a routerLink="/admin/schedule" class="btn btn-outline btn-sm">
+            <app-gp-icon name="calendar" [size]="14"></app-gp-icon>
+            <span>{{ 'dashboard.manageSchedule' | t }}</span>
+          </a>
+        </div>
+
+        <div class="gp-empty-inline" *ngIf="!displayedSchedules().length">
+          {{ 'dashboard.emptySchedule' | t }}
+        </div>
+
+        <div class="gp-sched-list" *ngIf="displayedSchedules().length">
+          <div class="gp-sched-item" *ngFor="let s of displayedSchedules()">
+            <div class="gp-sched-time tabular-nums">
+              <span class="gp-sched-start">{{ formatTime(s.startTime) }}</span>
+              <span class="gp-sched-end">{{ formatTime(s.endTime) }}</span>
+              <span class="gp-sched-day" *ngIf="showingUpcomingFallback()">
+                {{ formatShortDate(s.startTime) }}
+              </span>
+            </div>
+
+            <div class="gp-sched-main">
+              <div class="gp-sched-title-row">
+                <span class="gp-sched-title">{{ s.title }}</span>
+                <span class="gp-sched-cat" *ngIf="s.category">{{ s.category }}</span>
+              </div>
+              <div class="gp-sched-meta">
+                <span class="gp-sched-meta-item">
+                  <app-gp-icon name="dumbbell" [size]="13"></app-gp-icon>
+                  {{ s.trainerName || ('common.unknownTrainer' | t) }}
+                </span>
+                <span class="gp-sched-dot">·</span>
+                <span class="gp-sched-meta-item">
+                  <app-gp-icon name="map-pin" [size]="13"></app-gp-icon>
+                  {{ s.roomName }}
+                </span>
+              </div>
+            </div>
+
+            <div class="gp-sched-cap tabular-nums">
+              <div class="gp-sched-cap-top">
+                <strong>{{ s.bookedCount }}/{{ s.capacity }}</strong>
+                <span>{{ 'common.spots' | t }}</span>
+              </div>
+              <div class="gp-sched-mini-track">
+                <div
+                  class="gp-sched-mini-fill"
+                  [style.width.%]="capacityPct(s)"
+                ></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </ng-container>
+</div>

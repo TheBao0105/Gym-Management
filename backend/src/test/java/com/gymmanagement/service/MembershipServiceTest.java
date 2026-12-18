@@ -1,6 +1,6 @@
 package com.gymmanagement.service;
 
-import com.gymmanagement.dto.request.CancelMembershipRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateMembershipRequest;
 import com.gymmanagement.dto.request.RenewMembershipRequest;
 import com.gymmanagement.dto.response.MembershipResponse;
@@ -249,7 +249,7 @@ class MembershipServiceTest {
 
         when(membershipRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(activeM));
 
-        assertThatThrownBy(() -> membershipService.cancelMembership(50L, new CancelMembershipRequest("Đổi ý")))
+        assertThatThrownBy(() -> membershipService.cancelMembership(50L, new CancelRequest("Đổi ý")))
                 .isInstanceOf(ForbiddenException.class);
     }
 
@@ -308,7 +308,7 @@ class MembershipServiceTest {
                 .thenReturn(List.of(pendingQrPay));
         when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        MembershipResponse res = membershipService.cancelMembership(60L, new CancelMembershipRequest("Không mua nữa"));
+        MembershipResponse res = membershipService.cancelMembership(60L, new CancelRequest("Không mua nữa"));
 
         assertThat(res.status()).isEqualTo(MembershipStatus.CANCELLED);
         assertThat(pendingQrPay.getStatus()).isEqualTo(PaymentStatus.FAILED);
@@ -343,12 +343,12 @@ class MembershipServiceTest {
 
         // Cả ADMIN và EMPLOYEE đều bị chặn hủy gói thực tế đã quá endDate
         setPrincipal(adminUser);
-        assertThatThrownBy(() -> fixedService.cancelMembership(70L, new CancelMembershipRequest("Hủy nhầm gói hết hạn")))
+        assertThatThrownBy(() -> fixedService.cancelMembership(70L, new CancelRequest("Hủy nhầm gói hết hạn")))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("hết hạn");
 
         setPrincipal(employeeUser);
-        assertThatThrownBy(() -> fixedService.cancelMembership(70L, new CancelMembershipRequest("Hủy nhầm gói hết hạn")))
+        assertThatThrownBy(() -> fixedService.cancelMembership(70L, new CancelRequest("Hủy nhầm gói hết hạn")))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("hết hạn");
 
@@ -366,7 +366,7 @@ class MembershipServiceTest {
         when(paymentRepository.findByMembershipIdAndStatusForUpdate(71L, PaymentStatus.PENDING)).thenReturn(List.of());
         when(membershipRepository.save(any(Membership.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        MembershipResponse empCancelRes = fixedService.cancelMembership(71L, new CancelMembershipRequest("Hủy theo yêu cầu"));
+        MembershipResponse empCancelRes = fixedService.cancelMembership(71L, new CancelRequest("Hủy theo yêu cầu"));
         assertThat(empCancelRes.status()).isEqualTo(MembershipStatus.CANCELLED);
     }
 

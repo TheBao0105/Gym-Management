@@ -1,0 +1,84 @@
+<button
+  type="button"
+  class="gp-chat-launcher"
+  (click)="toggleChat()"
+  [class.active]="isOpen()"
+  [attr.aria-label]="(isOpen() ? 'aiCoach.closeChatAria' : 'aiCoach.launcherTitle') | t"
+  [attr.aria-expanded]="isOpen()"
+  [attr.title]="'aiCoach.launcherTitle' | t"
+>
+  <span aria-hidden="true">{{ isOpen() ? '✕' : 'AI' }}</span>
+</button>
+
+<div class="gp-chat-window" *ngIf="isOpen()">
+  <div class="gp-chat-header">
+    <div class="gp-chat-bot-info">
+      <div class="gp-chat-avatar">AI</div>
+      <div>
+        <div class="gp-chat-title">{{ 'aiCoach.title' | t }}</div>
+        <div class="gp-chat-subtitle">{{ 'aiCoach.widgetSubtitle' | t }}</div>
+      </div>
+    </div>
+    <div class="gp-chat-header-actions">
+      <a routerLink="/ai-coach" (click)="isOpen.set(false)" class="gp-chat-link" [attr.title]="'aiCoach.expandTitle' | t">
+        {{ 'aiCoach.expandBtn' | t }}
+      </a>
+      <button type="button" class="gp-chat-close" (click)="toggleChat()" [attr.aria-label]="'aiCoach.closeChatAria' | t">✕</button>
+    </div>
+  </div>
+
+  <div class="gp-chat-body" #scrollContainer>
+    <div class="gp-chat-loading" *ngIf="chatbot.isLoadingHistory()">
+      <span class="gp-spinner"></span> {{ 'aiCoach.loadingHistoryShort' | t }}
+    </div>
+
+    <div
+      *ngFor="let msg of chatbot.messages()"
+      class="gp-bubble-row"
+      [class.row-user]="msg.sender === 'user'"
+      [class.row-bot]="msg.sender === 'bot'"
+    >
+      <div class="gp-bubble" [class.bubble-error]="msg.isError">
+        <div class="gp-bubble-text" [innerHTML]="formatMessage(msg.text)"></div>
+        <div class="gp-bubble-time tabular-nums">{{ msg.timestamp }}</div>
+
+        <div class="gp-suggestions" *ngIf="msg.suggestions?.length">
+          <button
+            *ngFor="let sug of msg.suggestions"
+            type="button"
+            class="gp-suggestion-btn"
+            (click)="sendSuggestion(sug)"
+          >
+            {{ sug }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="gp-bubble-row row-bot" *ngIf="chatbot.isTyping()">
+      <div class="gp-bubble">
+        <div class="gp-typing-dots">
+          <span></span><span></span><span></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <form class="gp-chat-footer" (ngSubmit)="sendCurrentMessage()">
+    <input
+      type="text"
+      class="gp-input"
+      [(ngModel)]="inputText"
+      name="widgetChatInput"
+      [placeholder]="'aiCoach.widgetInputPlaceholder' | t"
+      autocomplete="off"
+    />
+    <button
+      type="submit"
+      class="btn btn-primary btn-sm"
+      [disabled]="!inputText.trim() || chatbot.isTyping()"
+    >
+      {{ 'aiCoach.sendShortBtn' | t }}
+    </button>
+  </form>
+</div>

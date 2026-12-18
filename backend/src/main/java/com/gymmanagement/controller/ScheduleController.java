@@ -1,8 +1,7 @@
 package com.gymmanagement.controller;
 
-import com.gymmanagement.dto.request.CancelScheduleRequest;
-import com.gymmanagement.dto.request.CreateScheduleRequest;
-import com.gymmanagement.dto.request.UpdateScheduleRequest;
+import com.gymmanagement.dto.request.CancelRequest;
+import com.gymmanagement.dto.request.ScheduleRequest;
 import com.gymmanagement.dto.response.ApiResponse;
 import com.gymmanagement.dto.response.PageResponse;
 import com.gymmanagement.dto.response.ScheduleResponse;
@@ -58,7 +57,7 @@ public class ScheduleController {
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Tạo lịch tập mới")
-    public ResponseEntity<ApiResponse<ScheduleResponse>> createSchedule(@Valid @RequestBody CreateScheduleRequest request) {
+    public ResponseEntity<ApiResponse<ScheduleResponse>> createSchedule(@Valid @RequestBody ScheduleRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Tạo lịch tập thành công", scheduleService.createSchedule(request)));
     }
@@ -68,7 +67,7 @@ public class ScheduleController {
     @Operation(summary = "Cập nhật lịch tập")
     public ResponseEntity<ApiResponse<ScheduleResponse>> updateSchedule(
             @PathVariable Long id,
-            @Valid @RequestBody UpdateScheduleRequest request
+            @Valid @RequestBody ScheduleRequest request
     ) {
         return ResponseEntity.ok(ApiResponse.ok("Cập nhật lịch tập thành công", scheduleService.updateSchedule(id, request)));
     }
@@ -78,7 +77,7 @@ public class ScheduleController {
     @Operation(summary = "Hủy lịch tập")
     public ResponseEntity<ApiResponse<ScheduleResponse>> cancelSchedule(
             @PathVariable Long id,
-            @Valid @RequestBody(required = false) CancelScheduleRequest request
+            @Valid @RequestBody(required = false) CancelRequest request
     ) {
         return ResponseEntity.ok(ApiResponse.ok("Hủy lịch tập thành công", scheduleService.cancelSchedule(id, request)));
     }

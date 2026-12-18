@@ -1,8 +1,7 @@
 package com.gymmanagement.service;
 
-import com.gymmanagement.dto.request.CancelScheduleRequest;
-import com.gymmanagement.dto.request.CreateScheduleRequest;
-import com.gymmanagement.dto.request.UpdateScheduleRequest;
+import com.gymmanagement.dto.request.CancelRequest;
+import com.gymmanagement.dto.request.ScheduleRequest;
 import com.gymmanagement.dto.response.PageResponse;
 import com.gymmanagement.dto.response.ScheduleResponse;
 import com.gymmanagement.entity.Booking;
@@ -78,7 +77,7 @@ public class ScheduleService {
     }
 
     @Transactional
-    public ScheduleResponse createSchedule(CreateScheduleRequest request) {
+    public ScheduleResponse createSchedule(ScheduleRequest request) {
         validateTimeRange(request.startTime(), request.endTime());
 
         Room room = findActiveRoomOrThrow(request.roomId());
@@ -111,7 +110,7 @@ public class ScheduleService {
     }
 
     @Transactional
-    public ScheduleResponse updateSchedule(Long id, UpdateScheduleRequest request) {
+    public ScheduleResponse updateSchedule(Long id, ScheduleRequest request) {
         Schedule schedule = findScheduleOrThrow(id);
         if (schedule.getStatus() != ScheduleStatus.SCHEDULED) {
             throw new BadRequestException("Chỉ có thể cập nhật lịch tập đang ở trạng thái SCHEDULED");
@@ -147,7 +146,7 @@ public class ScheduleService {
     }
 
     @Transactional
-    public ScheduleResponse cancelSchedule(Long id, CancelScheduleRequest request) {
+    public ScheduleResponse cancelSchedule(Long id, CancelRequest request) {
         Schedule schedule = findScheduleOrThrow(id);
         if (schedule.getStatus() != ScheduleStatus.SCHEDULED) {
             throw new BadRequestException("Chỉ có thể hủy lịch tập đang ở trạng thái SCHEDULED");

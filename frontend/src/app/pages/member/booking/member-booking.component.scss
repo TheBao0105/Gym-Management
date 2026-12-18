@@ -1,0 +1,102 @@
+.gp-day-pills {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  margin-bottom: 14px;
+}
+.gp-day-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 84px;
+  white-space: nowrap;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--gp-border);
+  background: #ffffff;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.gp-day-pill:hover {
+  border-color: var(--gp-primary);
+}
+.gp-day-pill.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+.gp-day-name { font-size: 0.75rem; font-weight: 600; opacity: 0.85; }
+.gp-day-num { font-size: 0.875rem; font-weight: 700; margin-top: 2px; }
+.gp-class-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+}
+.gp-class-card {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gp-class-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.gp-class-title {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--gp-heading);
+}
+.gp-class-desc {
+  font-size: 0.8125rem;
+  color: var(--gp-muted);
+  line-height: 1.45;
+}
+.gp-class-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.8125rem;
+  color: var(--gp-text);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #f1f5f9;
+}
+.gp-class-footer {
+  margin-top: auto;
+  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.gp-spots-pill {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #15803d;
+}
+.gp-spots-pill.spots-low { color: #b45309; }
+.gp-spots-pill.spots-full { color: #b91c1c; }
+.gp-confirm-summary {
+  background: #f8fafc;
+  border: 1px solid var(--gp-border);
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.875rem;
+}
+.gp-confirm-summary h4 {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--gp-heading);
+  margin-bottom: 4px;
+}
+.gp-policy-note {
+  margin-top: 12px;
+  font-size: 0.78rem;
+  color: var(--gp-muted);
+}

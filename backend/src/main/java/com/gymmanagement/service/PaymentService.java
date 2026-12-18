@@ -1,6 +1,6 @@
 package com.gymmanagement.service;
 
-import com.gymmanagement.dto.request.CancelPaymentRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateDirectPaymentRequest;
 import com.gymmanagement.dto.request.CreateQrPaymentRequest;
 import com.gymmanagement.dto.request.RefundPaymentRequest;
@@ -225,7 +225,7 @@ public class PaymentService {
     }
 
     @Transactional
-    public PaymentResponse cancelPayment(Long id, CancelPaymentRequest request) {
+    public PaymentResponse cancelPayment(Long id, CancelRequest request) {
         Long membershipId = paymentRepository.findMembershipIdById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch với id: " + id));
         membershipRepository.findByIdForUpdate(membershipId)

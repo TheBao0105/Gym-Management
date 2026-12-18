@@ -73,6 +73,7 @@ public class CheckInController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Long memberId,
             @RequestParam(required = false) CheckInStatus status,
+            @RequestParam(defaultValue = "false") boolean successfulOnly,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime fromTime,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime toTime,
             @RequestParam(defaultValue = "0") int page,
@@ -81,7 +82,7 @@ public class CheckInController {
             @RequestParam(defaultValue = "desc") String sortDir
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
-                checkInService.getHistory(keyword, memberId, status, fromTime, toTime, page, size, sortBy, sortDir)
+                checkInService.getHistory(keyword, memberId, status, successfulOnly, fromTime, toTime, page, size, sortBy, sortDir)
         ));
     }
 }

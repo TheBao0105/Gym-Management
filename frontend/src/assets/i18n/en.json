@@ -81,6 +81,21 @@
       "userFallback": "User"
     }
   },
+  "workoutHistory": {
+    "title": "Workout History",
+    "subtitle": "Your recorded gym visits, newest first",
+    "loading": "Loading workout history…",
+    "error": "Could not load workout history",
+    "empty": "No gym visits recorded yet",
+    "checkIn": "Check-in",
+    "checkOut": "Check-out",
+    "package": "Gym package",
+    "status": {
+      "CHECKED_IN": "Checked in",
+      "CHECKED_OUT": "Checked out",
+      "DENIED": "Denied"
+    }
+  },
   "navigation": {
     "brandAdmin": "Management Suite",
     "brandMember": "Member Portal",
@@ -250,7 +265,7 @@
     "monthShort": "M{{month}}",
     "monthYearFull": "{{month}}/{{year}}",
     "topTrainers": "Top Trainers",
-    "topTrainersSub": "Leading trainers & class booking utilization",
+    "topTrainersSub": "By bookings for classes from today onward",
     "emptyTrainers": "No active trainer records available.",
     "defaultSpecialty": "Personal Trainer",
     "trainerBookedCount": "{{count}} booked",
@@ -756,7 +771,8 @@
       "trainerField": "Trainer:",
       "notesForTrainer": "Notes for trainer (optional)",
       "notesPlaceholder": "e.g., First-time beginner...",
-      "policyNote": "Note: Free cancellation is supported up to 2 hours before class start time.",
+      "policyNote": "You can cancel more than 2 hours before the class starts.",
+      "bookingError": "Check your membership and available spots.",
       "toastBookedMsg": "Your spot in {{title}} is reserved."
     },
     "history": {

@@ -1,0 +1,40 @@
+<div class="gp-shell" [class.has-mobile-nav]="auth.isMember()">
+  <app-sidebar
+    [mobileOpen]="sidebarOpen()"
+    (closeMobile)="sidebarOpen.set(false)"
+  ></app-sidebar>
+
+  <div class="gp-main-col">
+    <app-header (toggleSidebar)="sidebarOpen.set(!sidebarOpen())"></app-header>
+
+    <main class="gp-content">
+      <router-outlet></router-outlet>
+    </main>
+  </div>
+
+  <!-- Sticky Mobile Bottom Navigation for Member Portal (<= 768px) -->
+  <nav class="gp-mobile-bottom-nav" *ngIf="auth.isMember()" [attr.aria-label]="'navigation.mobileNavAria' | t">
+    <a routerLink="/portal/dashboard" routerLinkActive="active" class="gp-mb-link">
+      <app-gp-icon name="home" [size]="18"></app-gp-icon>
+      <span>{{ 'navigation.mobileHome' | t }}</span>
+    </a>
+    <a routerLink="/portal/booking" routerLinkActive="active" class="gp-mb-link">
+      <app-gp-icon name="calendar" [size]="18"></app-gp-icon>
+      <span>{{ 'navigation.mobileBooking' | t }}</span>
+    </a>
+    <a routerLink="/portal/my-qr" routerLinkActive="active" class="gp-mb-link gp-mb-qr">
+      <app-gp-icon name="qr" [size]="18"></app-gp-icon>
+      <span>{{ 'navigation.mobileQr' | t }}</span>
+    </a>
+    <a routerLink="/portal/history" routerLinkActive="active" class="gp-mb-link">
+      <app-gp-icon name="history" [size]="18"></app-gp-icon>
+      <span>{{ 'navigation.mobileHistory' | t }}</span>
+    </a>
+    <a routerLink="/portal/payment" routerLinkActive="active" class="gp-mb-link">
+      <app-gp-icon name="payments" [size]="18"></app-gp-icon>
+      <span>{{ 'navigation.mobilePackage' | t }}</span>
+    </a>
+  </nav>
+
+  <app-toast></app-toast>
+</div>

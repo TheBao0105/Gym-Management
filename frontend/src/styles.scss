@@ -129,7 +129,7 @@ a { color: var(--gp-primary); }
 
 .tabular-nums { font-variant-numeric: tabular-nums; }
 .font-mono, .mono { font-family: var(--font-mono); }
-.text-right { text-align: right; }
+.text-right, .gp-table th.text-right { text-align: right; }
 .gp-text-primary { color: var(--gp-primary); }
 .gp-text-success { color: var(--gp-success-text); }
 .gp-text-muted { color: var(--gp-muted); }
@@ -529,6 +529,10 @@ textarea.form-control,
 
 /* Tables */
 .gp-table-wrap { width: 100%; overflow-x: auto; }
+.gp-cell-title { font-weight: 600; color: var(--gp-heading); }
+.gp-cell-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+.gp-row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
+.gp-row-actions-wrap { flex-wrap: wrap; }
 
 .gp-table {
   width: 100%;
@@ -559,6 +563,27 @@ textarea.form-control,
 .gp-table tbody tr { transition: background var(--gp-transition); }
 .gp-table tbody tr:hover { background: var(--gp-primary-softer); }
 .gp-table tbody tr:last-child td { border-bottom: none; }
+
+@media (max-width: 640px) {
+  .gp-table-cards {
+    &, tbody, tr { display: block; min-width: 0; }
+    thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    tr { padding: 10px 14px; border-bottom: 1px solid var(--gp-border); }
+    td {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      justify-items: end;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 0;
+      border: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: right;
+    }
+    td::before { content: attr(data-label); color: var(--gp-muted); text-align: left; }
+  }
+}
 
 /* Avatar */
 .gp-avatar {
@@ -691,7 +716,14 @@ textarea.form-control,
   margin: auto;
   animation: gp-fade-up 0.2s ease;
 }
-.gp-modal-lg { max-width: 720px; }
+.gp-modal-lg { max-width: 680px; }
+
+.gp-modal-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+.gp-col-span-2 { grid-column: span 2; }
 
 .gp-modal > form {
   display: flex;
@@ -762,6 +794,8 @@ textarea.form-control,
 }
 
 @media (max-width: 640px) {
+  .gp-modal-form-grid { grid-template-columns: 1fr; }
+  .gp-col-span-2 { grid-column: span 1; }
   .gp-kpi-grid { grid-template-columns: 1fr; }
   .form-grid-2 { grid-template-columns: 1fr; }
   .gp-card-pad { padding: 16px; }

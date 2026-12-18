@@ -1,0 +1,20 @@
+<div class="gp-lang-switcher" role="group" [attr.aria-label]="i18n.t('common.switchLanguage')">
+  <button
+    type="button"
+    class="gp-lang-btn"
+    [class.active]="i18n.lang() === 'vi'"
+    [attr.aria-pressed]="i18n.lang() === 'vi'"
+    (click)="select('vi')"
+  >
+    VI
+  </button>
+  <button
+    type="button"
+    class="gp-lang-btn"
+    [class.active]="i18n.lang() === 'en'"
+    [attr.aria-pressed]="i18n.lang() === 'en'"
+    (click)="select('en')"
+  >
+    EN
+  </button>
+</div>

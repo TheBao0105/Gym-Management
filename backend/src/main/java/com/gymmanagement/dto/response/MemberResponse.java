@@ -27,8 +27,6 @@ public record MemberResponse(
         LocalDate joinDate,
         MemberStatus status,
         String notes,
-        String checkinToken,
-        String qrPayload,
         boolean hasActiveMembership,
         long totalMemberships,
         LocalDateTime createdAt,
@@ -45,8 +43,6 @@ public record MemberResponse(
 
     public static MemberResponse from(Member member, long activeMemberships, long totalMemberships) {
         User user = member.getUser();
-        String token = member.getCheckinToken();
-        String payload = (token != null && !token.isBlank()) ? "GYM_QR:" + token : null;
         return new MemberResponse(
                 member.getId(),
                 member.getMemberCode(),
@@ -63,8 +59,6 @@ public record MemberResponse(
                 member.getJoinDate(),
                 member.getStatus(),
                 member.getNotes(),
-                token,
-                payload,
                 activeMemberships > 0,
                 totalMemberships,
                 member.getCreatedAt(),

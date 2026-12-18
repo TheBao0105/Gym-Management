@@ -44,10 +44,6 @@ export class I18nService {
     this.syncDocumentMetadata(normalized);
   }
 
-  toggleLang(): void {
-    this.setLang(this.lang() === 'vi' ? 'en' : 'vi');
-  }
-
   t(key: string, params?: Record<string, string | number | null | undefined>): string {
     const current = this.lang();
     if (!key) {

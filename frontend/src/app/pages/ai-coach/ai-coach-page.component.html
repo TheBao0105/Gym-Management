@@ -1,0 +1,88 @@
+<div class="gp-page gp-ai-page">
+  <div class="gp-page-header">
+    <div>
+      <h1 class="gp-page-title">{{ 'aiCoach.title' | t }}</h1>
+      <p class="gp-page-subtitle">{{ 'aiCoach.pageSubtitle' | t }}</p>
+    </div>
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm"
+      (click)="clearConfirmOpen.set(true)"
+      [disabled]="chatbot.isLoadingHistory() || chatbot.isTyping()"
+    >
+      {{ 'aiCoach.clearHistoryBtn' | t }}
+    </button>
+  </div>
+
+  <div class="gp-alert gp-alert-info" style="margin-bottom: 14px;">
+    <span>
+      <strong>{{ 'aiCoach.medicalNoticeStrong' | t }}</strong> {{ 'aiCoach.medicalNoticeText' | t }}
+    </span>
+  </div>
+
+  <div class="gp-card gp-ai-shell">
+    <div class="gp-ai-messages" #chatBody>
+      <div class="gp-chat-loading" *ngIf="chatbot.isLoadingHistory()">
+        <span class="gp-spinner"></span> {{ 'aiCoach.loadingHistory' | t }}
+      </div>
+
+      <div
+        *ngFor="let msg of chatbot.messages()"
+        class="gp-msg-row"
+        [class.is-user]="msg.sender === 'user'"
+      >
+        <div class="gp-msg-avatar" *ngIf="msg.sender === 'bot'">AI</div>
+        <div class="gp-msg-bubble" [class.is-error]="msg.isError">
+          <div class="gp-msg-text" [innerHTML]="formatMessage(msg.text)"></div>
+          <div class="gp-msg-time tabular-nums">{{ msg.timestamp }}</div>
+
+          <div class="gp-msg-suggestions" *ngIf="msg.suggestions?.length">
+            <button
+              *ngFor="let sug of msg.suggestions"
+              type="button"
+              class="gp-sug-chip"
+              (click)="sendPrompt(sug)"
+            >
+              {{ sug }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="gp-msg-row" *ngIf="chatbot.isTyping()">
+        <div class="gp-msg-avatar">AI</div>
+        <div class="gp-msg-bubble">
+          <div class="gp-typing-dots"><span></span><span></span><span></span></div>
+        </div>
+      </div>
+    </div>
+
+    <form class="gp-ai-input-bar" (ngSubmit)="onSend()">
+      <input
+        type="text"
+        class="gp-input"
+        [(ngModel)]="promptText"
+        name="aiPromptInput"
+        [placeholder]="'aiCoach.pageInputPlaceholder' | t"
+        autocomplete="off"
+      />
+      <button
+        type="submit"
+        class="btn btn-primary"
+        [disabled]="!promptText.trim() || chatbot.isTyping()"
+      >
+        {{ (chatbot.isTyping() ? 'aiCoach.replyingBtn' : 'aiCoach.sendQuestionBtn') | t }}
+      </button>
+    </form>
+  </div>
+
+  <app-confirm-dialog
+    [open]="clearConfirmOpen()"
+    [title]="'aiCoach.clearDialogTitle' | t"
+    [message]="'aiCoach.clearDialogMsg' | t"
+    [confirmText]="'aiCoach.clearDialogConfirm' | t"
+    variant="danger"
+    (cancelled)="clearConfirmOpen.set(false)"
+    (confirmed)="confirmClear()"
+  ></app-confirm-dialog>
+</div>

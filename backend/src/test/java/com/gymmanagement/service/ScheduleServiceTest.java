@@ -1,8 +1,7 @@
 package com.gymmanagement.service;
 
-import com.gymmanagement.dto.request.CancelScheduleRequest;
-import com.gymmanagement.dto.request.CreateScheduleRequest;
-import com.gymmanagement.dto.request.UpdateScheduleRequest;
+import com.gymmanagement.dto.request.CancelRequest;
+import com.gymmanagement.dto.request.ScheduleRequest;
 import com.gymmanagement.dto.response.ScheduleResponse;
 import com.gymmanagement.entity.Room;
 import com.gymmanagement.entity.Schedule;
@@ -107,7 +106,7 @@ class ScheduleServiceTest {
             return s;
         });
 
-        ScheduleResponse res = scheduleService.createSchedule(new CreateScheduleRequest(
+        ScheduleResponse res = scheduleService.createSchedule(new ScheduleRequest(
                 "Yoga Buổi Tối", "YOGA", ScheduleIntensity.MEDIUM, "Thư giãn",
                 10L, 20L, start, end, 20
         ));
@@ -121,7 +120,7 @@ class ScheduleServiceTest {
         LocalDateTime start = LocalDateTime.now().minusHours(2);
         LocalDateTime end = LocalDateTime.now().minusHours(1);
 
-        assertThatThrownBy(() -> scheduleService.createSchedule(new CreateScheduleRequest(
+        assertThatThrownBy(() -> scheduleService.createSchedule(new ScheduleRequest(
                 "Past", "YOGA", null, null, 10L, 20L, start, end, 10
         ))).isInstanceOf(BadRequestException.class);
     }
@@ -132,7 +131,7 @@ class ScheduleServiceTest {
         LocalDateTime end = start.plusHours(1);
         when(roomRepository.findByIdAndDeletedFalse(10L)).thenReturn(Optional.of(room));
 
-        assertThatThrownBy(() -> scheduleService.createSchedule(new CreateScheduleRequest(
+        assertThatThrownBy(() -> scheduleService.createSchedule(new ScheduleRequest(
                 "Too Big", "YOGA", null, null, 10L, 20L, start, end, 30
         ))).isInstanceOf(BadRequestException.class);
     }
@@ -145,7 +144,7 @@ class ScheduleServiceTest {
         when(trainerRepository.findByIdAndDeletedFalse(20L)).thenReturn(Optional.of(trainer));
         when(scheduleRepository.existsOverlappingRoomSchedule(10L, start, end, null)).thenReturn(true);
 
-        assertThatThrownBy(() -> scheduleService.createSchedule(new CreateScheduleRequest(
+        assertThatThrownBy(() -> scheduleService.createSchedule(new ScheduleRequest(
                 "Overlap Room", "YOGA", null, null, 10L, 20L, start, end, 15
         ))).isInstanceOf(ConflictException.class);
     }
@@ -159,7 +158,7 @@ class ScheduleServiceTest {
         when(scheduleRepository.existsOverlappingRoomSchedule(10L, start, end, null)).thenReturn(false);
         when(scheduleRepository.existsOverlappingTrainerSchedule(20L, start, end, null)).thenReturn(true);
 
-        assertThatThrownBy(() -> scheduleService.createSchedule(new CreateScheduleRequest(
+        assertThatThrownBy(() -> scheduleService.createSchedule(new ScheduleRequest(
                 "Overlap Trainer", "YOGA", null, null, 10L, 20L, start, end, 15
         ))).isInstanceOf(ConflictException.class);
     }
@@ -178,7 +177,7 @@ class ScheduleServiceTest {
         when(scheduleRepository.findByIdWithDetails(5L)).thenReturn(Optional.of(existing));
         when(roomRepository.findByIdAndDeletedFalse(10L)).thenReturn(Optional.of(room));
 
-        assertThatThrownBy(() -> scheduleService.updateSchedule(5L, new UpdateScheduleRequest(
+        assertThatThrownBy(() -> scheduleService.updateSchedule(5L, new ScheduleRequest(
                 "Shrink", "YOGA", null, null, 10L, 20L, start, end, 5
         ))).isInstanceOf(BadRequestException.class);
     }
@@ -197,7 +196,7 @@ class ScheduleServiceTest {
         when(bookingRepository.findByScheduleIdAndStatus(5L, BookingStatus.BOOKED)).thenReturn(List.of());
         when(scheduleRepository.save(any(Schedule.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        ScheduleResponse res = scheduleService.cancelSchedule(5L, new CancelScheduleRequest("HLV bận"));
+        ScheduleResponse res = scheduleService.cancelSchedule(5L, new CancelRequest("HLV bận"));
         assertThat(res.status()).isEqualTo(ScheduleStatus.CANCELLED);
         assertThat(res.cancelReason()).isEqualTo("HLV bận");
     }

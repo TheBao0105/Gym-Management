@@ -1,0 +1,86 @@
+.gp-hero-card {
+  background: #101827;
+  color: #ffffff;
+  border-radius: 16px;
+  padding: 28px 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  box-shadow: 0 10px 25px rgba(16, 24, 39, 0.14);
+}
+.gp-hero-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+.gp-hero-code {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.25);
+  color: #93c5fd;
+  font-weight: 600;
+}
+.gp-hero-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+}
+.gp-hero-sub {
+  margin-top: 6px;
+  font-size: 0.9375rem;
+  color: #cbd5e1;
+}
+.gp-hero-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gp-btn-dark-outline {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.gp-btn-dark-outline:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.gp-portal-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.gp-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.gp-card-head h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--gp-heading);
+}
+.gp-list { display: flex; flex-direction: column; gap: 10px; }
+.gp-list-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--gp-border);
+  background: #f8fafc;
+}
+.gp-item-title { font-weight: 600; font-size: 0.875rem; color: var(--gp-heading); }
+.gp-item-sub { font-size: 0.78rem; color: var(--gp-muted); margin-top: 2px; }
+.gp-item-right { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 0.85rem; }
+.gp-empty-inline { text-align: center; padding: 20px 0; color: var(--gp-muted); font-size: 0.875rem; }
+@media (max-width: 900px) {
+  .gp-portal-two-col { grid-template-columns: 1fr; }
+  .gp-hero-card { padding: 22px 20px; }
+}

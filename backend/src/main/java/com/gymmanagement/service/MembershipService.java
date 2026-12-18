@@ -1,6 +1,6 @@
 package com.gymmanagement.service;
 
-import com.gymmanagement.dto.request.CancelMembershipRequest;
+import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateMembershipRequest;
 import com.gymmanagement.dto.request.RenewMembershipRequest;
 import com.gymmanagement.dto.response.MembershipResponse;
@@ -184,7 +184,7 @@ public class MembershipService {
     }
 
     @Transactional
-    public MembershipResponse cancelMembership(Long id, CancelMembershipRequest request) {
+    public MembershipResponse cancelMembership(Long id, CancelRequest request) {
         Membership membership = lockMembershipOrThrow(id);
         Role currentRole = SecurityUtils.getCurrentUserRole();
         if (currentRole == Role.MEMBER) {

@@ -11,8 +11,17 @@ public record DashboardStatisticsResponse(
         Role role,
         AdminDashboard admin,
         EmployeeDashboard employee,
-        MemberDashboard member
+        MemberDashboard member,
+        List<MonthlyGrowth> membershipGrowth,
+        List<TrainerRank> topTrainers
 ) {
+    public record MonthlyGrowth(String month, long count) {}
+
+    public record TrainerRank(
+            long id, String fullName, String specialties, int experienceYears,
+            long classCount, long bookedTotal, long capacity
+    ) {}
+
     public record AdminDashboard(
             long totalMembers,
             long activeMembers,

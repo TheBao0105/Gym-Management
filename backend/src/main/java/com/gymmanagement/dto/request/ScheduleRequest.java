@@ -5,7 +5,7 @@ import jakarta.validation.constraints.*;
 
 import java.time.LocalDateTime;
 
-public record UpdateScheduleRequest(
+public record ScheduleRequest(
         @NotBlank(message = "Tiêu đề lịch tập không được để trống")
         @Size(min = 2, max = 150, message = "Tiêu đề phải từ 2 đến 150 ký tự")
         String title,
