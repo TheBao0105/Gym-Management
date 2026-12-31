@@ -4,7 +4,6 @@
       <h1 class="gp-page-title">{{ 'workoutHistory.title' | t }}</h1>
       <p class="gp-page-subtitle">{{ 'workoutHistory.subtitle' | t }}</p>
     </div>
-    <a routerLink="/portal/history" class="btn btn-secondary">{{ 'navigation.portalHistory' | t }}</a>
   </div>
 
   @if (loading()) {
@@ -43,8 +42,9 @@
                   <td [attr.data-label]="'workoutHistory.package' | t">{{ visit.packageName || '—' }}</td>
                   <td [attr.data-label]="'common.status' | t">
                     <span class="gp-badge" [class.gp-badge-success]="visit.status === 'CHECKED_OUT'"
-                      [class.gp-badge-info]="visit.status === 'CHECKED_IN'">
-                      {{ ('workoutHistory.status.' + visit.status) | t }}
+                      [class.gp-badge-info]="visit.status === 'CHECKED_IN'"
+                      [class.gp-badge-warning]="visit.status === 'AUTO_CLOSED'">
+                      {{ (visit.workoutConfirmedAt && visit.status !== 'AUTO_CLOSED' ? (visit.status === 'CHECKED_OUT' ? 'checkin.successful' : 'checkin.waitCheckout') : 'workoutHistory.status.' + visit.status) | t }}
                     </span>
                   </td>
                 </tr>

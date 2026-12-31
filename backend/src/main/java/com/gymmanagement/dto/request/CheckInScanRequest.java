@@ -11,6 +11,11 @@ public record CheckInScanRequest(
 
         CheckInMethod method,
 
-        Long bookingId
+        Long bookingId,
+
+        Long verifiedMemberId
 ) {
+    public CheckInScanRequest(String code, CheckInMethod method, Long bookingId) {
+        this(code, method, bookingId, null);
+    }
 }

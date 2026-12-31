@@ -38,7 +38,6 @@ public record CreatePackageRequest(
         Integer ptSessionsIncluded,
 
         Boolean allowSauna,
-        Boolean allowGuests,
         Boolean popular
 ) {
 }

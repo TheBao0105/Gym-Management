@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 
 @Entity
 @Table(name = "schedules")
@@ -15,10 +16,25 @@ import java.time.LocalDateTime;
 @Setter
 @NoArgsConstructor
 public class Schedule {
+    private static final LocalTime OPEN = LocalTime.of(6, 0);
+    private static final LocalTime CLOSE = LocalTime.of(22, 0);
+
+    public static boolean openAt(LocalTime time) {
+        return !time.isBefore(OPEN) && time.isBefore(CLOSE);
+    }
+
+    public static boolean withinHours(LocalDateTime start, LocalDateTime end) {
+        return start.toLocalDate().equals(end.toLocalDate()) && openAt(start.toLocalTime())
+                && end.isAfter(start) && !end.toLocalTime().isAfter(CLOSE);
+    }
+
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Column(name = "series_id", length = 36)
+    private String seriesId;
 
     @Column(nullable = false, length = 150)
     private String title;
@@ -49,6 +65,9 @@ public class Schedule {
 
     @Column(nullable = false)
     private Integer capacity;
+
+    @Column(name = "personal_training", nullable = false)
+    private boolean personalTraining;
 
     @Column(name = "booked_count", nullable = false)
     private Integer bookedCount = 0;

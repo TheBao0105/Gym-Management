@@ -27,7 +27,9 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
+
+import static com.gymmanagement.service.TextNormalizer.joinLines;
+import static com.gymmanagement.service.TextNormalizer.trimOrNull;
 
 @Service
 @RequiredArgsConstructor
@@ -56,8 +58,8 @@ public class TrainerService {
         Sort.Direction direction = "asc".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
         Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100), Sort.by(direction, sortField));
 
-        String normalizedKeyword = StringUtils.hasText(keyword) ? keyword.trim() : null;
-        String normalizedSpecialty = StringUtils.hasText(specialty) ? specialty.trim() : null;
+        String normalizedKeyword = TextNormalizer.searchTerm(keyword);
+        String normalizedSpecialty = TextNormalizer.searchTerm(specialty);
 
         Page<TrainerResponse> result = trainerRepository
                 .searchTrainers(normalizedKeyword, normalizedSpecialty, effectiveStatus, pageable)
@@ -86,38 +88,25 @@ public class TrainerService {
                         toLocalDateTime(row[4]),
                         ((Number) row[5]).intValue(),
                         ((Number) row[6]).intValue(),
-                        (String) row[7]
+                        (String) row[7],
+                        Boolean.TRUE.equals(row[8])
                 ))
                 .toList();
     }
 
     @Transactional
     public TrainerResponse createTrainer(CreateTrainerRequest request) {
-        String normalizedEmail = normalizeEmail(request.email());
-        String normalizedPhone = trimOrNull(request.phone());
-
-        if (normalizedEmail != null && trainerRepository.existsByEmailIgnoreCaseAndDeletedFalse(normalizedEmail)) {
-            throw new ConflictException("Email huấn luyện viên đã tồn tại: " + normalizedEmail);
-        }
-        if (normalizedPhone != null && trainerRepository.existsByPhoneAndDeletedFalse(normalizedPhone)) {
-            throw new ConflictException("Số điện thoại huấn luyện viên đã tồn tại: " + normalizedPhone);
-        }
-
-        String code = resolveTrainerCode(request.code());
-
         Trainer trainer = new Trainer();
-        trainer.setCode(code);
+        setContactDetails(trainer, request.email(), request.phone());
+        trainer.setCode(resolveTrainerCode(request.code()));
         trainer.setFullName(request.fullName().trim());
         trainer.setNickname(trimOrNull(request.nickname()));
-        trainer.setPhone(normalizedPhone);
-        trainer.setEmail(normalizedEmail);
         trainer.setSpecialties(joinLines(request.specialties()));
         trainer.setCertifications(joinLines(request.certifications()));
         trainer.setBio(trimOrNull(request.bio()));
         trainer.setExperienceYears(request.experienceYears());
-        trainer.setHourlyRate(request.hourlyRate());
+        if (request.trainerLevel() != null) trainer.setTrainerLevel(request.trainerLevel());
         trainer.setAvatarUrl(trimOrNull(request.avatarUrl()));
-        trainer.setStatus(TrainerStatus.ACTIVE);
 
         return TrainerResponse.from(trainerRepository.save(trainer));
     }
@@ -125,25 +114,18 @@ public class TrainerService {
     @Transactional
     public TrainerResponse updateTrainer(Long id, UpdateTrainerRequest request) {
         Trainer trainer = findTrainerOrThrow(id);
-        String normalizedEmail = normalizeEmail(request.email());
-        String normalizedPhone = trimOrNull(request.phone());
-
-        if (normalizedEmail != null && trainerRepository.existsByEmailIgnoreCaseAndDeletedFalseAndIdNot(normalizedEmail, id)) {
-            throw new ConflictException("Email huấn luyện viên đã tồn tại: " + normalizedEmail);
+        if (request.trainerLevel() != null && request.trainerLevel() != trainer.getTrainerLevel()
+                && trainerRepository.countUpcomingScheduledByTrainerId(id) > 0) {
+            throw new ConflictException("Cần xử lý các lịch dạy sắp tới trước khi đổi hạng HLV");
         }
-        if (normalizedPhone != null && trainerRepository.existsByPhoneAndDeletedFalseAndIdNot(normalizedPhone, id)) {
-            throw new ConflictException("Số điện thoại huấn luyện viên đã tồn tại: " + normalizedPhone);
-        }
-
+        setContactDetails(trainer, request.email(), request.phone());
         trainer.setFullName(request.fullName().trim());
         trainer.setNickname(trimOrNull(request.nickname()));
-        trainer.setPhone(normalizedPhone);
-        trainer.setEmail(normalizedEmail);
         trainer.setSpecialties(joinLines(request.specialties()));
         trainer.setCertifications(joinLines(request.certifications()));
         trainer.setBio(trimOrNull(request.bio()));
         trainer.setExperienceYears(request.experienceYears());
-        trainer.setHourlyRate(request.hourlyRate());
+        if (request.trainerLevel() != null) trainer.setTrainerLevel(request.trainerLevel());
         trainer.setAvatarUrl(trimOrNull(request.avatarUrl()));
 
         return TrainerResponse.from(trainerRepository.save(trainer));
@@ -155,6 +137,9 @@ public class TrainerService {
         if (request.status() != TrainerStatus.ACTIVE && trainerRepository.countUpcomingScheduledByTrainerId(id) > 0) {
             throw new ConflictException("Huấn luyện viên đang có lịch dạy sắp diễn ra, vui lòng hủy hoặc chuyển lịch trước");
         }
+        if (request.status() != TrainerStatus.ACTIVE && trainerRepository.countOpenPtSessions(id) > 0) {
+            throw new ConflictException("Cần chốt buổi PT trước khi ngừng hoạt động HLV");
+        }
         trainer.setStatus(request.status());
         return TrainerResponse.from(trainerRepository.save(trainer));
     }
@@ -164,6 +149,9 @@ public class TrainerService {
         Trainer trainer = findTrainerOrThrow(id);
         if (trainerRepository.countUpcomingScheduledByTrainerId(id) > 0) {
             throw new ConflictException("Không thể xóa huấn luyện viên đang có lịch dạy sắp diễn ra");
+        }
+        if (trainerRepository.countOpenPtSessions(id) > 0) {
+            throw new ConflictException("Cần chốt buổi PT trước khi xóa HLV");
         }
         trainer.setDeleted(true);
         trainer.setStatus(TrainerStatus.INACTIVE);
@@ -202,22 +190,21 @@ public class TrainerService {
         return null;
     }
 
-    private static String joinLines(List<String> items) {
-        if (items == null || items.isEmpty()) {
-            return null;
+    private void setContactDetails(Trainer trainer, String rawEmail, String rawPhone) {
+        Long id = trainer.getId();
+        String email = StringUtils.hasText(rawEmail) ? rawEmail.trim().toLowerCase() : null;
+        String phone = trimOrNull(rawPhone);
+        if (email != null && (id == null
+                ? trainerRepository.existsByEmailIgnoreCaseAndDeletedFalse(email)
+                : trainerRepository.existsByEmailIgnoreCaseAndDeletedFalseAndIdNot(email, id))) {
+            throw new ConflictException("Email huấn luyện viên đã tồn tại: " + email);
         }
-        String joined = items.stream()
-                .filter(StringUtils::hasText)
-                .map(String::trim)
-                .collect(Collectors.joining("\n"));
-        return joined.isEmpty() ? null : joined;
-    }
-
-    private static String normalizeEmail(String email) {
-        return StringUtils.hasText(email) ? email.trim().toLowerCase() : null;
-    }
-
-    private static String trimOrNull(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
+        if (phone != null && (id == null
+                ? trainerRepository.existsByPhoneAndDeletedFalse(phone)
+                : trainerRepository.existsByPhoneAndDeletedFalseAndIdNot(phone, id))) {
+            throw new ConflictException("Số điện thoại huấn luyện viên đã tồn tại: " + phone);
+        }
+        trainer.setEmail(email);
+        trainer.setPhone(phone);
     }
 }

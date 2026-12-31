@@ -17,12 +17,14 @@ import java.time.format.DateTimeFormatter;
 public class GymE2E {
  static ChromeDriver d;
  static WebDriverWait wait;
- static final String root="http://localhost:"+Integer.getInteger("gym.uiPort",4200);
+ static final String root="http://localhost:4200";
  static Properties props=new Properties();
  static final boolean headless=Boolean.getBoolean("gym.headless");
  static final int delay=Integer.getInteger("gym.delay",0);
  static final String plan=System.getProperty("gym.plan","Direct");
  static final String selected=System.getProperty("gym.cases","");
+ static final String STANDARD_PLAN="Standard 90 ngày";
+ static final String PREMIUM_PLAN="Premium 180 ngày";
  static final Map<String,Scenario> scenarios=new LinkedHashMap<>();
  static int planned;
  static String session;
@@ -34,7 +36,10 @@ public class GymE2E {
   // Prefer a real navigation click. Direct URLs also exercise role guards and reloads.
   if(!d.getCurrentUrl().equals(root+path)&&all(".gp-modal").isEmpty()){
    for(WebElement link:all("a[href='"+path+"']")){
-    if(link.isDisplayed()){link.click();url(path);pause();return;}
+    if(link.isDisplayed()){
+     if(String.valueOf(link.getDomAttribute("class")).contains("gp-header-user"))until(()->all(".gp-toast-item").isEmpty());
+     link.click();url(path);pause();return;
+    }
    }
   }
   d.get(root+path);pause();
@@ -48,21 +53,24 @@ public class GymE2E {
   session=null;
   if(d!=null){d.quit();d=null;}
   ChromeOptions opt=new ChromeOptions();
-  opt.addArguments("--lang=vi","--disable-background-networking");
+  opt.addArguments("--incognito","--lang=vi","--disable-background-networking");
   if(headless)opt.addArguments("--headless=new","--window-size=1440,1050");
   else opt.addArguments("--start-maximized");
   opt.setExperimentalOption("prefs",Map.of("credentials_enable_service",false,"profile.password_manager_enabled",false));
   d=new ChromeDriver(opt);wait=new WebDriverWait(d,Duration.ofSeconds(7));wait.pollingEvery(Duration.ofMillis(150));wait.ignoring(StaleElementReferenceException.class);
   browser=d.getCapabilities().getBrowserVersion();
+  go("/login");
+  el("#loginEmail");
   if(!user.isBlank()){
-   login(user,props.getProperty("DEMO_"+(user.equals("staff")?"EMPLOYEE":user.equals("admin")?"ADMIN":"MEMBER")+"_PASSWORD"));
+   String role=switch(user){case "admin"->"ADMIN";case "staff"->"EMPLOYEE";case "trainer"->"TRAINER";default->"MEMBER";};
+   login(user,props.getProperty("E2E_"+role+"_PASSWORD"));
    wait.until(x->x.getCurrentUrl().contains("/dashboard"));
    pause();
   }
   session=user;
  }
  static void prepare(String id){
-  if(id.equals("TC-QR-04")&&expired==null){open("member20");expired=qr("DEMO-20");}
+  if(id.equals("TC-QR-04")&&expired==null){open(expiredUser);expired=expiredQr();}
   if(id.equals("TC-QR-01")&&active==null){open("member01");active=qr("DEMO-01");}
   String role=scenarios.get(id).user();
   if(!role.equals(session))open(role);
@@ -90,9 +98,8 @@ public class GymE2E {
  }
  static String scope(String id){
   return switch(id){
-   case "TC-AI-01","TC-REG-04"->"Demo · Gemini tắt";
-   case "TC-MBS-01","TC-MBS-06"->"Demo · ngân hàng tắt";
-   case "TC-PAY-01"->"Chỉ mở biểu mẫu";
+   case "TC-AI-01","TC-REG-04"->"Gemini tắt";
+   case "TC-MBS-01","TC-MBS-06"->"Đơn chờ thanh toán";
    case "TC-QR-01","TC-QR-02","TC-QR-03","TC-QR-04"->"Ảnh PNG";
    default->"";
   };
@@ -115,8 +122,8 @@ public class GymE2E {
   if(!details)limitRepeatedCdpWarnings();
   check(System.out.charset().newEncoder().canEncode("Đăng ký, sửa hồ sơ, đổi mật khẩu"),
     "Console cannot encode Vietnamese. Start Selenium with run.ps1 (UTF-8).");
-  try(var r=Files.newBufferedReader(Path.of("backend/.env.demo"))){props.load(r);}
-  System.out.println("Demo cục bộ · Không thu tiền thật. Các ca VietQR và AI Coach kiểm tra lỗi thiếu cấu hình.");
+  try(var r=Files.newBufferedReader(Path.of("e2e/selenium/.env.e2e"))){props.load(r);}
+  System.out.println("Selenium · Dữ liệu riêng, không chuyển tiền.");
  }
 
  static final Path out=Path.of("e2e","selenium","target","run-"+LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
@@ -126,6 +133,8 @@ public class GymE2E {
  static boolean flow;
  static String browser="";
  static byte[] active,expired;
+ static final String expiredCode="DEMO-19";
+ static final String expiredUser="staff";
  interface Check {void run() throws Exception;}
  record Scenario(String user,String title,Check fn){}
  static class Missing extends RuntimeException {Missing(String msg){super(msg);}}
@@ -174,7 +183,7 @@ public class GymE2E {
   if(status.equals("FAIL"))throw new AssertionError(id+" · "+note);
  }
  static void report()throws IOException{
-  String head="# GymPro – Selenium WebDriver + TestNG\n\n"+out.getFileName()+" · Chrome "+browser+" · Java "+System.getProperty("java.version")+" · Dữ liệu demo cục bộ · "+plan+" · Đã chạy "+lines.size()+"/"+planned+"\n\n"+
+  String head="# GymPro – Selenium WebDriver + TestNG\n\n"+out.getFileName()+" · Chrome "+browser+" · Java "+System.getProperty("java.version")+" · Selenium 4200 · "+plan+" · Đã chạy "+lines.size()+"/"+planned+"\n\n"+
    "**"+pass+" PASS, "+fail+" FAIL, "+blocked+" BLOCKED**, "+(planned-lines.size())+" chưa chạy. Thời gian gồm thao tác trình duyệt và thu minh chứng, không dùng để kết luận hiệu năng API.\n\n"+
    "Các ca giao diện được đánh mã riêng. Chặn điều hướng chưa chứng minh quyền API. Đọc ảnh QR không thay thế thử webcam. Không thử thu tiền, hoàn tiền thật hay Gemini trực tiếp. Ảnh được bỏ qua tại màn hình nhạy cảm.\n\n"+
    "| Mã | Kịch bản và kết quả mong đợi | Kết quả | Thực tế | ms | Ảnh |\n|---|---|---|---|---:|---|\n";
@@ -201,7 +210,19 @@ public class GymE2E {
  }
  static byte[] qr(String code){
   visible("/portal/my-qr",".gp-qr-card img");check(el(".gp-code-tag").getText().equals(code),"Sai chủ thẻ");
-  String src=el(".gp-qr-card img").getDomAttribute("src");
+  check(!body().contains("GYM_QR:"),"Hiển thị chuỗi QR trên thẻ");
+  return readPng(code,".gp-qr-card img");
+ }
+ static byte[] expiredQr(){
+  filterList("members",expiredCode);
+  find("tbody tr",expiredCode).findElement(By.cssSelector("button.btn-primary")).click();
+  find(".gp-qr-member-code",expiredCode);
+  byte[] png=readPng(expiredCode,".gp-qr-frame img");
+  click(".gp-modal-close");
+  return png;
+ }
+ static byte[] readPng(String code,String selector){
+  String src=el(selector).getDomAttribute("src");
   check(src.startsWith("data:image/png;base64,"),"Ảnh không phải PNG");
   byte[] png=Base64.getDecoder().decode(src.split(",",2)[1]);
   check(png.length>8&&java.nio.ByteBuffer.wrap(png).getLong()==0x89504e470d0a1a0aL,"Sai chữ ký PNG");
@@ -232,11 +253,39 @@ public class GymE2E {
    find(".gp-alert-danger","không chính xác");
   });
   test("member01","TC-MBS-02","UC-09 · Hiển thị gói đang hiệu lực và bảng giá có gói Standard",()->{
-   go("/portal/payment");text("Gói đang hiệu lực");text("Standard Gym Fit");text("Bảng giá");
+   go("/portal/payment");text("Gói đang hiệu lực");find(".gp-card-pad","Standard Gym Fit");
+   check(all(".gp-pkg-card").isEmpty(),"Bảng giá phải thu gọn khi đã có gói");
+   click(".catalog-toggle");text("Bảng giá");
+   WebElement self=find(".gp-pkg-card","Tự tập 30 ngày");
+   check(self.findElements(By.cssSelector("a[href*='/portal/booking']")).isEmpty(),"Gói tự tập không được đặt lớp hoặc PT");
+   WebElement standard=find(".gp-pkg-card",STANDARD_PLAN);
+   check(standard.findElements(By.cssSelector("a[href*='type=group'][href*='tier=STANDARD']")).size()==1
+     && standard.findElements(By.cssSelector("a[href*='type=pt']")).isEmpty(),"Standard chỉ được xem lớp nhóm");
+   WebElement standalone=find(".gp-pkg-card","PT 1-1 · 5 buổi");
+   check(standalone.findElements(By.cssSelector("a[href*='type=pt'][href*='tier=PT_ONLY']")).size()==1
+     && standalone.findElements(By.cssSelector("a[href*='type=group']")).isEmpty(),"Sai quyền đặt lịch của gói PT riêng");
+   WebElement premium=find(".gp-pkg-card",PREMIUM_PLAN);
+   check(premium.findElements(By.cssSelector("a[href*='tier=PREMIUM']")).size()==2
+     && premium.findElements(By.cssSelector("a[href*='type=group'][href*='tier=PREMIUM']")).size()==1,"Thiếu bộ lọc lớp nhóm hoặc PT của Premium");
+   check(all(".gp-pkg-card").stream().map(WebElement::getText).noneMatch(name->name.contains("Standard Gym Fit")
+     || name.contains("VIP Silver Pass")),"Gói cũ vẫn xuất hiện trong bảng giá bán mới");
+   premium.findElement(By.cssSelector("a[href*='type=pt'][href*='tier=PREMIUM']")).click();
+   find(".gp-alert-info","VIP");
+   until(()->all(".gp-spinner").isEmpty());
+   check(all(".gp-class-card button").isEmpty(),"Lịch xem trước cho phép đặt bằng gói khác");
+   click(".gp-alert-info a[href*='packageId=']");
+   find(".gp-pkg-card",PREMIUM_PLAN);
+   check(all(".gp-pkg-card").size()==1,"Quay lại sai gói tập từ lịch PT");
   });
-  test("member01","TC-BOOK-02","UC-15 · Lớp đầy khóa nút đặt, lớp khác còn đặt được",()->{
-   visible("/portal/booking",".gp-class-card");find(".gp-class-card","Hết chỗ").findElement(By.cssSelector("button:disabled"));el(".gp-class-card button:enabled");
-   observed("Nút lớp đầy bị khóa, có lớp khác cho đặt");
+  test("member01","TC-BOOK-02","UC-15 · Lớp đầy chỉ cho chờ, lớp còn chỗ cho đặt",()->{
+   visible("/portal/booking",".gp-class-card");
+   var full=wait.until(x->all(".gp-class-card").stream().filter(card->card.getText().contains("Đã hết chỗ")
+       &&!card.findElements(By.cssSelector("button.btn-secondary:enabled")).isEmpty()).findFirst().orElse(null));
+   check(full.findElements(By.cssSelector("button.btn-primary:enabled")).isEmpty(),"Lớp đầy vẫn cho đặt chỗ");
+   var action=full.findElement(By.cssSelector("button.btn-secondary")).getText();
+   check(action.equals("Báo tôi khi có chỗ")||action.equals("Rời danh sách chờ"),"Sai thao tác danh sách chờ");
+   find(".gp-class-card button.btn-primary:enabled","Đặt chỗ");
+   observed("Lớp đầy chỉ cho vào hoặc rời danh sách chờ, có lớp khác cho đặt");
   });
   test("member01","TC-LANG-01","UC-18 · Chuyển VI → EN → VI, giữ nguyên lớp đầu tiên",()->{
    visible("/portal/booking",".gp-class-title");String first=el(".gp-class-title").getText(),title=el(".gp-page-title").getText();
@@ -246,39 +295,48 @@ public class GymE2E {
    observed("Tiêu đề đã trở về tiếng Việt, lớp đầu không đổi");
   });
   test("member01","TC-BOOK-03","UC-15 · Mở xác nhận rồi đóng, giữ nguyên số chỗ",()->{
-   visible("/portal/booking",".gp-class-card button:enabled");String prev=el(".gp-class-grid").getText();
-   click(".gp-class-card button:enabled");el(".gp-modal textarea");click(".gp-modal-footer .btn-secondary");until(()->all(".gp-modal").isEmpty());
+   visible("/portal/booking",".gp-class-card button.btn-primary:enabled");String prev=el(".gp-class-grid").getText();
+   find(".gp-class-card button.btn-primary:enabled","Đặt chỗ").click();el(".gp-modal textarea");
+   find(".gp-confirm-summary","Thời điểm đặt");find(".gp-confirm-summary","Ca tập");
+   click(".gp-modal-footer .btn-secondary");until(()->all(".gp-modal").isEmpty());
    check(prev.equals(el(".gp-class-grid").getText()),"Số chỗ hoặc lớp đã đổi");
    observed("Đóng hộp thoại, số chỗ không đổi");
   });
   test("member01","TC-QR-05","UC-16 · Lịch sử tập hiển thị lượt đã ra về",()->{
    visible("/portal/workout-history","tbody tr");find("tbody tr","Đã ra về");
   });
-  test("member01","TC-AI-01","UC-17 · Báo lỗi khi Gemini bị tắt trong demo",()->{
-   sendDemoPrompt("Lịch lớp hôm nay?");
+  test("member01","TC-AI-01","UC-17 · Tra cứu lịch lớp và nguồn khi Gemini tắt",()->{
+   sendCoachPrompt("Lịch lớp ngày mai? "+tag,"Yoga buổi sáng","Lịch lớp");
   });
   if(flow)test("member01","TC-BOOK-01","UC-15 · Đặt lớp Yoga và hủy chính lượt vừa tạo",GymE2E::book);
   test("member01","TC-QR-02","UC-06 · Thẻ DEMO-01 có ảnh PNG",()->active=qr("DEMO-01"));
   test("member01","TC-AUTH-04","UC-02 · Đăng xuất rồi truy cập lại hồ sơ phải về đăng nhập",()->{
    go("/portal/dashboard");click(".gp-logout-btn");url("/login");go("/portal/profile");url("/login");el("#loginEmail");
   });
-  test("member20","TC-QR-03","UC-06 · Thẻ DEMO-20 có ảnh PNG",()->expired=qr("DEMO-20"));
+  test(expiredUser,"TC-QR-03","UC-06 · Thẻ "+expiredCode+" có ảnh PNG",()->expired=expiredQr());
  }
 
  static void book(){
   go("/portal/history");text("Đã hủy");
   until(()->all(".gp-spinner").isEmpty());
   Set<String> old=new HashSet<>();
-  for(WebElement row:all("tbody tr"))old.add(row.findElement(By.cssSelector("td")).getText());
+   for(WebElement row:all("tbody tr"))old.add(row.findElement(By.cssSelector("td .mono")).getText());
   visible("/portal/booking",".gp-class-card");
   String day=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
-  WebElement card=all(".gp-class-card").stream().filter(e->e.getText().contains("Yoga buổi sáng")&&e.getText().contains(day)&&!e.findElements(By.cssSelector("button:enabled")).isEmpty()).findFirst().orElseThrow(()->new Missing("Cần lớp Yoga ngày mai còn chỗ"));
-  card.findElement(By.cssSelector("button")).click();input("textarea[name=bookingNotes]","Selenium demo");click(".gp-modal-footer .btn-primary");
+  WebElement card=all(".gp-class-card").stream().filter(e->e.getText().contains("Yoga buổi sáng")
+      &&e.getText().contains(day)&&!e.findElements(By.cssSelector("button.btn-primary:enabled")).isEmpty())
+      .findFirst().orElseThrow(()->new Missing("Cần lớp Yoga ngày mai còn chỗ"));
+  card.findElement(By.cssSelector("button.btn-primary:enabled")).click();
+  input("textarea[name=bookingNotes]","Selenium");click(".gp-modal-footer .btn-primary");
   el(".gp-toast-success");go("/portal/history");
   String date=day.replaceAll("(^|/)0","$1");
-  WebElement row=wait.until(x->all("tbody tr").stream().filter(e->e.getText().contains("Yoga buổi sáng")&&(e.getText().contains(day)||e.getText().contains(date))&&!old.contains(e.findElement(By.cssSelector("td")).getText())&&!e.findElements(By.cssSelector("button")).isEmpty()).findFirst().orElse(null));
-  String code=row.findElement(By.cssSelector("td")).getText();
-  check(!code.isBlank(),"Thiếu mã đặt chỗ");row.findElement(By.cssSelector("button")).click();
+   WebElement row=wait.until(x->all("tbody tr").stream().filter(e->e.getText().contains("Yoga buổi sáng")&&(e.getText().contains(day)||e.getText().contains(date))&&!old.contains(e.findElement(By.cssSelector("td .mono")).getText())&&!e.findElements(By.cssSelector("button")).isEmpty()).findFirst().orElse(null));
+   String code=row.findElement(By.cssSelector("td .mono")).getText();
+  check(!code.isBlank(),"Thiếu mã đặt chỗ");
+   check(row.getText().contains("Đặt lúc")&&row.getText().contains("Gói khi đặt"),"Thiếu giờ hoặc gói khi đặt");
+  until(()->{
+   find("tbody tr",code).findElement(By.cssSelector("button")).click();return true;
+  });
   find(".gp-confirm-modal button","Xác nhận hủy").click();el(".gp-toast-success");
   go("/portal/history");until(()->find("tbody tr",code).getText().contains("Đã hủy"));
    observed("Lượt đặt mới đã hủy");
@@ -287,20 +345,30 @@ public class GymE2E {
   test("staff","TC-PERM-07","UC-03 · Nhân viên bị chuyển hướng khỏi trang tài khoản",()->{
    go("/admin/accounts");url("/admin/dashboard");el(".gp-dash");
    check(all("a[href='/admin/accounts']").isEmpty(),"Còn liên kết tài khoản");
+   click(".gp-header-user[href='/admin/profile']");url("/admin/profile");el("input[name=currentPassword]");
+   check(all("table").isEmpty(),"Nhân viên nhìn thấy danh sách tài khoản");
+   visible("/admin/payments","tbody td.mono");
+   check(all("tbody button").stream().allMatch(b->Set.of("Xem QR","Hủy GD").contains(b.getText().strip())),
+     "Nhân viên có thao tác ngoài xem QR và hủy giao dịch chờ");
   });
-  test("staff","TC-MEM-02","UC-05 · Tìm đúng duy nhất hội viên DEMO-01",()->{
+  test("staff","TC-MEM-02","UC-05 · Tìm DEMO-01 theo mã và DEMO-13 theo tên tiếng Việt",()->{
    visible("/admin/members","tbody tr");el(".gp-search-box input").sendKeys("DEMO-01",Keys.ENTER);
    until(()->all("tbody tr").size()==1&&el("tbody tr").getText().contains("DEMO-01"));
-   observed("Chỉ tìm thấy DEMO-01");
+   input(".gp-search-box input","phan gia bảo");el(".gp-search-box input").sendKeys(Keys.ENTER);
+   until(()->all("tbody tr").size()==1&&el("tbody tr").getText().contains("DEMO-13"));
+   check(el("tbody tr").getText().contains("Phan Gia Bảo"),"Sai hồ sơ hội viên khi tìm theo tên");
+   observed("Tìm đúng DEMO-01 theo mã và DEMO-13 theo tên Phan Gia Bảo");
   });
   test("staff","TC-ROOM-02","UC-13 · Tra cứu phòng Studio Group-X",()->{go("/admin/rooms");find("tbody tr","Studio Group-X");});
   test("staff","TC-TRN-02","UC-13 · Tra cứu huấn luyện viên của lớp Yoga",()->{go("/admin/trainers");find("tbody tr","Đặng Diệu Hương");});
   test("staff","TC-SCH-02","UC-14 · Lịch lớp có tên lớp và phòng được xếp",()->{
-   go("/admin/schedule");check(find("tbody tr","Yoga buổi sáng").getText().contains("Studio Group-X"),"Thiếu phòng");
+   visible("/admin/schedule","tbody tr");
+   input(".gp-search-box input","Yoga buổi sáng");click(".gp-toolbar button.btn-secondary");
+   check(find("tbody tr","Yoga buổi sáng").getText().contains("Studio Group-X"),"Thiếu phòng");
   });
   if(!flow)return;
-  test("staff","TC-QR-04","UC-16 · Quét PNG DEMO-20 hết hạn phải bị từ chối",()->{
-   scan(expired);WebElement banner=find(".result-denied","DEMO-20");check(banner.getText().contains("hết hạn"),"Sai lý do từ chối");
+  test("staff","TC-QR-04","UC-16 · Quét PNG "+expiredCode+" hết hạn phải bị từ chối",()->{
+   scan(expired);WebElement banner=find(".result-denied",expiredCode);check(banner.getText().contains("hết hạn"),"Sai lý do từ chối");
    observed("Từ chối do hết hạn");
   });
   test("staff","TC-QR-01","UC-16 · Quét PNG hợp lệ, chặn quét trùng và ghi giờ ra",()->{
@@ -312,18 +380,31 @@ public class GymE2E {
     scan(active);check(find(".result-denied","DEMO-01").getText().contains("chưa check-out"),"Sai lý do khi quét trùng");
    observed("Chặn lượt lặp do chưa check-out");
    }finally{
-    go("/admin/qr-checkin");
-    WebElement live=wait.until(x->all("tbody tr").stream().filter(e->e.getText().contains("DEMO-01")&&!e.findElements(By.cssSelector("button")).isEmpty()).findFirst().orElse(null));
-    String arrival=live.findElement(By.cssSelector("td.tabular-nums > div")).getText();
-    live.findElement(By.cssSelector("button")).click();el(".gp-toast-success");
-    // Verify this visit after a fresh load, not an older checkout for the same member.
-    go("/admin/qr-checkin");
-    until(()->all("tbody tr").stream().anyMatch(r->r.getText().contains("DEMO-01")
-      &&r.getText().contains("Đã ra về")&&r.findElement(By.cssSelector("td.tabular-nums > div")).getText().equals(arrival)
-      &&!r.findElements(By.cssSelector("td.tabular-nums .gp-cell-sub")).isEmpty()));
-    observed(arrival+" đã ghi giờ ra");
+    checkOutVisit("DEMO-01");
    }
   });
+ }
+ static void checkOutVisit(String code){
+  go("/admin/qr-checkin");
+  String arrival=wait.until(ExpectedConditions.refreshed(driver->{
+   for(WebElement row:all("tbody tr")){
+    if(!row.getText().contains(code))continue;
+    var actions=row.findElements(By.cssSelector("button"));
+    if(actions.isEmpty())continue;
+    String timestamp=row.findElement(By.cssSelector("td.tabular-nums > div")).getText();
+    if(timestamp.isBlank())return null;
+    actions.getFirst().click();
+    return timestamp;
+   }
+   return null;
+  }));
+  el(".gp-toast-success");
+  // Verify this visit after a fresh load, not an older checkout for the same member.
+  go("/admin/qr-checkin");
+  wait.until(ExpectedConditions.refreshed(driver->all("tbody tr").stream().anyMatch(r->r.getText().contains(code)
+    &&r.getText().contains("Đã ra về")&&r.findElement(By.cssSelector("td.tabular-nums > div")).getText().equals(arrival)
+    &&!r.findElements(By.cssSelector("td.tabular-nums .gp-cell-sub")).isEmpty())));
+  observed(arrival+" đã ghi giờ ra");
  }
  static void admin()throws Exception{
   test("admin","TC-DASH-01","UC-18 · Trang tổng quan có chỉ số hội viên và doanh thu",()->{
@@ -332,7 +413,7 @@ public class GymE2E {
   test("admin","TC-ACC-02","UC-03 · Bảng tài khoản hiển thị người dùng mẫu",()->{
    go("/admin/accounts");find("tbody tr","@gympro.example");
   });
-  test("admin","TC-EMP-02","UC-04 · Danh sách nhân sự có mã lễ tân demo",()->{
+  test("admin","TC-EMP-02","UC-04 · Danh sách nhân sự có mã lễ tân thử nghiệm",()->{
    visible("/admin/staff","tbody tr");
    el(".gp-search-box input").sendKeys("DEMO-STAFF",Keys.ENTER);
    until(()->all("tbody td.mono").stream().anyMatch(cell->cell.getText().equals("DEMO-STAFF")));
@@ -340,17 +421,31 @@ public class GymE2E {
   });
   test("admin","TC-PKG-02","UC-08 · Danh mục hiển thị giá gói Standard",()->{
    go("/admin/packages");
-   String pkg=find("tbody tr","Standard Gym Fit").getText().replaceAll("[.,]","");
+   String pkg=find("tbody tr",STANDARD_PLAN).getText().replaceAll("[.,]","");
    check(java.util.regex.Pattern.compile("(?<![0-9])2400000(?![0-9])").matcher(pkg).find(),"Giá gói khác mẫu");
    observed("Giá 2.400.000 đồng");
   });
-  test("admin","TC-PAY-01","UC-12 · Mở hộp thoại ghi nhận hoàn tiền và kiểm tra trường dữ liệu, không gửi",()->{
-   go("/admin/payments");find("tbody button","Hoàn tiền").click();el("[name=refundReason]");
-   check(Double.parseDouble(el("[name=refundAmount]").getDomProperty("value"))>0,"Thiếu số tiền hoàn");
-   observed("Có ô lý do, số tiền dương, chưa gửi yêu cầu");
+  test("admin","TC-PAY-01","UC-12 · Không tạo hoàn tiền hoặc ghi giảm thủ công trên giao dịch đã thu",()->{
+   visible("/admin/payments","tbody td.mono");
+   var allowed=Set.of("Mô phỏng SePay","Hủy GD","Đóng đơn quá hạn");
+   check(all("tbody button").stream().allMatch(b->allowed.contains(b.getText().strip())),
+     "Bảng thanh toán còn thao tác ngoài quản lý đơn chờ và đối soát");
+   new Select(el(".gp-toolbar select:last-of-type")).selectByValue("SUCCESS");
+   until(()->!all("tbody td.mono").isEmpty()&&all("tbody tr").stream()
+     .allMatch(row->row.getText().contains("Thành công")));
+   check(all("tbody button, tbody a").isEmpty(),"Giao dịch đã thu vẫn cho thao tác thay đổi");
+   observed("Đã kiểm tra "+all("tbody td.mono").size()+" giao dịch thành công");
+  });
+  test("admin","TC-PAY-03","Bộ lọc giữ giao dịch cần đối soát và lịch sử hoàn tiền",()->{
+   visible("/admin/payments","tbody tr");
+   for(String status:List.of("SUCCESS","REVIEW_REQUIRED","REFUND_PENDING","REFUNDED"))
+    check(all("select option[value="+status+"]").size()==1,"Lỗi bộ lọc "+status);
   });
   test("admin","TC-RPT-01","UC-18 · Báo cáo doanh thu chuyển từ 6 sang 12 tháng",()->{
    go("/admin/reports");find(".gp-tab.active","6 tháng");find(".gp-tab","12 tháng").click();find(".gp-tab.active","12 tháng");text("Tổng doanh thu");el("tbody tr");
+   find(".gp-stat-item","Gói có hiệu lực hôm nay");
+   find("section.ops","Hoạt động và tiền công PT");
+   check(all("section.ops button, section.ops a[download]").isEmpty(),"Báo cáo PT vẫn còn chức năng xuất tệp");
   });
   test("admin","TC-DASH-02","UC-18 · Tên hiển thị quản trị viên đúng dấu tiếng Việt",()->{
    visible("/admin/dashboard",".gp-dash");check(body().contains("Quản trị GymPro"),"Tên tài khoản mẫu khác ‘Quản trị GymPro’ hoặc sai mã hóa");
@@ -389,7 +484,28 @@ public class GymE2E {
   form("TC-ACC-03","UC-03 · Thiếu họ tên tài khoản","accounts","email","test@gympro.example","Họ và tên không được để trống.");
   form("TC-EMP-03","UC-04 · Thiếu email nhân viên","staff","fullName","Nhân viên Selenium","Họ tên và Email là bắt buộc.");
   form("TC-PAY-02","UC-10 · Không tạo QR khi chưa chọn đăng ký","payments","qrMembershipId",null,"Vui lòng chọn đơn đăng ký gói cần thanh toán.");
-  form("TC-MBS-03","UC-09 · Chưa chọn hội viên và gói","memberships","formNotes","Selenium","Vui lòng chọn hội viên và gói tập.");
+  test("admin","TC-MBS-03","UC-09 · Chưa chọn hội viên và gói",()->{
+   step("Kiểm tra số yêu cầu hủy và lọc những đăng ký đang chờ xử lý");
+   String requests=".gp-page-header button[aria-pressed]";
+   visible("/admin/memberships",requests+" .gp-badge");
+   int pending=Integer.parseInt(el(requests+" .gp-badge").getText());
+   click(requests);
+   el(requests+"[aria-pressed=true]");
+   if(pending==0) find(".gp-state-box h3","Không có yêu cầu hủy gói đang chờ xử lý");
+   else until(()->all("tbody tr").size()==Math.min(10,pending)
+       &&all("tbody tr").stream().allMatch(row->row.getText().contains("Yêu cầu hủy gói")));
+   evidence("TC-MBS-03-requests");
+   click(".gp-page-header button.btn-primary");el(".gp-modal");
+   field("formNotes","Selenium");
+   WebElement submit=el(".gp-modal-footer .btn-primary");
+   check(!submit.isEnabled(),"Cho phép tạo đơn khi chưa chọn gói");
+   choose("formPackageId",STANDARD_PLAN);
+   check("0".equals(el("select[name=formMemberId]").getDomProperty("selectedIndex")),"Đã chọn sẵn hội viên");
+   check(submit.isEnabled(),"Không thể kiểm tra thiếu hội viên sau khi chọn gói");
+   submit.click();
+   expectMessage(".gp-toast-warning .gp-toast-message","Vui lòng chọn hội viên và gói tập.");
+   check(submit.isDisplayed(),"Biểu mẫu không còn hiển thị sau khi bị từ chối");
+  });
  }
  // The unique suffix is required for every action that changes an existing row.
  static final String tag=UUID.randomUUID().toString().replace("-","").substring(0,10).toUpperCase(Locale.ROOT);
@@ -417,18 +533,19 @@ public class GymE2E {
   until(()->!all("tbody tr, .gp-state-box:not(:has(.gp-spinner))").isEmpty());
   input(".gp-search-box input",token);click(".gp-toolbar button.btn-secondary");
  }
+ static WebElement matchingRow(String token,String expected){
+  List<WebElement> rows=all("tbody tr");
+  if(rows.size()!=1)return null;
+  WebElement r=rows.get(0);
+  String data=r.getText();
+  return data.contains(token)&&data.contains(expected)?r:null;
+ }
  static WebElement row(String page,String token,String expected){
   step("Tra cứu "+page+" / "+token+" / "+expected);
   search(page,token);
-  return wait.until(x->{
-   List<WebElement> rows=all("tbody tr");
-   if(rows.size()!=1)return null;
-   WebElement r=rows.get(0);
-   String data=r.getText();
-   if(!data.contains(token)||!data.contains(expected))return null;
-   observed(page+" · "+expected);
-   return r;
-  });
+  WebElement result=wait.until(x->matchingRow(token,expected));
+  observed(page+" · "+expected);
+  return result;
  }
  static void action(WebElement row,String label){
   check(row.getText().contains(tag),"Sai bản ghi đích");
@@ -467,11 +584,13 @@ public class GymE2E {
   check(all("tbody tr").isEmpty(),"Bản ghi vẫn xuất hiện");observed("Không còn mã "+code+" sau khi xóa");
  }
  static void catalog(String page,String prefix,String state)throws Exception{
-  String code=prefix.replace("-","")+tag, name="Demo "+code;
+  String code=prefix.replace("-","")+tag, name="Test "+code;
   addCatalog(page,code,name);
   try{
    WebElement created=row(page,code,name);evidence(prefix+"-create");
-   action(created,"Sửa");field(page.equals("trainers")?"fullName":"name",name+" Edit");submit();
+   action(created,"Sửa");
+   if(page.equals("rooms"))find(".gp-modal small","Sức chứa phòng phải đủ");
+   field(page.equals("trainers")?"fullName":"name",name+" Edit");submit();
    WebElement edited=row(page,code,name+" Edit");evidence(prefix+"-edit");
    step("Đổi trạng thái "+code);
    edited.findElement(By.cssSelector("button.btn-secondary:nth-last-child(2)")).click();
@@ -489,8 +608,10 @@ public class GymE2E {
    WebElement added=row("schedule",title,code);evidence(id+"-create");
    if(booking){
     newForm("bookings");choose("formMemberId","DEMO-01");choose("formScheduleId",title);
+    find(".gp-modal .tabular-nums","Thời điểm đặt");
     field("formNotes","E2E "+tag);step("Đặt hộ hội viên");submit();
     WebElement booked=row("bookings",title,"DEMO-01");
+    check(booked.getText().contains("Đặt lúc")&&booked.getText().contains("Gói khi đặt"),"Thiếu thời điểm hoặc gói khi đặt hộ");
     check(booked.getText().contains("Đã đặt"),"Không thấy trạng thái đã đặt");evidence(id+"-book");
     action(booked,"Hủy");confirm();row("bookings",title,"Đã hủy");evidence(id+"-cancel-booking");
     row("schedule",title,"0/8");
@@ -508,16 +629,25 @@ public class GymE2E {
    removeCatalog("rooms",code);
   }
  }
- static void newPerson(String page,String name){
+ static String fillPerson(String page,String name){
   newForm(page);
   field("fullName",name);field("email",name.toLowerCase(Locale.ROOT)+"@gympro.example");
-  field("password","Qw9!"+UUID.randomUUID());
+  String password="Qw9!"+UUID.randomUUID();
+  field("password",password);
   step("Tạo "+name);
+  return password;
+ }
+ static String newPerson(String page,String name){
+  String password=fillPerson(page,name);
   if(page.equals("members")){
-   click(".gp-modal-footer .btn-primary");
+   find(".gp-modal-footer button.btn-secondary","Tạo hội viên").click();
+   until(()->all(".gp-modal").isEmpty());
+   row(page,name,name).findElement(By.cssSelector("button.btn-primary")).click();
    find(".gp-qr-member-name",name);
+   check(!body().contains("GYM_QR:"),"Hiển thị chuỗi QR trên hồ sơ hội viên");
    click(".gp-modal-close");until(()->all(".gp-modal").isEmpty());
   }else submit();
+  return password;
  }
  static void lockPerson(String page,String name){
   WebElement target=row(page,name,name);
@@ -536,39 +666,77 @@ public class GymE2E {
   WebElement box=el(".gp-modal input[name=lockUserAccount]");if(!box.isSelected())box.click();
   step("Khóa tài khoản liên kết");submit();
   row(page,name,member?"Ngừng hoạt động":"Đã nghỉ việc");
+  row("accounts",name,"Đã khóa");
  }
  static void person(String page,String id)throws Exception{
   String name=id+tag;
   newPerson(page,name);
   try{
    WebElement created=row(page,name,name);evidence(id+"-create");
+   if(page.equals("accounts")){
+    action(created,"Đặt mật khẩu");
+    el("input[name=newPassword]");
+    check(all("input[name=currentPassword]").isEmpty(),"Yêu cầu mật khẩu cũ của tài khoản khác");
+    String chosen="Change-"+tag;
+    input("input[name=newPassword]",chosen);input("input[name=confirmPassword]",chosen);
+    click("form button[type=submit]");find(".gp-toast-success","Đã đổi mật khẩu");
+    created=row(page,name,name);
+   }
    action(created,"Sửa");field("fullName",name+" Edit");submit();
    row(page,name,name+" Edit");evidence(id+"-edit");
   }finally{lockPerson(page,name);}
  }
+ static void prepareStandardMembership(String member){
+  newForm("memberships");
+  choose("formMemberId",member);
+  choose("formPackageId",STANDARD_PLAN);
+ }
+ static String checkOrderWindow(){
+  find(".gp-modal [role=note]","Không chuyển tiền thật");
+  check(all(".gp-modal img").isEmpty(),"SePay TEST không được hiển thị mã QR ngân hàng");
+  return all(".gp-modal strong.mono").stream().map(WebElement::getText).filter(t->t.matches("GYM[A-Z0-9]+"))
+    .findFirst().orElseThrow(()->new AssertionError("Không có mã đơn chờ thanh toán"));
+ }
  static void membership()throws Exception{
   String name="TC-MBS-01"+tag;
-  newPerson("members",name);
+  String pwd=fillPerson("members",name);
+  click(".gp-modal-footer .btn-primary");
   try{
-   newForm("memberships");choose("formMemberId",name);choose("formPackageId","Standard Gym Fit");
+   find(".gp-modal-header",name);
+   choose("assignPackageId",STANDARD_PLAN);
    step("Đăng ký gói");submit();
    try{
+    row("memberships",name,"Chờ hội viên xác nhận");
+    step("Hội viên xem và xác nhận đơn tạo hộ");
+    open("");login(name.toLowerCase(Locale.ROOT),pwd);url("/portal/dashboard");
+    find(".gp-alert","Phòng tập đã lập đơn giúp bạn");
+    click(".gp-alert a[href='/portal/payment']");find(".order-summary",STANDARD_PLAN);
+    click(".order-actions .btn-primary");
+    String code=checkOrderWindow();
+    open("admin");
     row("memberships",name,"Chờ thanh toán");evidence("TC-MBS-01-pending");
-    newForm("payments");choose("qrMembershipId",name);
-    step("Kiểm tra demo từ chối tạo QR thật");click(".gp-modal-footer .btn-primary");
-    find(".gp-toast-error","Chưa cấu hình số tài khoản MB Bank");el(".gp-modal-close").click();
+    WebElement payment=row("payments",name,code);
+    payment.findElement(By.cssSelector("button.btn-secondary")).click();
+    check(code.equals(checkOrderWindow()),"Mã đơn trên màn hình quản trị và hội viên khác nhau");
+    el(".gp-modal-close").click();
    }finally{
-    WebElement r=row("memberships",name,"Chờ thanh toán");
+    if(!"admin".equals(session))open("admin");
+    WebElement r=row("memberships",name,"Chờ");
     r.findElement(By.cssSelector("button.btn-danger")).click();confirm();
     row("memberships",name,"Đã hủy");evidence("TC-MBS-01-cancel");
    }
   }finally{lockPerson("members",name);}
  }
- static void sendDemoPrompt(String prompt){
+ static void sendCoachPrompt(String prompt,String expected,String source){
   visible("/ai-coach","form input[type=text]");
   input("form input[type=text]",prompt);click("form button[type=submit]");
-  find(".gp-msg-text",prompt);
-  find(".gp-msg-bubble.is-error","AI Coach chưa được cấu hình GEMINI_API_KEY");
+  find(".gp-msg-row.is-user .gp-msg-text",prompt);
+  String reply=".gp-msg-row.is-user + .gp-msg-row:last-child .gp-msg-bubble:not(.is-error)";
+  WebElement answer=find(reply+" .gp-msg-text","Gemini hiện không khả dụng");
+  check(answer.getText().contains(expected),"Nội dung trả lời không khớp dữ liệu thử");
+  check(!answer.getText().contains("GEMINI_API_KEY"),"Câu trả lời để lộ thông tin cấu hình");
+  click(reply+" details summary");
+  find(reply+" details li",source);
  }
  static void selfService()throws Exception{
   String name="TC-REG-04"+tag,user=name.toLowerCase(Locale.ROOT);
@@ -588,13 +756,15 @@ public class GymE2E {
    input("input[name=currentPassword]",old);input("input[name=newPassword]",next);input("input[name=confirmPassword]",next);
    click(".gp-password-form button[type=submit]");find(".gp-toast-success","Đổi mật khẩu thành công");
    click(".gp-logout-btn");url("/login");login(user,next);url("/portal/dashboard");
-   step("Làm mới mã QR");visible("/portal/my-qr",".gp-qr-card img");
-   String src=el(".gp-qr-card img").getDomProperty("src");
-   click(".gp-qr-actions button:first-child");
-   until(()->!src.equals(el(".gp-qr-card img").getDomProperty("src")));
-   step("Kiểm tra thông báo thiếu cấu hình Gemini");sendDemoPrompt(name);
+   step("Chưa mua gói nên chưa có thẻ QR");
+   visible("/portal/my-qr",".gp-qr-body a[href='/portal/payment']");
+   check(all(".gp-qr-card img,.gp-qr-actions").isEmpty(),"Hội viên chưa mua gói vẫn thấy thẻ QR");
+   step("Đối chiếu BMI với hồ sơ vừa lưu");sendCoachPrompt("BMI của tôi là bao nhiêu? "+name,"BMI 22.5","Hồ sơ của bạn");
    step("Xóa hội thoại thử");click(".gp-page-header button.btn-secondary");confirm();
-   until(()->all(".gp-msg-text").stream().noneMatch(m->m.getText().contains(name))&&all(".gp-msg-bubble.is-error").isEmpty());
+   until(()->all(".gp-msg-row.is-user,.gp-msg-bubble.is-error,.gp-ai-sources").isEmpty());
+   d.navigate().refresh();el("form input[type=text]");
+   until(()->all(".gp-chat-loading").isEmpty());
+   check(all(".gp-msg-row.is-user,.gp-msg-bubble.is-error,.gp-ai-sources").isEmpty(),"Hội thoại xuất hiện lại sau khi tải trang");
    observed("Không còn tin nhắn thử sau khi xóa");
    evidence("TC-REG-04-clear");
   }finally{
@@ -610,9 +780,9 @@ public class GymE2E {
   test("admin","TC-EMP-01","UC-04 · Thêm, sửa hồ sơ và cho nhân viên nghỉ việc",()->person("staff","TC-EMP-01"));
   test("admin","TC-MEM-01","UC-05 · Thêm, sửa và ngừng hoạt động hội viên",()->person("members","TC-MEM-01"));
   test("admin","TC-ACC-01","UC-03 · Tạo, sửa và khóa tài khoản",()->person("accounts","TC-ACC-01"));
-  test("admin","TC-MBS-01","UC-09/10 · Đăng ký gói, kiểm tra chặn QR thật và hủy đăng ký",GymE2E::membership);
+  test("admin","TC-MBS-01","UC-09/10 · Xác nhận đơn tạo hộ, kiểm tra chặn QR thật và hủy đăng ký",GymE2E::membership);
   test("admin","TC-BOOK-06","UC-15 · Đặt hộ, hủy và xác nhận trả chỗ",()->schedule(true));
-  test("admin","TC-REG-04","Đăng ký, sửa hồ sơ, đổi mật khẩu, làm mới QR, kiểm tra lỗi thiếu cấu hình Gemini và xóa hội thoại",GymE2E::selfService);
+  test("admin","TC-REG-04","Đăng ký, sửa hồ sơ, đổi mật khẩu, kiểm tra thẻ chưa kích hoạt, kiểm tra BMI và xóa hội thoại",GymE2E::selfService);
  }
  static void guard(String user,String id,String prefix,String challenge,String home)throws Exception{
   test(user,id,"Phân quyền · "+prefix+" bị chặn tại "+challenge,()->{
@@ -665,24 +835,29 @@ public class GymE2E {
   test("member01","TC-PROF-03","Đổi mật khẩu ngắn hơn 6 ký tự",()->invalidPassword("Ab123","Ab123","ít nhất 6 ký tự"));
   test("member01","TC-PROF-04","Đổi mật khẩu với xác nhận khác nhau",()->invalidPassword("Ab1234","Ab1235","không khớp"));
   test("member01","TC-PROF-05","Hồ sơ ở chiều rộng 390 px không tràn trang",()->viewport("TC-PROF-05",390,"/portal/profile","input[name=fullName],form.gp-card button[type=submit]"));
-  test("member01","TC-BOOK-04","Đặt lịch ở chiều rộng 768 px không tràn trang",()->viewport("TC-BOOK-04",768,"/portal/booking",".gp-page-header"));
+  test("member01","TC-BOOK-04","Đặt lịch ở chiều rộng 390 và 768 px không tràn trang",()->{
+   for(int width:List.of(390,768))viewport("TC-BOOK-04",width,"/portal/booking",".gp-page-header,.booking-filters .gp-toolbar > *");
+  });
  }
  record Revenue(long amount,long transactions){}
  static Map<YearMonth,Revenue> breakdown(int months){
   find(".gp-tab",months+" tháng").click();find(".gp-tab.active",months+" tháng");
-  text("Biểu đồ doanh thu "+months+" tháng gần nhất");el(".gp-bar-fill");
-  Map<YearMonth,Revenue> bars=new TreeMap<>();
-  for(WebElement bar:all(".gp-bar-col")){
-   String label=bar.findElement(By.cssSelector(".gp-bar-label")).getText();
-   YearMonth key=YearMonth.parse(label,DateTimeFormatter.ofPattern("M/uuuu"));
-   String[] values=bar.findElement(By.cssSelector(".gp-bar-fill")).getDomAttribute("title").split("[(]");
-   check(bars.put(key,new Revenue(digits(values[0]),digits(values[1])))==null,"Tháng trùng "+label);
-  }
-  return bars;
+  text("Biểu đồ doanh thu "+months+" tháng gần nhất");
+  return wait.until(driver->{
+   var columns=all(".gp-bar-col");
+   if(columns.isEmpty()&&!body().contains("Chưa có dữ liệu doanh thu theo tháng."))return null;
+   Map<YearMonth,Revenue> bars=new TreeMap<>();
+   for(WebElement bar:columns){
+    String label=bar.findElement(By.cssSelector(".gp-bar-label")).getText();
+    YearMonth key=YearMonth.parse(label,DateTimeFormatter.ofPattern("M/uuuu"));
+    String[] values=bar.findElement(By.cssSelector(".gp-bar-fill")).getDomAttribute("title").split("[(]");
+    check(bars.put(key,new Revenue(digits(values[0]),digits(values[1])))==null,"Tháng trùng "+label);
+   }
+   return bars;
+  });
  }
  static void revenue(int months){
   go("/admin/reports");
-  // SQL groups only months with payments. Demo payments are all within one year.
   Map<YearMonth,Revenue> bars=breakdown(12);
   long sum=bars.values().stream().mapToLong(Revenue::amount).sum();
   long count=bars.values().stream().mapToLong(Revenue::transactions).sum();
@@ -699,14 +874,8 @@ public class GymE2E {
  static void extraRead()throws Exception{
   guard("staff","TC-PERM-08","Nhân viên","/admin/staff /admin/reports","/admin/dashboard");
   guard("staff","TC-PERM-09","Nhân viên","/portal/dashboard /portal/booking /portal/history /portal/workout-history /portal/profile /portal/my-qr /portal/payment","/admin/dashboard");
-  guard("admin","TC-PERM-10","Quản trị viên","/portal/workout-history","/admin/dashboard");
+  guard("admin","TC-PERM-10","Quản trị viên","/portal/dashboard /portal/booking /portal/history /portal/workout-history /portal/profile /portal/my-qr /portal/payment","/admin/dashboard");
   for(int n:List.of(3,6,12))test("admin",n==3?"TC-RPT-02":n==6?"TC-RPT-03":"TC-RPT-04","Đối chiếu tổng doanh thu và số giao dịch với biểu đồ "+n+" tháng",()->revenue(n));
-  test("admin","TC-PAY-03","Từ chối hoàn tiền thiếu lý do",()->{
-   go("/admin/payments");find("tbody button","Hoàn tiền").click();
-   check(el("[name=refundReason]").getDomProperty("value").isBlank(),"Lý do đã có dữ liệu");
-   click(".gp-modal-footer button.btn-danger");expectMessage(".gp-toast-warning .gp-toast-message","Nhập số tiền hoàn và lý do.");
-   el("[name=refundReason]");click(".gp-modal-close");
-  });
  }
  static void rejected(String reason){
   step("Mong đợi từ chối · "+reason);
@@ -733,13 +902,290 @@ public class GymE2E {
   field("capacity",Integer.toString(capacity));
  }
  static void cancelClass(String title){
-  WebElement r=row("schedule",title,title);r.findElement(By.cssSelector("button.btn-danger")).click();
+  step("Hủy lịch "+title);
+  search("schedule",title);
+  // A live refresh can replace the row between lookup and opening the confirmation dialog.
+  until(()->{
+   WebElement r=matchingRow(title,title);
+   if(r==null)return false;
+   r.findElement(By.cssSelector("button.btn-danger")).click();
+   return true;
+  });
   confirm();row("schedule",title,"Đã hủy");
+ }
+ static ChromeDriver observe(String user,Runnable prepare){
+  ChromeDriver primary=d;
+  WebDriverWait primaryWait=wait;
+  String primarySession=session;
+  try{
+   d=null;
+   open(user);
+   prepare.run();
+   return d;
+  }catch(RuntimeException|Error ex){
+   if(d!=null)d.quit();
+   throw ex;
+  }finally{d=primary;wait=primaryWait;session=primarySession;}
+ }
+
+ // Keep independent sessions on their calendar throughout the member's booking.
+ static ChromeDriver watchCalendar(String user,String password,String title){
+  return observe(password==null ? user : "",()->{
+   if(password==null){
+    search("schedule",title);
+    until(()->all("tbody tr").stream().filter(r->r.getText().contains(title)&&r.getText().contains("0/1")).count()==4);
+   }else{
+    login(user,password);url("/trainer/dashboard");
+    if(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1).getDayOfMonth()==1)
+     click("button[aria-label='Tháng sau']");
+    check(find("article.lesson",title).getText().contains("Chưa có người đặt"),"PT chưa có lịch trống");
+   }
+  });
+ }
+
+ static void filterList(String page,String keyword){
+  visible("/admin/"+page,".gp-search-box input");
+  input(".gp-search-box input",keyword);
+  el(".gp-search-box input").sendKeys(Keys.ENTER);
+  until(()->all(".gp-spinner").isEmpty());
+ }
+
+ static boolean hasRow(ChromeDriver browser,String selector,String... fields){
+  return browser.findElements(By.cssSelector(selector)).stream().map(WebElement::getText)
+    .anyMatch(row->Arrays.stream(fields).allMatch(row::contains));
+ }
+
+ static int memberCredits(){
+  visible("/portal/payment",".gp-active-ms-row");
+  var values=all(".gp-active-ms-row p strong").stream().map(WebElement::getText)
+    .filter(v->v.matches("[0-9]+/[0-9]+ buổi")).toList();
+  check(!values.isEmpty(),"Không có số lượt PT trên gói");
+  return values.stream().mapToInt(v->Integer.parseInt(v.split("/")[0])).sum();
+ }
+ static void ptSync()throws Exception{
+  String title="PT thực hành 1-1";
+  var today=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+  var format=DateTimeFormatter.ofPattern("dd/MM/yyyy");
+  List<ChromeDriver> observers=new ArrayList<>();
+  try{
+   for(String user:List.of("admin","staff")){
+    step(user+" tra cứu cùng hồ sơ, gói tập và thanh toán trước khi nhận đặt chỗ");
+    observers.add(observe(user,()->{
+     filterList("members","phan gia bảo");
+     until(()->all("tbody tr").size()==1&&hasRow(d,"tbody tr","DEMO-13","Phan Gia Bảo"));
+     filterList("memberships","phan gia bao");
+     until(()->hasRow(d,"tbody tr","DEMO-13","Phan Gia Bảo"));
+     filterList("payments","nguyen minh anh");
+     until(()->hasRow(d,"tbody tr","DEMO-01","Nguyễn Minh Anh"));
+     filterList("bookings","DEMO-01");
+    }));
+   }
+   int before=memberCredits();
+   check(before>0,"Gói mẫu không còn đủ lượt PT");
+   String balance="Còn "+before+" lượt PT";
+   visible("/portal/booking",".gp-class-card");
+   // Another member may already hold tomorrow's slot. Use a free slot in the four seeded days.
+   String day=wait.until(x->all(".gp-class-card").stream().filter(c->{
+    String row=c.getText();
+    return row.contains(title)&&row.contains("14:00")&&row.contains(balance)
+        &&!c.findElements(By.cssSelector("button:enabled")).isEmpty();
+   }).map(c->c.findElement(By.cssSelector("strong.tabular-nums")).getText()).filter(value->{
+    var slot=LocalDate.parse(value,format);
+    return slot.isAfter(today)&&!slot.isAfter(today.plusDays(4));
+   }).findFirst().orElse(null));
+   String date=day.substring(0,5);
+   step("PT mở lịch dạy, kiểm tra chỗ trống và quyền của tài khoản trainer");
+   var trainer=observe("trainer",()->{
+    go("/admin/pt");url("/trainer/dashboard");
+    if(LocalDate.parse(day,format).getMonth()!=today.getMonth())click("button[aria-label='Tháng sau']");
+    until(()->hasRow(d,"article.lesson",title,date,"14:00","0/1"));
+   });
+   observers.add(trainer);
+   step("DEMO-01 đặt buổi PT ngày "+day+" lúc 14 giờ");
+   var card=wait.until(x->all(".gp-class-card").stream().filter(c->{
+    String row=c.getText();
+    return row.contains(title)&&row.contains(day)&&row.contains("14:00")&&row.contains(balance);
+   }).findFirst().orElse(null));
+   card.findElement(By.cssSelector("button:enabled")).click();
+   find(".gp-confirm-summary","dùng 1 lượt PT");
+   click(".gp-modal-footer .btn-primary");el(".gp-toast-success");
+   go("/portal/history");
+   var booking=wait.until(x->all("tbody tr").stream().filter(r->r.getText().contains(title)
+      &&r.getText().contains("14:00")&&r.getText().contains(day.replaceAll("(^|/)0","$1"))
+      &&!r.findElements(By.cssSelector("button.btn-danger")).isEmpty()).findFirst().orElse(null));
+   String code=booking.findElement(By.cssSelector("td .mono")).getText();
+   check(!code.isBlank(),"Thiếu mã đặt PT");
+   try{
+    step("Đối chiếu mã "+code+" ở quản trị và lễ tân, học viên và suất PT trên lịch HLV");
+    until(()->hasRow(observers.get(0),"tbody tr",code,title,"DEMO-01","Đã đặt")
+        &&hasRow(observers.get(1),"tbody tr",code,title,"DEMO-01","Đã đặt")
+        &&hasRow(trainer,"article.lesson",title,date,"14:00","1/1","DEMO-01","Nguyễn Minh Anh"));
+    observed("Cả bốn phiên khớp lượt đặt "+code+" của DEMO-01 ngày "+day);
+    evidence("TC-BOOK-13-member");
+    check(memberCredits()==before-1,"Không trừ đúng một lượt PT sau đặt lịch");
+   }finally{
+    go("/portal/history");
+    find("tbody tr",code).findElement(By.cssSelector("button.btn-danger")).click();
+    find(".gp-confirm-modal button","Xác nhận hủy").click();
+    until(()->hasRow(d,"tbody tr",code,"Đã hủy"));
+   }
+   step("Kiểm tra trạng thái hủy trên hai quầy, HLV trống chỗ và hội viên được trả lượt");
+   until(()->hasRow(observers.get(0),"tbody tr",code,"Đã hủy")
+       &&hasRow(observers.get(1),"tbody tr",code,"Đã hủy")
+       &&hasRow(trainer,"article.lesson",title,date,"14:00","0/1"));
+   go("/portal/booking");
+   until(()->hasRow(d,".gp-class-card",title,day,"14:00",balance));
+   check(memberCredits()==before,"Hủy lịch không trả lại đúng số lượt PT");
+   observed("Đã hủy cùng mã ở hai quầy, HLV còn 0/1 người đặt, lượt PT "+before+" → "+(before-1)+" → "+before);
+  }finally{observers.forEach(ChromeDriver::quit);}
+ }
+
+ static void verifyLivePtBooking(String user,String password,String title,WebElement card){
+  List<ChromeDriver> observers=new ArrayList<>();
+  try{
+   observers.add(watchCalendar("admin",null,title));
+   observers.add(watchCalendar("staff",null,title));
+   observers.add(watchCalendar(user,password,title));
+   card.findElement(By.cssSelector("button")).click();find(".gp-confirm-summary","dùng 1 lượt PT");
+   click(".gp-modal-footer .btn-primary");el(".gp-toast-success");
+   // All three screens must update before the 15-second fallback, without navigation or manual reload.
+   var live=new WebDriverWait(d,Duration.ofSeconds(8));
+   live.ignoring(StaleElementReferenceException.class);
+   live.until(ignored->{
+    for(int i=0;i<observers.size();i++){
+     boolean pt=i==2;
+     var rows=observers.get(i).findElements(By.cssSelector(pt?"article.lesson":"tbody tr"));
+     if(rows.stream().map(WebElement::getText).noneMatch(text->text.contains(title)&&text.contains("1/1")
+             &&(!pt||text.contains("DEMO-01")&&text.contains("Đã có người đặt"))))return false;
+    }
+    return true;
+   });
+  }finally{observers.forEach(ChromeDriver::quit);}
+ }
+
+ static void chooseGymPass(){
+  click(".advanced-toggle");
+  var select=new Select(el(".pass-filter select"));
+  var plan=find(".pass-filter option","Standard Gym Fit");
+  select.selectByVisibleText(plan.getText());
+ }
+ static void weeklyPt()throws Exception{
+  String room="PT8R"+tag,coach="PT8T"+tag,title="PT8"+tag;
+  String user=coach.toLowerCase(Locale.ROOT),pwd="Qw9!"+UUID.randomUUID();
+  boolean hasLogin=false;
+  boolean created=false,hasCoach=false;
+  addCatalog("rooms",room,room);
+  try{
+   addCatalog("trainers",coach,coach);hasCoach=true;
+   step("Tạo tài khoản TRAINER và liên kết đúng hồ sơ HLV");
+   newForm("accounts");field("fullName",coach);field("email",user+"@gympro.example");field("password",pwd);
+   new Select(el("select[name=role]")).selectByValue("TRAINER");submit();hasLogin=true;
+   visible("/admin/pt",".filters select");
+   WebElement option=find(".filters select option",coach);
+   new Select(el(".filters select")).selectByVisibleText(option.getText());
+   find(".tabs button","Cấu hình HLV").click();
+   find("form h3",coach);
+   new Select(el("select[name=userId]")).selectByVisibleText(find("select[name=userId] option",user+"@").getText());
+   String saveSettings="form:has(select[name=userId]) .btn-primary";
+   input("input[name=sessionRate]","-1");
+   check(!el(saveSettings).isEnabled(),"Cho phép lưu đơn giá PT âm");
+   input("input[name=sessionRate]","400000");
+   click(saveSettings);find(".gp-toast-success","Đã lưu cấu hình PT");
+   step("Chọn riêng gói đảm nhận cho PT rồi khôi phục chế độ tự động");
+   find(".tabs button","Gói đảm nhận").click();
+   find("section.lesson","PT-05S");
+   find("section.lesson button","Phân công gói").click();
+   click(".gp-modal input[type=checkbox]");
+   find(".gp-modal label","PT-05S").click();
+   click(".gp-modal .btn-primary");
+   find("section.lesson","Admin chọn riêng từng gói");
+   check(!find("section.lesson","VIP-30D").getText().contains("PT-05S"),"Gói đã bỏ chọn vẫn hiện");
+   find("section.lesson button","Phân công gói").click();
+   click(".gp-modal input[type=checkbox]");
+   click(".gp-modal .btn-primary");
+   find("section.lesson","PT-05S");
+   newForm("schedule");field("title",title);choose("roomId",room);
+   click(".type-options button:last-child");choose("trainerId",coach);
+   click("input[name=repeat]");find(".repeat-summary strong","4 buổi");submit();created=true;
+   search("schedule",title);
+   until(()->all("tbody tr").stream().filter(r->r.getText().contains(title)&&r.getText().contains("0/1")).count()==4);
+   evidence("TC-SCH-08-weekly");
+   String second="PT8S"+tag;
+   addCatalog("rooms",second,second);
+   try{
+    step("Kiểm tra chuỗi PT trùng HLV giữa hai phòng");
+    newForm("schedule");field("title","Weekly"+tag);choose("roomId",second);
+    click(".type-options button:last-child");choose("trainerId",coach);
+    check("1".equals(el("input[name=capacity]").getDomProperty("value")),"PT phải có một chỗ");
+    click("input[name=repeat]");find(".repeat-summary strong","4 buổi");
+    rejected("Chưa tạo buổi nào. Trùng lịch");
+    search("schedule","Weekly"+tag);find(".gp-state-box h3","Chưa có");
+   }finally{removeCatalog("rooms",second);}
+   step("Đặt PT bằng lượt kèm gói đang hoạt động của DEMO-01");
+   open("member01");visible("/portal/booking",".gp-class-card");
+   chooseGymPass();
+   check(find("button","Tất cả buổi sắp tới").getDomAttribute("class").contains("btn-primary"),"Chưa hiển thị mọi buổi sắp tới");
+   until(()->all(".gp-class-card").stream().filter(c->c.getText().contains(title)).count()==4);
+   WebElement card=find(".gp-class-card",title);
+   check(card.getText().contains(coach)&&card.getText().contains("Còn 1 lượt PT"),"Thiếu HLV hoặc lượt PT");
+   step("Đồng bộ đặt PT trực tiếp trên ba màn hình admin, nhân viên và HLV đang mở");
+   verifyLivePtBooking(user,pwd,title,card);
+   step("Hết lượt PT thì chỉ còn lịch lớp nhóm trong gói");
+   until(()->!all(".gp-class-card").isEmpty()
+       && all(".gp-class-card").stream().noneMatch(c->c.getText().contains(title)||c.getText().contains("PT 1-1")));
+   step("HLV thấy hội viên trong buổi đã đặt và bị chặn khỏi khu vực quản trị");
+   open("");login(user,pwd);url("/trainer/dashboard");
+   if(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1).getDayOfMonth()==1)
+    click("button[aria-label='Tháng sau']");
+   find("article.lesson","DEMO-01");evidence("TC-SCH-08-trainer");
+   find(".tabs button","Gói đảm nhận").click();
+   find("section.lesson","PT-05S");
+   find("section.lesson","DEMO-01");
+   check(all("section.lesson button").isEmpty(),"HLV tự phân công gói");
+   find(".tabs button","Lịch dạy").click();
+   go("/admin/pt");url("/trainer/dashboard");find("article.lesson","DEMO-01");
+   step("Kiểm tra đơn giá PT và tiền công khi buổi tập mới được đặt");
+   check(all(".tabs button").stream().noneMatch(b->b.getText().contains("Cấu hình HLV")),"HLV tự sửa được cấu hình");
+   find(".tabs button","Tiền công").click();
+   find("section h3",coach);
+   check(digits(find("section .hint","Đơn giá hiện tại").getText())==400000,"Sai đơn giá PT đã lưu");
+   check(digits(find(".metrics .gp-card","Tiền công PT trong tháng").getText())==0,"Tính công trước khi xác nhận buổi PT");
+   find("section .hint","Chưa có buổi PT được tính công theo đơn giá mới trong tháng này.");
+   evidence("TC-SCH-08-pay");
+   open("member01");
+   step("Hủy đúng hạn và kiểm tra trả lượt");
+   go("/portal/history");WebElement booked=find("tbody tr",title);
+   booked.findElement(By.cssSelector("button")).click();
+   find(".gp-confirm-modal button","Xác nhận hủy").click();el(".gp-toast-success");
+   go("/portal/booking");chooseGymPass();
+   until(()->find(".gp-class-card",title).getText().contains("Còn 1 lượt PT"));
+   evidence("TC-SCH-08-restored");
+  }finally{
+   if(!"admin".equals(session))open("admin");
+   if(created){
+    search("schedule",title);
+    until(()->all("tbody tr").stream().filter(r->r.getText().contains(title)).count()==4);
+    for(int remaining=4;remaining>0;remaining--){
+     int count=remaining;
+     until(()->{
+      var rows=all("tbody tr").stream().filter(r->r.getText().contains(title)&&!r.findElements(By.cssSelector("button.btn-danger")).isEmpty()).toList();
+      if(rows.size()!=count)return false;
+      rows.getFirst().findElement(By.cssSelector("button.btn-danger")).click();
+      return true;
+     });
+     confirm();
+    }
+    until(()->all("tbody tr").stream().filter(r->r.getText().contains(title)&&r.getText().contains("Đã hủy")).count()==4);
+   }
+   if(hasLogin)lockPerson("accounts",coach);
+   if(hasCoach)removeCatalog("trainers",coach);
+   removeCatalog("rooms",room);
+  }
  }
  static void fillBooking(String title,String member){
   newForm("bookings");choose("formMemberId",member);choose("formScheduleId",title);field("formNotes",tag);
  }
- // All fixtures use dedicated rooms. The demo member retains an audit trail.
+ // All fixtures use dedicated rooms. The test member retains an audit trail.
  static void classCase(String id)throws Exception{
   String room=id+"R"+tag,title=id+"Yoga"+tag,second=id+"S"+tag,coach=id.replace("-","")+"T"+tag;
   boolean trainer=id.equals("TC-SCH-05")||id.equals("TC-TRN-05"),extra=id.equals("TC-SCH-05")||id.equals("TC-BOOK-11");
@@ -750,12 +1196,30 @@ public class GymE2E {
    if(trainer){addCatalog("trainers",coach,coach);createdCoach=true;}
    int capacity=id.equals("TC-SCH-06")?26:id.equals("TC-BOOK-12")?1:8;
    fillClass(title,room,trainer?coach:null,capacity);
+   LocalDateTime attendanceEnd=null;
+   if(id.equals("TC-BOOK-09")||id.equals("TC-BOOK-10")){
+    var start=LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusSeconds(95).withSecond(0).withNano(0);
+    if(start.toLocalTime().equals(LocalTime.of(23,59)))start=start.plusMinutes(1);
+    attendanceEnd=start.plusMinutes(1);
+    for(var entry:Map.of("date",start.toLocalDate().toString(),"startTime",start.toLocalTime().toString(),
+       "endTime",attendanceEnd.toLocalTime().toString()).entrySet()){
+      ((JavascriptExecutor)d).executeScript("arguments[0].value=arguments[1];arguments[0].dispatchEvent(new Event('input',{bubbles:true}));",
+          el(".gp-modal input[name="+entry.getKey()+"]"),entry.getValue());
+    }
+   }
    if(id.equals("TC-SCH-06")){rejected("vượt quá sức chứa phòng");return;}
    submit();created=true;row("schedule",title,"0/"+capacity);
    switch(id){
     case "TC-SCH-04","TC-SCH-05" -> {
      fillClass("Alt"+id+tag,trainer?second:room,trainer?coach:null,8);
      rejected(trainer?"Huấn luyện viên đã có lịch dạy khác":"Phòng tập đã có lịch khác");
+     if(trainer){
+      step("HLV chưa liên kết không được nhận buổi PT");
+      newForm("schedule");click(".type-options button:last-child");
+      WebElement unavailable=find("select[name=trainerId] option",coach);
+      check(!unavailable.isEnabled()&&unavailable.getText().contains("liên kết"),"Thiếu điều kiện nhận PT");
+      click(".gp-modal-close");
+     }
      row("schedule",title,"0/8");
     }
     case "TC-ROOM-05" -> {
@@ -767,26 +1231,68 @@ public class GymE2E {
      find(".gp-toast-error","Không thể xóa huấn luyện viên đang có lịch");row("trainers",coach,coach);
     }
     case "TC-BOOK-07" -> {
-     fillBooking(title,"DEMO-20");rejected("chưa có gói tập");row("schedule",title,"0/8");
+     fillBooking(title,expiredCode);rejected("chưa có gói tập");row("schedule",title,"0/8");
     }
     default -> {
-     fillBooking(title,"DEMO-01");submit();
+      String memberCode=id.equals("TC-BOOK-09")?"DEMO-06":"DEMO-01";
+      fillBooking(title,memberCode);submit();
      WebElement r=row("bookings",title,"Đã đặt");
      switch(id){
       case "TC-BOOK-08" -> {fillBooking(title,"DEMO-01");rejected("đã đặt lịch tập này rồi");row("schedule",title,"1/8");}
-      case "TC-BOOK-12" -> {fillBooking(title,"DEMO-02");rejected("Lịch tập đã hết chỗ");row("schedule",title,"1/1");}
+      // DEMO-02 already attends the seeded morning yoga class at this time.
+      case "TC-BOOK-12" -> {fillBooking(title,"DEMO-06");rejected("Lịch tập đã hết chỗ");row("schedule",title,"1/1");}
       case "TC-BOOK-09","TC-BOOK-10" -> {
-       boolean present=id.equals("TC-BOOK-09");action(r,present?"Đã tham gia":"Vắng");
+       check(!r.getText().contains("Đã tham gia")&&!r.getText().contains("Vắng"),"Cho phép điểm danh sớm");
+       boolean present=id.equals("TC-BOOK-09");
+       if(present){
+        visible("/admin/qr-checkin","input[name=scanCode]");
+        input("input[name=scanCode]",memberCode);click(".gp-scan-form button[type=submit]");
+        find(".manual-preview",memberCode);
+        click(".manual-preview input[type=checkbox]");
+        click(".manual-preview button.btn-primary");
+        find(".result-allowed",memberCode);
+       }
+       try{
+        step("Kiểm tra gói và lịch của hội viên trước khi điểm danh");
+        filterList("members",memberCode);
+        find("tbody tr",memberCode).findElement(By.cssSelector(".member-details-link")).click();
+        find(".member-details section","Gói đã đăng ký");
+        var details=find(".member-details article",title).getText();
+        check(details.contains("Đặt lúc")&&details.contains("Gói khi đặt"),"Thiếu thông tin đặt lớp");
+        step("Chờ lớp kết thúc rồi điểm danh");
+        Thread.sleep(Math.max(0, Duration.between(LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")),attendanceEnd).toMillis()+1200));
+       }finally{
+        if(present)checkOutVisit(memberCode);
+       }
+       created=false;
+       r=row("bookings",title,"Đã đặt");
+       var complete=r.findElements(By.cssSelector("button")).stream().filter(b->b.getText().equals("Đã tham gia")).findFirst().orElseThrow();
+       check(complete.isEnabled()==present,"Nút đã tham gia không khớp lượt check-in");
+       action(r,present?"Đã tham gia":"Vắng");
        String status=present?"Hoàn thành":"Vắng mặt";
        find("tbody tr",status);WebElement done=row("bookings",title,status);
        check(done.findElements(By.cssSelector("button.btn-danger")).isEmpty(),"Vẫn có thể hủy sau điểm danh");
+       if(present){
+        step("Hội viên tra cứu buổi vừa hoàn thành, ca và gói khi đặt");
+        String code=done.findElement(By.cssSelector("td .mono")).getText();
+        observe("member06",()->{
+         visible("/portal/history",".gp-tabs");
+         find(".gp-tab","Buổi đã hoàn thành").click();
+         until(()->hasRow(d,"tbody tr",code,title,"Đã hoàn thành buổi tập","Gói khi đặt","Đặt lúc"));
+        }).quit();
+       }
       }
       case "TC-BOOK-11" -> {
        fillClass("Alt"+id+tag,second,null,8);submit();other=true;
        fillBooking("Alt"+id+tag,"DEMO-01");rejected("lịch tập khác trùng khung giờ");
        row("schedule","Alt"+id+tag,"0/8");
       }
-      case "TC-SCH-07" -> {cancelClass(title);created=false;row("bookings",title,"Đã hủy");row("schedule",title,"0/8");}
+      case "TC-SCH-07" -> {
+       action(row("schedule",title,"1/8"),"Sửa");
+       find(".gp-modal .gp-alert-info","Lớp đã có người đặt");
+       click(".gp-modal-close");until(()->all(".gp-modal").isEmpty());
+       cancelClass(title);created=false;row("bookings",title,"Đã hủy");row("schedule",title,"0/8");
+      }
       default -> throw new AssertionError("Mã ca không hợp lệ");
      }
     }
@@ -803,10 +1309,14 @@ public class GymE2E {
  static void peopleCase(String id)throws Exception{
   String name=id+tag,page=switch(id){case "TC-ACC-04"->"accounts";case "TC-EMP-04"->"staff";default->"members";};
   newPerson(page,name);
+  String cleanupPage=page;
   try{
    if(page.equals("accounts")){
     WebElement current=row(page,name,"EMPLOYEE");action(current,"Sửa");
-    new Select(el("[name=role]")).selectByValue("MEMBER");submit();
+    new Select(el("[name=role]")).selectByValue("MEMBER");
+    find(".gp-modal small","hồ sơ hội viên");submit();
+    row("members",name,name);
+    cleanupPage="members";
     row(page,name,"MEMBER");lockPerson(page,name);
     action(row(page,name,"Đã khóa"),"Mở khóa");find(".gp-toast-success","");row(page,name,"Hoạt động");
    }else if(page.equals("staff")){
@@ -816,45 +1326,50 @@ public class GymE2E {
    }else if(id.equals("TC-MEM-04")){
     lockPerson(page,name);action(row(page,name,"Ngừng hoạt động"),"Kích hoạt");
     new Select(el("[name=nextStatus]")).selectByValue("ACTIVE");submit();row(page,name,"Hoạt động");
+    row("accounts",name,"Hoạt động");
    }else{
-    newForm("memberships");choose("formMemberId",name);choose("formPackageId","Standard Gym Fit");submit();
+    prepareStandardMembership(name);submit();
     try{
-     newForm("memberships");choose("formMemberId",name);choose("formPackageId","Standard Gym Fit");
-     rejected("đang có một đăng ký gói tập chờ thanh toán");row("memberships",name,"Chờ thanh toán");
+     prepareStandardMembership(name);
+     rejected("đang có một đăng ký chờ xác nhận hoặc thanh toán");row("memberships",name,"Chờ hội viên xác nhận");
     }finally{
-     row("memberships",name,"Chờ thanh toán").findElement(By.cssSelector("button.btn-danger")).click();
+     row("memberships",name,"Chờ hội viên xác nhận").findElement(By.cssSelector("button.btn-danger")).click();
      confirm();row("memberships",name,"Đã hủy");
     }
    }
    evidence(id+"-result");
-  }finally{String last=step;lockPerson(page,name);step=last;}
+  }finally{String last=step;lockPerson(cleanupPage,name);step=last;}
  }
  static void renewalList(String status){
   d.get(root+"/admin/memberships");url("/admin/memberships");
-  el(".gp-search-box input");input(".gp-search-box input","DEMO-20");
+  // Wait for the initial list before filtering. A late unfiltered response can look like a pending order.
+  String results="tbody tr,.gp-state-box:not(:has(.gp-spinner)) h3";
+  WebElement initial=el(results);
+  input(".gp-search-box input",expiredCode);
   new Select(el(".gp-toolbar select")).selectByValue(status);
-  until(()->!all("tbody tr,.gp-state-box:not(:has(.gp-spinner)) h3").isEmpty());
+  wait.until(ExpectedConditions.stalenessOf(initial));
+  el(results);
  }
  static void renewal()throws Exception{
-  step("Kiểm tra dữ liệu DEMO-20 trước gia hạn");
+  step("Kiểm tra dữ liệu "+expiredCode+" trước gia hạn");
   renewalList("PENDING");
-  if(!all("tbody tr").isEmpty())throw new Missing("DEMO-20 đã có đơn chờ. Giữ nguyên dữ liệu.");
+  if(!all("tbody tr").isEmpty())throw new Missing(expiredCode+" đã có đơn chờ. Giữ nguyên dữ liệu.");
   find(".gp-state-box h3","Chưa có");
   renewalList("EXPIRED");
-  WebElement source=find("tbody tr","DEMO-20");
-  check(source.getText().contains("member20@gympro.example")&&source.getText().contains("Hết hạn"),"Sai hội viên mẫu");
+  WebElement source=find("tbody tr",expiredCode);
+  check(source.getText().contains("member19@gympro.example")&&source.getText().contains("Hết hạn"),"Sai hội viên mẫu");
   String pkg=source.findElements(By.cssSelector(".gp-cell-title")).get(1).getText();
   source.findElement(By.cssSelector("button.btn-secondary")).click();
-  find(".gp-modal","DEMO-20");field("formNotes","Selenium "+tag);step("Gia hạn DEMO-20");submit();
+  find(".gp-modal",expiredCode);field("formNotes","Selenium "+tag);step("Gia hạn "+expiredCode);submit();
   renewalList("PENDING");
-  WebElement pending=find("tbody tr","DEMO-20");
-  check(all("tbody tr").size()==1&&pending.getText().contains(pkg)&&pending.getText().contains("Chờ thanh toán"),"Sai đơn gia hạn");
+  WebElement pending=find("tbody tr",expiredCode);
+  check(all("tbody tr").size()==1&&pending.getText().contains(pkg)&&pending.getText().contains("Chờ hội viên xác nhận"),"Sai đơn gia hạn");
   try{evidence("TC-MBS-05-pending");}
   finally{
    pending.findElement(By.cssSelector("button.btn-danger")).click();confirm();
    find(".gp-toast-success","");renewalList("PENDING");find(".gp-state-box h3","Chưa có");
   }
-  renewalList("EXPIRED");find("tbody tr","DEMO-20");
+  renewalList("EXPIRED");find("tbody tr",expiredCode);
  }
  static void extraFlows()throws Exception{
   if(!flow)return;
@@ -865,6 +1380,7 @@ public class GymE2E {
   test("admin","TC-SCH-04","Trùng phòng cùng giờ",()->classCase("TC-SCH-04"));
   test("admin","TC-SCH-05","Trùng HLV giữa hai phòng",()->classCase("TC-SCH-05"));
   test("admin","TC-SCH-06","Lớp vượt sức chứa phòng",()->classCase("TC-SCH-06"));
+  test("admin","TC-SCH-08","Đồng bộ 4 buổi PT giữa admin, hội viên và TRAINER, phân quyền và trả lượt",GymE2E::weeklyPt);
   test("admin","TC-ROOM-05","Chặn xóa phòng có lịch",()->classCase("TC-ROOM-05"));
   test("admin","TC-BOOK-07","Từ chối đặt hộ khi hết hạn",()->classCase("TC-BOOK-07"));
   test("admin","TC-BOOK-08","Từ chối đặt hai lần, giữ 1 chỗ",()->classCase("TC-BOOK-08"));
@@ -872,28 +1388,37 @@ public class GymE2E {
   test("admin","TC-BOOK-10","Điểm danh vắng mặt",()->classCase("TC-BOOK-10"));
   test("admin","TC-BOOK-11","Từ chối đặt hai lớp trùng giờ",()->classCase("TC-BOOK-11"));
   test("admin","TC-SCH-07","Hủy lớp đồng thời hủy lượt đặt",()->classCase("TC-SCH-07"));
-  test("admin","TC-ACC-04","Đổi vai trò, khóa và mở khóa tài khoản",()->peopleCase("TC-ACC-04"));
+  test("admin","TC-ACC-04","Đổi sang MEMBER, kiểm tra hồ sơ, khóa và mở khóa tài khoản",()->peopleCase("TC-ACC-04"));
   test("admin","TC-EMP-04","Nhân viên nghỉ phép rồi trở lại",()->peopleCase("TC-EMP-04"));
   test("admin","TC-MEM-04","Kích hoạt lại hồ sơ hội viên",()->peopleCase("TC-MEM-04"));
-  test("admin","TC-MBS-04","Chặn đơn đăng ký gói chờ thanh toán thứ hai",()->peopleCase("TC-MBS-04"));
-  test("admin","TC-MBS-05","Gia hạn gói hết hạn của DEMO-20, hủy đơn chờ và giữ gói cũ",GymE2E::renewal);
+  test("admin","TC-MBS-04","Chặn đăng ký thứ hai khi chờ hội viên xác nhận",()->peopleCase("TC-MBS-04"));
+  test("admin","TC-MBS-05","Gia hạn gói hết hạn của "+expiredCode+", hủy đơn chờ và giữ gói cũ",GymE2E::renewal);
   test("admin","TC-ROOM-06","Từ chối sức chứa phòng bằng 0",()->invalidCatalog("TC-ROOM-06","rooms","capacity","0","Sức chứa phải lớn hơn 0"));
   test("admin","TC-TRN-05","Chặn xóa HLV có lịch sắp diễn ra",()->classCase("TC-TRN-05"));
   test("admin","TC-BOOK-12","Chặn đặt hộ vượt chỗ cuối cùng",()->classCase("TC-BOOK-12"));
+  test("member01","TC-BOOK-13","Đồng bộ đặt và hủy PT giữa member01, trainer, admin và staff",GymE2E::ptSync);
   test("admin","TC-ACC-05","Chặn tạo tài khoản trùng email hội viên mẫu",()->{
    newForm("accounts");field("fullName","TC-ACC-05"+tag);field("email","member01@gympro.example");
    field("password",UUID.randomUUID().toString());rejected("Email này đã tồn tại");
   });
   test("admin","TC-MBS-06","Hội viên tự đăng ký gói và quản trị viên hủy đơn thử",()->{
-   String name="TC-MBS-06"+tag,user=name.toLowerCase(Locale.ROOT),pwd="Qw9!"+UUID.randomUUID();
-   newForm("members");field("fullName",name);field("email",user+"@gympro.example");field("password",pwd);
-   click(".gp-modal-footer .btn-primary");find(".gp-qr-member-name",name);click(".gp-modal-close");
+   String name="TC-MBS-06"+tag,user=name.toLowerCase(Locale.ROOT),pwd=newPerson("members",name);
    boolean ordered=false;
    try{
-    open("");login(user,pwd);url("/portal/dashboard");visible("/portal/payment",".gp-pkg-card");
-    find(".gp-pkg-card","Standard Gym Fit").findElement(By.cssSelector("button.btn-primary")).click();
-    find(".gp-toast-error","Chưa cấu hình số tài khoản MB Bank");ordered=true;
-    d.navigate().refresh();find(".gp-alert-warning","Standard Gym Fit");evidence("TC-MBS-06-member");
+    open("");visible("/packages","article");
+    WebElement offer=find("article",STANDARD_PLAN).findElement(By.cssSelector("a.btn-primary"));
+    String selection=java.net.URI.create(offer.getDomProperty("href")).getQuery();
+    check(selection.matches("packageId=[0-9]+"),"Thiếu mã gói tập");
+    offer.click();url("/register?"+selection);
+    click("a[href^='/login?packageId=']");url("/login?"+selection);
+    input("#loginEmail",user+"@gympro.example");input("#loginPassword",pwd);click("button[type=submit]");
+    url("/portal/payment?"+selection);el(".gp-pkg-card");
+    check(all(".gp-pkg-card").size()==1,"Mất lựa chọn gói khi đăng nhập");
+    find(".gp-pkg-card",STANDARD_PLAN).findElement(By.cssSelector("button.btn-primary")).click();
+    find(".gp-confirm-modal",STANDARD_PLAN);
+    click(".gp-confirm-modal .btn-primary");ordered=true;
+    checkOrderWindow();
+    d.navigate().refresh();find(".gp-alert-warning",STANDARD_PLAN);evidence("TC-MBS-06-member");
    }finally{
     open("admin");
     try{

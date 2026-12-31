@@ -38,6 +38,8 @@ import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import org.springframework.http.MediaType;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -71,6 +73,32 @@ class StatisticsIntegrationTest {
     private String employeeToken;
     private String memberToken;
     private Member testMember;
+
+    @Test
+    void operationsAndAuditAreAdminOnly() throws Exception {
+        for (String route : java.util.List.of("/statistics/operations", "/activity/history")) {
+            mockMvc.perform(get(route).header("Authorization", "Bearer " + employeeToken))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(get(route).header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data").exists());
+        }
+    }
+
+    @Test
+    void counterResetRequiresAdminAndCanOnlyBeUsedOnce() throws Exception {
+        var user = testMember.getUser();
+        String issue = "/auth/reset-code/" + user.getId();
+        mockMvc.perform(post(issue).header("Authorization", "Bearer " + employeeToken)).andExpect(status().isForbidden());
+        var response = mockMvc.perform(post(issue).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andReturn();
+        String code = objectMapper.readTree(response.getResponse().getContentAsString()).path("data").asText();
+        String body = objectMapper.writeValueAsString(java.util.Map.of("email",user.getEmail(),"code",code,
+                "password",java.util.UUID.randomUUID().toString()));
+        mockMvc.perform(post("/auth/reset-password").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/auth/reset-password").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+    }
 
     @BeforeEach
     void setUp() {
@@ -147,21 +175,68 @@ class StatisticsIntegrationTest {
     }
 
     @Test
+    void dashboardAndReportCountOnlyMembershipsValidTodayIncludingBoundaries() throws Exception {
+        LocalDate today = LocalDate.now(com.gymmanagement.service.CheckInService.DEFAULT_APP_ZONE);
+        long baseline = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM memberships
+                WHERE status = 'ACTIVE' AND start_date <= ? AND end_date >= ?
+                """, Long.class, today, today);
+        for (int offset : new int[] { -1, 0, 1 }) {
+            LocalDate day = today.plusDays(offset);
+            jdbc.update("""
+                    INSERT INTO memberships(member_id, package_id, package_name, duration_months, duration_days,
+                                            price_at_purchase, status, start_date, end_date)
+                    VALUES (?, (SELECT MIN(id) FROM gym_packages), 'Stats', 1, 1, 100000, 'ACTIVE', ?, ?)
+                    """, testMember.getId(), day, day);
+        }
+        mockMvc.perform(get("/statistics/dashboard").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.admin.activeMemberships").value(baseline + 1));
+        mockMvc.perform(get("/statistics/members").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.activeMemberships").value(baseline + 1));
+    }
+
+    @Test
+    void expiredOrdersDoNotInflateExpiredPassesOrRenewalCounts() throws Exception {
+        Long before = jdbc.queryForObject("SELECT count(*) FROM memberships WHERE status='EXPIRED' AND start_date IS NOT NULL", Long.class);
+        Long orders = jdbc.queryForObject("SELECT count(*) FROM memberships WHERE status='EXPIRED' AND start_date IS NULL", Long.class);
+        jdbc.update("""
+                INSERT INTO memberships(member_id,package_id,package_name,duration_months,duration_days,price_at_purchase,status)
+                VALUES (?,(SELECT MIN(id) FROM gym_packages),'Unpaid',1,30,500000,'EXPIRED')
+                """, testMember.getId());
+        mockMvc.perform(get("/statistics/members").header("Authorization","Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.expiredMemberships").value(before))
+                .andExpect(jsonPath("$.data.expiredOrders").value(orders+1));
+        mockMvc.perform(get("/statistics/dashboard").header("Authorization", "Bearer " + memberToken))
+                .andExpect(jsonPath("$.data.member.hasExpiredPass").value(false))
+                .andExpect(jsonPath("$.data.member.paymentNeedsReview").value(false));
+        jdbc.update("""
+                UPDATE memberships SET start_date=DATEADD(day,-31,GETDATE()), end_date=DATEADD(day,-2,GETDATE())
+                WHERE member_id=? AND status='EXPIRED'
+                """, testMember.getId());
+        mockMvc.perform(get("/statistics/dashboard").header("Authorization", "Bearer " + memberToken))
+                .andExpect(jsonPath("$.data.member.hasExpiredPass").value(true));
+    }
+
+    @Test
     void dashboardAggregatesBeyondFirstPageAndExcludesCancelledRecords() throws Exception {
         LocalDate month = LocalDate.now(com.gymmanagement.service.CheckInService.DEFAULT_APP_ZONE).withDayOfMonth(1);
         long baseline = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM memberships WHERE status <> 'CANCELLED'
+                SELECT COUNT(*) FROM memberships WHERE status IN ('ACTIVE','EXPIRED') AND start_date IS NOT NULL
                 AND COALESCE(activated_at, start_date, created_at) >= ?
                 AND COALESCE(activated_at, start_date, created_at) < ?
                 """, Long.class, month, month.plusMonths(1));
         jdbc.update("""
-                WITH seq AS (SELECT 1 n UNION ALL SELECT n + 1 FROM seq WHERE n < 102)
+                WITH seq AS (SELECT 1 n UNION ALL SELECT n + 1 FROM seq WHERE n < 104)
                 INSERT INTO memberships(member_id, package_id, package_name, duration_months, duration_days,
-                                        price_at_purchase, status, created_at)
+                                        price_at_purchase, status, created_at, start_date, end_date)
                 SELECT ?, (SELECT MIN(id) FROM gym_packages), 'Stats', 1, 30, 100000,
-                       CASE WHEN n = 102 THEN 'CANCELLED' ELSE 'PENDING' END, ?
-                FROM seq OPTION (MAXRECURSION 102)
-                """, testMember.getId(), month);
+                       CASE n WHEN 102 THEN 'CANCELLED' WHEN 103 THEN 'PENDING' WHEN 104 THEN 'EXPIRED' ELSE 'ACTIVE' END,
+                       ?, CASE WHEN n<=102 THEN ? END, CASE WHEN n<=102 THEN ? END
+                FROM seq OPTION (MAXRECURSION 104)
+                """, testMember.getId(), month, month, month.plusDays(29));
         jdbc.update("INSERT INTO trainers(code, full_name) VALUES ('STAT-COACH', 'Ranking test')");
         jdbc.update("""
                 WITH seq AS (SELECT 1 n UNION ALL SELECT n + 1 FROM seq WHERE n < 32)
@@ -182,11 +257,62 @@ class StatisticsIntegrationTest {
     }
 
     @Test
-    void netRevenueCorrectlyHandlesPartialRefundFullRefundAndFailedPayments() throws Exception {
+    void returnWindowCountsDayThirtyButNotDayThirtyOne() throws Exception {
+        var pkg = new GymPackage();
+        pkg.setCode("STAT-RETURN");
+        pkg.setName("Return window");
+        pkg.setPrice(BigDecimal.valueOf(900000));
+        pkg.setDurationDays(30);
+        pkg.setDurationMonths(1);
+        pkg.setStatus(PackageStatus.ACTIVE);
+        packageRepository.saveAndFlush(pkg);
+        LocalDate end = LocalDate.now().minusDays(45);
+        var baseline = operations();
+        var expired = reportPass(pkg, end.minusDays(29), end, MembershipStatus.EXPIRED);
+        var next = reportPass(pkg, end.plusDays(31), end.plusDays(60), MembershipStatus.ACTIVE);
+        var outside = operations();
+        assertThat(outside.path("eligibleForReturn").asLong()).isEqualTo(baseline.path("eligibleForReturn").asLong() + 1);
+        assertThat(outside.path("returned").asLong()).isEqualTo(baseline.path("returned").asLong());
+        next.setStartDate(expired.getEndDate().plusDays(30));
+        next.setEndDate(next.getStartDate().plusDays(29));
+        membershipRepository.flush();
+        assertThat(operations().path("returned").asLong()).isEqualTo(baseline.path("returned").asLong() + 1);
+
+        // A longer break before this cycle must neither hide the return nor count this member twice.
+        reportPass(pkg, end.minusDays(99), end.minusDays(70), MembershipStatus.EXPIRED);
+        var multipleCycles = operations();
+        assertThat(multipleCycles.path("eligibleForReturn").asLong()).isEqualTo(baseline.path("eligibleForReturn").asLong() + 1);
+        assertThat(multipleCycles.path("returned").asLong()).isEqualTo(baseline.path("returned").asLong() + 1);
+    }
+
+    private Membership reportPass(GymPackage pkg, LocalDate start, LocalDate end, MembershipStatus status) {
+        var pass = new Membership();
+        pass.setMember(testMember);
+        pass.setGymPackage(pkg);
+        pass.setPackageName(pkg.getName());
+        pass.setPriceAtPurchase(pkg.getPrice());
+        pass.setDurationDays(30);
+        pass.setDurationMonths(1);
+        pass.setStatus(status);
+        pass.setStartDate(start);
+        pass.setEndDate(end);
+        return membershipRepository.saveAndFlush(pass);
+    }
+
+    private JsonNode operations() throws Exception {
+        var response = mockMvc.perform(get("/statistics/operations").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        return objectMapper.readTree(response.getContentAsString()).path("data");
+    }
+
+    @Test
+    void onlyVerifiedIncomingReceiptsCountAcrossReportsAndDashboards() throws Exception {
         // Baseline revenue before adding test transactions
         BigDecimal baseTotalRev = fetchRevenueField("totalRevenue");
         BigDecimal baseCurrentMonthRev = fetchRevenueField("currentMonthRevenue");
         BigDecimal baseAdminTotalRev = fetchAdminDashboardRevenue("totalRevenue");
+        BigDecimal baseReceived = fetchRevenueField("totalReceived");
+        BigDecimal baseMonthReceived = fetchAdminDashboardRevenue("monthlyReceived");
 
         GymPackage pkg = new GymPackage();
         pkg.setCode("STAT-REV-PKG");
@@ -209,63 +335,86 @@ class StatisticsIntegrationTest {
         ms.setStatus(MembershipStatus.ACTIVE);
         ms = membershipRepository.save(ms);
 
-        // 1. Partial refund: 300,000 on 1,000,000 -> net revenue increases by 700,000
-        Payment partialRefundPay = new Payment();
-        partialRefundPay.setPaymentCode("GYMSTATPART01");
-        partialRefundPay.setMembership(ms);
-        partialRefundPay.setMember(testMember);
-        partialRefundPay.setAmount(1000000L);
-        partialRefundPay.setReceivedAmount(1000000L);
-        partialRefundPay.setRefundAmount(300000L);
-        partialRefundPay.setMethod(PaymentMethod.CASH);
-        partialRefundPay.setStatus(PaymentStatus.REFUNDED);
-        partialRefundPay.setPaidAt(LocalDateTime.now());
-        partialRefundPay.setRefundedAt(LocalDateTime.now());
-        partialRefundPay.setRefundReason("Hoàn tiền một phần 300k");
-        paymentRepository.saveAndFlush(partialRefundPay);
+        BigDecimal baseCount = fetchRevenueField("totalSuccessfulTransactions");
+        Payment payment = new Payment();
+        payment.setPaymentCode("GYMSTATPART01");
+        payment.setMembership(ms);
+        payment.setMember(testMember);
+        payment.setAmount(1000000L);
+        payment.setReceivedAmount(1000000L);
+        payment.setMethod(PaymentMethod.MB_BANK);
+        payment.setStatus(PaymentStatus.SUCCESS);
+        payment.setProvider("SEPAY");
+        payment.setProviderTransactionId("STAT-IN-1");
+        payment.setPaidAt(LocalDateTime.now());
+        paymentRepository.saveAndFlush(payment);
+        assertThat(fetchRevenueField("totalRevenue")).isEqualByComparingTo(baseTotalRev);
 
-        BigDecimal afterPartialTotal = fetchRevenueField("totalRevenue");
-        BigDecimal afterPartialMonth = fetchRevenueField("currentMonthRevenue");
-        BigDecimal afterPartialAdmin = fetchAdminDashboardRevenue("totalRevenue");
-        BigDecimal memberPaidAfterPartial = fetchMemberDashboardPaidAmount();
+        jdbc.update("""
+                INSERT INTO payment_webhook_logs(payment_id,provider,provider_transaction_id,payload,authenticated,result,received_at)
+                VALUES (?, 'SEPAY','STAT-IN-1','{}',0,'PROCESSED',SYSDATETIME())
+                """, payment.getId());
+        assertThat(fetchRevenueField("totalRevenue")).isEqualByComparingTo(baseTotalRev);
+        jdbc.update("UPDATE payment_webhook_logs SET authenticated=1 WHERE payment_id=?", payment.getId());
+        payment.setProvider("DEMO");
+        paymentRepository.flush();
+        assertThat(fetchRevenueField("totalRevenue")).isEqualByComparingTo(baseTotalRev);
+        assertThat(fetchMemberDashboardPaidAmount()).isZero();
+        payment.setProvider("SEPAY");
+        payment.setReceivedAmount(999999L);
+        paymentRepository.flush();
+        assertThat(fetchRevenueField("totalRevenue")).isEqualByComparingTo(baseTotalRev);
+        assertThat(fetchMemberDashboardPaidAmount()).isZero();
+        payment.setReceivedAmount(1000000L);
+        paymentRepository.flush();
+        assertThat(fetchRevenueField("totalRevenue").subtract(baseTotalRev)).isEqualByComparingTo("1000000");
+        assertThat(fetchRevenueField("currentMonthRevenue").subtract(baseCurrentMonthRev)).isEqualByComparingTo("1000000");
+        assertThat(fetchAdminDashboardRevenue("totalRevenue").subtract(baseAdminTotalRev)).isEqualByComparingTo("1000000");
+        assertThat(fetchMemberDashboardPaidAmount()).isEqualByComparingTo("1000000");
+        assertThat(fetchRevenueField("totalSuccessfulTransactions").subtract(baseCount)).isEqualByComparingTo("1");
+        ms.setStatus(MembershipStatus.CANCELLED);
+        ms.setCancelledAt(LocalDateTime.now());
+        membershipRepository.flush();
+        assertThat(fetchRevenueField("totalReceived").subtract(baseReceived)).isEqualByComparingTo("1000000");
+        assertThat(fetchRevenueField("totalRevenue").subtract(baseTotalRev)).isEqualByComparingTo("1000000");
+        assertThat(fetchAdminDashboardRevenue("monthlyReceived").subtract(baseMonthReceived)).isEqualByComparingTo("1000000");
+        payment.setStatus(PaymentStatus.FAILED);
+        paymentRepository.flush();
+        assertThat(fetchRevenueField("totalRevenue")).isEqualByComparingTo(baseTotalRev);
+        payment.setRefundAmount(300000L);
+        payment.setRefundRequestId("pending-stats");
+        payment.setRefundCancelMembership(false);
+        payment.setRefundReason("Legacy");
+        payment.setStatus(PaymentStatus.REFUND_PENDING);
+        paymentRepository.flush();
+        assertThat(fetchRevenueField("totalReceived").subtract(baseReceived)).isEqualByComparingTo("1000000");
+        payment.setStatus(PaymentStatus.REFUNDED);
+        payment.setRefundReference("STAT-RECEIPT");
+        payment.setRefundConfirmedBy(testMember.getUser().getId());
+        payment.setRefundedAt(LocalDateTime.now());
+        paymentRepository.flush();
+        assertThat(fetchRevenueField("totalRevenue").subtract(baseTotalRev)).isEqualByComparingTo("1000000");
+        assertThat(fetchAdminDashboardRevenue("totalRevenue").subtract(baseAdminTotalRev)).isEqualByComparingTo("1000000");
+        assertThat(fetchRevenueField("totalSuccessfulTransactions").subtract(baseCount)).isEqualByComparingTo("1");
+        assertThat(fetchRevenueField("totalReceived").subtract(baseReceived)).isEqualByComparingTo("700000");
+        assertThat(fetchAdminDashboardRevenue("monthlyReceived").subtract(baseMonthReceived)).isEqualByComparingTo("700000");
 
-        assertThat(afterPartialTotal.subtract(baseTotalRev)).isEqualByComparingTo("700000");
-        assertThat(afterPartialMonth.subtract(baseCurrentMonthRev)).isEqualByComparingTo("700000");
-        assertThat(afterPartialAdmin.subtract(baseAdminTotalRev)).isEqualByComparingTo("700000");
-        assertThat(memberPaidAfterPartial).isEqualByComparingTo("700000");
+        payment.setSimulatedRefund(true);
+        paymentRepository.flush();
+        assertThat(fetchRevenueField("totalReceived").subtract(baseReceived)).isEqualByComparingTo("1000000");
+        assertThat(fetchAdminDashboardRevenue("monthlyReceived").subtract(baseMonthReceived)).isEqualByComparingTo("1000000");
+        assertThat(fetchMemberDashboardPaidAmount()).isEqualByComparingTo("1000000");
 
-        // 2. Full refund: 1,000,000 refunded on 1,000,000 -> net revenue contribution = 0
-        Payment fullRefundPay = new Payment();
-        fullRefundPay.setPaymentCode("GYMSTATFULL02");
-        fullRefundPay.setMembership(ms);
-        fullRefundPay.setMember(testMember);
-        fullRefundPay.setAmount(1000000L);
-        fullRefundPay.setReceivedAmount(1000000L);
-        fullRefundPay.setRefundAmount(1000000L);
-        fullRefundPay.setMethod(PaymentMethod.CASH);
-        fullRefundPay.setStatus(PaymentStatus.REFUNDED);
-        fullRefundPay.setPaidAt(LocalDateTime.now());
-        fullRefundPay.setRefundedAt(LocalDateTime.now());
-        fullRefundPay.setRefundReason("Hoàn tiền toàn phần");
-        paymentRepository.saveAndFlush(fullRefundPay);
-
-        assertThat(fetchRevenueField("totalRevenue").subtract(baseTotalRev)).isEqualByComparingTo("700000");
-        assertThat(fetchMemberDashboardPaidAmount()).isEqualByComparingTo("700000");
-
-        // 3. FAILED transaction -> not counted in revenue (contribution = 0)
-        Payment failedPay = new Payment();
-        failedPay.setPaymentCode("GYMSTATFAIL03");
-        failedPay.setMembership(ms);
-        failedPay.setMember(testMember);
-        failedPay.setAmount(1000000L);
-        failedPay.setMethod(PaymentMethod.VIETQR);
-        failedPay.setStatus(PaymentStatus.FAILED);
-        failedPay.setFailureReason("Khách hủy giao dịch");
-        paymentRepository.saveAndFlush(failedPay);
-
-        assertThat(fetchRevenueField("totalRevenue").subtract(baseTotalRev)).isEqualByComparingTo("700000");
-        assertThat(fetchAdminDashboardRevenue("totalRevenue").subtract(baseAdminTotalRev)).isEqualByComparingTo("700000");
-        assertThat(fetchMemberDashboardPaidAmount()).isEqualByComparingTo("700000");
+        // Legacy debits are read-only in the application and still belong to the cash ledger.
+        var admin = userRepository.findByEmailIgnoreCase("admin.stat.test@apex.gym").orElseThrow();
+        jdbc.update("""
+                UPDATE payments SET adjustment_amount=100000, adjustment_note=N'Legacy debit',
+                    adjusted_by=?, adjusted_at=SYSDATETIME() WHERE id=?
+                """, admin.getId(), payment.getId());
+        assertThat(fetchRevenueField("totalReceived").subtract(baseReceived)).isEqualByComparingTo("900000");
+        assertThat(fetchAdminDashboardRevenue("monthlyReceived").subtract(baseMonthReceived)).isEqualByComparingTo("900000");
+        assertThat(fetchRevenueField("totalRevenue").subtract(baseTotalRev)).isEqualByComparingTo("1000000");
+        assertThat(fetchAdminDashboardRevenue("totalRevenue").subtract(baseAdminTotalRev)).isEqualByComparingTo("1000000");
     }
 
     private BigDecimal fetchRevenueField(String field) throws Exception {

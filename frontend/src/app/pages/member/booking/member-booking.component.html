@@ -1,50 +1,114 @@
 <div class="gp-page">
+  @if (tier(); as tier) {
+    <div class="gp-alert gp-alert-info">
+      <span>{{ 'access.planPreview' | t }} <strong>{{ ('package.tier.' + tier) | t }}</strong> · {{ ('access.description' + tier) | t }}</span>
+      @if (packageId) {
+        <a routerLink="/portal/payment" [queryParams]="{packageId:packageId}" class="btn btn-secondary btn-sm">{{ 'access.backToPlan' | t }}</a>
+      }
+      <button type="button" class="btn btn-secondary btn-sm" (click)="showMySchedule()">{{ 'access.clear' | t }}</button>
+    </div>
+  }
   <div class="gp-page-header">
     <div>
       <h1 class="gp-page-title">{{ 'booking.portal.title' | t }}</h1>
-      <p class="gp-page-subtitle">{{ 'booking.portal.subtitle' | t }}</p>
+      @if (!tier()) {
+        <p class="gp-page-subtitle">{{ 'booking.portal.subtitle' | t }}</p>
+      }
     </div>
     <a routerLink="/portal/history" class="btn btn-secondary">{{ 'booking.portal.viewMyBookings' | t }}</a>
   </div>
 
-  <!-- 7-Day Selector Pills -->
-  <div class="gp-day-pills">
-    <button
-      type="button"
-      class="gp-day-pill"
-      [class.active]="selectedDate() === ''"
-      (click)="selectDate('')"
-    >
-      <span class="gp-day-name">{{ 'common.all' | t }}</span>
-      <span class="gp-day-num">{{ 'booking.portal.next7Days' | t }}</span>
-    </button>
-
-    <button
-      *ngFor="let d of next7Days()"
-      type="button"
-      class="gp-day-pill"
-      [class.active]="selectedDate() === d.isoDate"
-      (click)="selectDate(d.isoDate)"
-    >
-      <span class="gp-day-name">{{ d.dayName }}</span>
-      <span class="gp-day-num tabular-nums">{{ d.dateLabel }}</span>
-    </button>
-  </div>
-
-  <!-- Search Filter -->
-  <div class="gp-card gp-card-pad" style="margin-bottom: 18px;">
-    <div class="gp-toolbar">
-      <div class="gp-search-box">
-        <input
-          type="text"
-          class="gp-input"
-          [(ngModel)]="keyword"
-          (keyup.enter)="loadSchedules()"
-          [placeholder]="'booking.portal.searchPlaceholder' | t"
-        />
+  @if (!tier() && !loading() && !error() && (memberships().length || selectedMembershipId())) {
+    <section class="gp-card gp-card-pad purchased-passes">
+      <strong>{{ 'access.registeredPass' | t }}</strong>
+      @if (showPassFilter()) {
+        <button type="button" class="btn btn-secondary btn-sm" (click)="selectedMembershipId.set(null); requestedPage.set(0)"
+          [attr.aria-pressed]="!selectedMembershipId()">{{ 'access.allRegistered' | t }}</button>
+      }
+      <div class="pass-options">
+        @for (pass of memberships(); track pass.id) {
+          <button class="pass-choice" type="button" (click)="selectedMembershipId.set(pass.id); requestedPage.set(0)"
+            [attr.aria-pressed]="selectedMembershipId() === pass.id" [class.selected]="selectedMembershipId() === pass.id">
+            <strong>{{ pass.packageName }}</strong>
+            <span>{{ formatDate(pass.startDate!) }} – {{ formatDate(pass.endDate!) }}</span>
+            @if (pass.ptSessionsIncluded) {
+              <span>PT · {{ pass.ptSessionsRemaining ?? 0 }}/{{ pass.ptSessionsIncluded }} {{ 'memberPay.sessions' | t }}</span>
+            }
+          </button>
+        }
       </div>
-      <button type="button" class="btn btn-secondary" (click)="loadSchedules()">{{ 'booking.portal.findClassBtn' | t }}</button>
+      @if (selectedMembershipId() && !selectedPasses().length) { <p>{{ 'access.passUnavailable' | t }}</p> }
+    </section>
+  }
+
+  @if (trainerId()) {
+    <div class="gp-alert gp-alert-info">
+      <strong>{{ 'booking.portal.trainerPrefix' | t }} {{ trainerName || trainerId() }}</strong>
+      <button type="button" class="btn btn-secondary btn-sm" (click)="trainerId.set(undefined); loadSchedules()">
+        {{ 'booking.allCoaches' | t }}
+      </button>
     </div>
+  }
+  <div class="gp-card gp-card-pad booking-filters">
+    <div class="gp-toolbar">
+      <button type="button" class="btn" [ngClass]="allUpcoming() ? 'btn-primary' : 'btn-secondary'"
+              [attr.aria-pressed]="allUpcoming()" (click)="selectDate('', true)">{{ 'navigation.future' | t }}</button>
+      <input type="date" class="gp-input" [attr.aria-label]="'navigation.byDate' | t" [min]="todayDate()"
+             [ngModel]="selectedDate()" (ngModelChange)="selectDate($event, !$event)" />
+      <select class="gp-select" [ngModel]="typeFilter()" (ngModelChange)="typeFilter.set($event); loadSchedules()"
+              [attr.aria-label]="'booking.sessionType' | t">
+        <option value="all">{{ 'booking.allTypes' | t }}</option>
+        <option value="group">{{ 'schedule.group' | t }}</option>
+        <option value="pt">{{ 'schedule.pt' | t }}</option>
+      </select>
+      <button class="btn btn-secondary advanced-toggle" type="button" [attr.aria-expanded]="advancedOpen"
+              (click)="advancedOpen = !advancedOpen">
+        {{ 'booking.advancedFilters' | t }}
+        @if (hasAdvancedFilters) {
+          <span class="filter-status">{{ 'booking.filtersApplied' | t }}</span>
+        }
+        <span aria-hidden="true">{{ advancedOpen ? '−' : '+' }}</span>
+      </button>
+    </div>
+
+    @if (advancedOpen) {
+      <div class="gp-day-pills">
+        <button
+          type="button"
+          class="gp-day-pill"
+          [class.active]="selectedDate() === '' && !allUpcoming()"
+          (click)="selectDate('')"
+        >
+          <span class="gp-day-name">{{ 'common.all' | t }}</span>
+          <span class="gp-day-num">{{ 'booking.portal.next7Days' | t }}</span>
+        </button>
+
+        <button
+          *ngFor="let d of next7Days()"
+          type="button"
+          class="gp-day-pill"
+          [class.active]="selectedDate() === d.isoDate"
+          (click)="selectDate(d.isoDate)"
+        >
+          <span class="gp-day-name">{{ d.dayName }}</span>
+          <span class="gp-day-num tabular-nums">{{ d.dateLabel }}</span>
+        </button>
+      </div>
+      <div class="gp-toolbar">
+        <label class="available-filter"><input type="checkbox" [ngModel]="availableOnly"
+            (ngModelChange)="availableOnly = $event; loadSchedules()"> {{ 'schedule.availableOnly' | t }}</label>
+        <div class="gp-search-box">
+          <input
+            type="text"
+            class="gp-input"
+            [(ngModel)]="keyword"
+            (keyup.enter)="loadSchedules()"
+            [placeholder]="'booking.portal.searchPlaceholder' | t"
+          />
+        </div>
+        <button type="button" class="btn btn-secondary" (click)="loadSchedules()">{{ 'booking.portal.findClassBtn' | t }}</button>
+      </div>
+    }
   </div>
 
   <!-- Loading -->
@@ -63,14 +127,17 @@
   <!-- Empty -->
   <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && filteredSchedules().length === 0">
     <h3>{{ 'booking.portal.emptyTitle' | t }}</h3>
-    <p>{{ 'booking.portal.emptyDesc' | t }}</p>
+    <p>{{ emptyMessage() | t }}</p>
+    @if (!tier()) {
+      <a routerLink="/portal/payment" class="btn btn-secondary">{{ 'access.viewPlans' | t }}</a>
+    }
   </div>
 
   <!-- Schedule Cards Grid -->
   <div class="gp-class-grid" *ngIf="!loading() && !error() && filteredSchedules().length > 0">
-    <div class="gp-card gp-class-card" *ngFor="let s of filteredSchedules()">
+    <div class="gp-card gp-class-card" *ngFor="let s of visibleSlots(); trackBy: slotKey">
       <div class="gp-class-top">
-        <span class="gp-badge gp-badge-info">{{ s.category || 'Group-X' }}</span>
+        <span class="gp-badge" [ngClass]="s.personalTraining ? 'gp-badge-success' : 'gp-badge-info'">{{ s.personalTraining ? 'PT 1-1' : (s.category || 'Group-X') }}</span>
         <span class="gp-badge" [ngClass]="intensityBadge(s.intensity)">
           {{ ('schedule.intensity' + ((s.intensity || 'MEDIUM') | lowercase | titlecase)) | t }}
         </span>
@@ -80,7 +147,16 @@
       <p class="gp-class-desc" *ngIf="s.description">{{ s.description }}</p>
 
       <div class="gp-class-meta">
-        <div>📅 <strong class="tabular-nums">{{ formatDate(s.startTime) }}</strong> · <span class="tabular-nums">{{ i18n.formatTime(s.startTime) }} – {{ i18n.formatTime(s.endTime) }}</span></div>
+        @if (s.personalTraining) {
+          @if (!tier()) {
+            <strong>{{ 'schedule.ptLeft' | t: { count: creditsOn(s.startTime, s) } }}</strong>
+          }
+          @if (s.trainerLevel) { <span>{{ ('access.' + s.trainerLevel) | t }}</span> }
+        }
+        @if (passFor(s); as pass) {
+          <span>{{ 'access.registeredPass' | t }} · {{ pass.packageName }}</span>
+        }
+        <div>📅 <strong class="tabular-nums">{{ formatDate(s.startTime) }}</strong> · <span class="tabular-nums">{{ i18n.formatTimeRange(s.startTime, s.endTime) }}</span></div>
         <div>📍 {{ s.roomName }}</div>
         <div>🏋️ {{ 'booking.portal.trainerPrefix' | t }} {{ s.trainerName || ('booking.portal.defaultTrainer' | t) }}</div>
       </div>
@@ -94,17 +170,27 @@
           {{ s.availableSpots > 0 ? ('booking.portal.spotsAvailable' | t: { available: s.availableSpots, capacity: s.capacity }) : ('booking.portal.spotsFull' | t) }}
         </span>
 
-        <button
-          type="button"
-          class="btn btn-primary btn-sm"
-          [disabled]="s.availableSpots <= 0"
-          (click)="openConfirm(s)"
-        >
-          {{ (s.availableSpots > 0 ? 'booking.portal.bookSpotBtn' : 'booking.portal.fullBtn') | t }}
-        </button>
+        @if (tier()) {
+          <a class="btn btn-primary btn-sm" routerLink="/portal/payment" [queryParams]="{packageId: packageId}">
+            {{ 'access.backToPlan' | t }}
+          </a>
+        } @else if (!s.personalTraining && s.availableSpots <= 0) {
+          <button type="button" class="btn btn-secondary btn-sm" [disabled]="submitting()" (click)="toggleWaitlist(s)">
+            {{ (waitlist().includes(s.id) ? 'booking.leaveWaitlist' : 'booking.joinWaitlist') | t }}
+          </button>
+        } @else {
+          <button type="button" class="btn btn-primary btn-sm" [disabled]="s.availableSpots <= 0" (click)="openConfirm(s)">
+            {{ (s.availableSpots > 0 ? 'booking.portal.bookSpotBtn' : 'booking.portal.fullBtn') | t }}
+          </button>
+        }
       </div>
     </div>
   </div>
+
+  @if (!loading() && !error() && totalPages() > 1) {
+    <app-pagination [page]="page()" [size]="pageSize" [totalElements]="filteredSchedules().length"
+      [totalPages]="totalPages()" (pageChange)="requestedPage.set($event)"></app-pagination>
+  }
 
   <!-- ME-04 Booking Confirmation Modal -->
   <div class="gp-modal-backdrop" *ngIf="confirmTarget()" (click)="closeConfirm()">
@@ -116,7 +202,12 @@
       <div class="gp-modal-body" *ngIf="confirmTarget() as s">
         <div class="gp-confirm-summary">
           <h4>{{ s.title }}</h4>
-          <div>{{ 'booking.portal.timeField' | t }} <strong class="tabular-nums">{{ formatDate(s.startTime) }} · {{ i18n.formatTime(s.startTime) }} – {{ i18n.formatTime(s.endTime) }}</strong></div>
+          @if (passFor(s); as pass) {
+            <div>{{ 'access.registeredPass' | t }} · <strong>{{ pass.packageName }}</strong> · {{ 'memberPay.until' | t }} {{ formatDate(pass.endDate!) }}</div>
+          }
+          <p *ngIf="s.personalTraining">{{ 'schedule.ptCost' | t }}</p>
+          <div>{{ 'booking.bookingTime' | t }} <strong class="tabular-nums">{{ bookingTime | async | date:'dd/MM/yyyy HH:mm:ss' }}</strong></div>
+          <div>{{ 'booking.portal.timeField' | t }} <strong class="tabular-nums">{{ formatDate(s.startTime) }} · {{ i18n.formatTimeRange(s.startTime, s.endTime) }}</strong></div>
           <div>{{ 'booking.portal.roomField' | t }} <strong>{{ s.roomName }}</strong></div>
           <div>{{ 'booking.portal.trainerField' | t }} <strong>{{ s.trainerName || ('booking.portal.defaultTrainer' | t) }}</strong></div>
         </div>

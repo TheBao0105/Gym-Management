@@ -22,7 +22,6 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
 import java.util.List;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -68,7 +67,6 @@ class TrainerIntegrationTest {
                 List.of("ACE CPT"),
                 "HLV chuyên nghiệp",
                 4,
-                new BigDecimal("420000"),
                 null
         );
 
@@ -100,7 +98,7 @@ class TrainerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new UpdateTrainerRequest(
                                 "Nguyễn Văn HLV Updated", "Coach Max", "0909333444", "coach.max@apex.gym",
-                                List.of("Boxing"), List.of("ACE"), "Bio", 5, new BigDecimal("450000"), null
+                                List.of("Boxing"), List.of("ACE"), "Bio", 5, null
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.experienceYears").value(5));
@@ -124,7 +122,7 @@ class TrainerIntegrationTest {
     @Test
     void memberForbiddenOnWriteAndUnauthenticated401() throws Exception {
         CreateTrainerRequest req = new CreateTrainerRequest(
-                "PT-M", "Trainer M", null, null, null, null, null, null, 1, null, null
+                "PT-M", "Trainer M", null, null, null, null, null, null, 1, null
         );
         mockMvc.perform(post("/trainers")
                         .header("Authorization", "Bearer " + memberToken)

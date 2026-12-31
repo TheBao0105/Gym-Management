@@ -50,37 +50,41 @@
 
       <div class="gp-form-header">
         <h2>{{ 'auth.loginTitle' | t }}</h2>
-        <p>{{ 'auth.loginSubtitle' | t }}</p>
+        <p>{{ (target?.packageId ? 'catalog.selected' : 'auth.loginSubtitle') | t }}</p>
       </div>
 
       <div class="gp-alert gp-alert-danger" *ngIf="displayError()" style="margin-bottom: 16px;">
         <span>{{ displayError() }}</span>
       </div>
 
-      <form (ngSubmit)="onSubmit()" class="gp-auth-form">
+      <form #loginForm (ngSubmit)="onSubmit(loginForm)" (input)="clearError()" class="gp-auth-form">
         <div class="gp-field">
           <label class="gp-label" for="loginEmail">{{ 'auth.emailLabel' | t }}</label>
           <input
             id="loginEmail"
             type="email"
             class="gp-input"
-            [(ngModel)]="email"
             name="email"
             [placeholder]="'auth.emailPlaceholder' | t"
-            autocomplete="email"
+            autocomplete="username"
             required
           />
         </div>
 
         <div class="gp-field">
+          @if (resetting()) {
+            <label class="gp-label" for="code">{{ 'auth.counterCode' | t }}</label>
+            <input class="gp-input" id="code" name="resetCode" required autocomplete="one-time-code">
+          }
           <div class="gp-label-row">
-            <label class="gp-label" for="loginPassword">{{ 'auth.passwordLabel' | t }}</label>
+            <label class="gp-label" for="loginPassword">{{ (resetting() ? 'auth.newPassword' : 'auth.passwordLabel') | t }}</label>
             <button
               type="button"
               class="gp-link-btn"
-              (click)="onForgotPassword()"
+              (click)="toggleRecovery(loginForm)"
+              [disabled]="isSubmitting()"
             >
-              {{ 'auth.forgotPassword' | t }}
+              {{ (resetting() ? 'auth.signIn' : 'auth.forgotPassword') | t }}
             </button>
           </div>
           <div class="gp-password-wrap">
@@ -88,10 +92,9 @@
               id="loginPassword"
               [type]="showPassword() ? 'text' : 'password'"
               class="gp-input"
-              [(ngModel)]="password"
               name="password"
               placeholder="••••••••"
-              autocomplete="current-password"
+              [attr.autocomplete]="resetting() ? 'new-password' : 'current-password'"
               required
             />
             <button
@@ -107,13 +110,14 @@
 
         <button type="submit" class="btn btn-primary btn-lg gp-submit-btn" [disabled]="isSubmitting()">
           <span class="gp-spinner" *ngIf="isSubmitting()" style="border-top-color:#fff;border-color:rgba(255,255,255,0.3);"></span>
-          <span>{{ (isSubmitting() ? 'auth.signingIn' : 'auth.signIn') | t }}</span>
+          <span>{{ (resetting() ? 'auth.resetSubmit' : isSubmitting() ? 'auth.signingIn' : 'auth.signIn') | t }}</span>
         </button>
       </form>
 
       <div class="gp-auth-footer">
         {{ 'auth.noAccount' | t }}
-        <a routerLink="/register" class="gp-footer-link">{{ 'auth.registerNow' | t }}</a>
+        <a routerLink="/register" [queryParams]="target" class="gp-footer-link">{{ 'auth.registerNow' | t }}</a>
+        <div><a routerLink="/packages" class="gp-footer-link">{{ 'catalog.plans' | t }}</a></div>
       </div>
     </div>
   </div>

@@ -33,14 +33,22 @@ public record PaymentResponse(
                 String providerTransactionId,
                 String bankReferenceCode,
                 Long receivedAmount,
-                Long refundAmount,
-                LocalDateTime refundedAt,
-                String refundReason,
                 String failureReason,
                 String notes,
                 LocalDateTime createdAt,
-                LocalDateTime updatedAt) {
+                LocalDateTime updatedAt,
+                boolean needsReview,
+                LocalDateTime orderExpiresAt,
+                Long adjustmentAmount,
+                String adjustmentNote,
+                boolean simulatedRefund,
+                Long refundAmount,
+                LocalDateTime refundedAt) {
         public static PaymentResponse from(Payment p, String qrImageUrl) {
+                return from(p, qrImageUrl, false);
+        }
+
+        public static PaymentResponse from(Payment p, String qrImageUrl, boolean admin) {
                 Member member = p.getMember();
                 Membership membership = p.getMembership();
                 Long resolvedPackageId = p.getGymPackage() != null
@@ -70,12 +78,16 @@ public record PaymentResponse(
                                 p.getProviderTransactionId(),
                                 p.getBankReferenceCode(),
                                 p.getReceivedAmount(),
-                                p.getRefundAmount(),
-                                p.getRefundedAt(),
-                                p.getRefundReason(),
                                 p.getFailureReason(),
                                 p.getNotes(),
                                 p.getCreatedAt(),
-                                p.getUpdatedAt());
+                                p.getUpdatedAt(),
+                                p.needsReview(),
+                                membership == null ? null : membership.getOrderExpiresAt(),
+                                admin ? p.getAdjustmentAmount() : null,
+                                admin ? p.getAdjustmentNote() : null,
+                                p.isSimulatedRefund(),
+                                p.getRefundAmount(),
+                                p.getRefundedAt());
         }
 }

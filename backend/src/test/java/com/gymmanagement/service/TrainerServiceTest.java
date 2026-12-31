@@ -23,13 +23,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -79,7 +77,7 @@ class TrainerServiceTest {
 
         TrainerResponse res = trainerService.createTrainer(new CreateTrainerRequest(
                 "pt-99", "Lê Văn PT", "Coach Leo", "0901234567", "new.pt@apex.gym",
-                List.of("Tăng cơ", "HIIT"), List.of("NASM CPT"), "Bio", 5, new BigDecimal("400000"), null
+                List.of("Tăng cơ", "HIIT"), List.of("NASM CPT"), "Bio", 5, null
         ));
 
         assertThat(res.id()).isEqualTo(10L);
@@ -92,7 +90,7 @@ class TrainerServiceTest {
         when(trainerRepository.existsByEmailIgnoreCaseAndDeletedFalse("tuananh@apex.gym")).thenReturn(true);
 
         assertThatThrownBy(() -> trainerService.createTrainer(new CreateTrainerRequest(
-                "PT-99", "Dup", null, null, "tuananh@apex.gym", null, null, null, 2, null, null
+                "PT-99", "Dup", null, null, "tuananh@apex.gym", null, null, null, 2, null
         ))).isInstanceOf(ConflictException.class);
     }
 
@@ -105,7 +103,7 @@ class TrainerServiceTest {
 
         TrainerResponse res = trainerService.updateTrainer(1L, new UpdateTrainerRequest(
                 "Nguyễn Tuấn Anh Pro", "Coach Kevin", "0903344556", "tuananh@apex.gym",
-                List.of("Hypertrophy"), List.of("NASM"), "Bio mới", 8, new BigDecimal("500000"), null
+                List.of("Hypertrophy"), List.of("NASM"), "Bio mới", 8, null
         ));
 
         assertThat(res.fullName()).isEqualTo("Nguyễn Tuấn Anh Pro");
@@ -119,6 +117,16 @@ class TrainerServiceTest {
 
         assertThatThrownBy(() -> trainerService.updateTrainerStatus(1L, new UpdateTrainerStatusRequest(TrainerStatus.ON_LEAVE)))
                 .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void cannotDisableTrainerBeforePendingSessionsAreSettled() {
+        when(trainerRepository.findByIdAndDeletedFalse(1L)).thenReturn(Optional.of(activeTrainer));
+        when(trainerRepository.countOpenPtSessions(1L)).thenReturn(1L);
+
+        assertThatThrownBy(() -> trainerService.updateTrainerStatus(1L, new UpdateTrainerStatusRequest(TrainerStatus.INACTIVE)))
+                .isInstanceOf(ConflictException.class);
+        assertThat(activeTrainer.getStatus()).isEqualTo(TrainerStatus.ACTIVE);
     }
 
     @Test

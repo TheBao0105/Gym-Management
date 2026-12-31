@@ -11,16 +11,13 @@ public record GeminiProperties(
         String baseUrl
 ) {
     @ConstructorBinding
-    public GeminiProperties(String apiKey, String model, String embeddingModel, String baseUrl) {
-        this.apiKey = apiKey;
-        this.model = model;
-        this.embeddingModel = (embeddingModel != null && !embeddingModel.isBlank())
-                ? embeddingModel
-                : "gemini-embedding-001";
-        this.baseUrl = baseUrl;
+    public GeminiProperties {
+        if (embeddingModel == null || embeddingModel.isBlank()) {
+            embeddingModel = "gemini-embedding-001";
+        }
     }
 
     public GeminiProperties(String apiKey, String model, String baseUrl) {
-        this(apiKey, model, "gemini-embedding-001", baseUrl);
+        this(apiKey, model, null, baseUrl);
     }
 }

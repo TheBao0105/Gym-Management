@@ -31,7 +31,6 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -50,6 +49,7 @@ class PackageServiceTest {
     void setUp() {
         activePackage = new GymPackage();
         activePackage.setId(1L);
+        activePackage.setCategory(PackageCategory.STANDARD);
         activePackage.setCode("FIT-01M");
         activePackage.setName("Gói 1 Tháng");
         activePackage.setPrice(new BigDecimal("900000"));
@@ -83,15 +83,37 @@ class PackageServiceTest {
         });
 
         PackageResponse res = packageService.createPackage(new CreatePackageRequest(
-                "pro-01m", "Gói 1 Tháng Pro", "Mô tả", List.of("Tập full máy"),
+                "pro-01m", "Gói 1 Tháng Pro", " Mô tả ", List.of(" Tập full máy ", "  ", "Yoga"),
                 new BigDecimal("1200000"), new BigDecimal("1500000"),
-                30, null, PackageCategory.BASIC, 1, false, false, true
+                30, null, PackageCategory.PREMIUM, 1, false, true
         ));
 
         assertThat(res.id()).isEqualTo(10L);
         assertThat(res.code()).isEqualTo("PRO-01M");
+        assertThat(res.description()).isEqualTo("Mô tả");
+        assertThat(res.benefits()).containsExactly("Tập full máy", "Yoga");
         assertThat(res.durationDays()).isEqualTo(30);
         assertThat(res.durationMonths()).isEqualTo(1);
+    }
+
+    @Test
+    void rejectsPlansWithPtAccessButNoSessions() {
+        for (var tier : List.of(PackageCategory.PREMIUM, PackageCategory.PT_ONLY)) {
+            assertThatThrownBy(() -> packageService.createPackage(new CreatePackageRequest(
+                    "PT-EMPTY", "Empty pack", null, null, new BigDecimal("100000"), null,
+                    30, 1, tier, 0, false, false
+            ))).isInstanceOf(BadRequestException.class).hasMessageContaining("ít nhất một buổi");
+        }
+    }
+
+    @Test
+    void rejectsRetiredTiersAndSessionsOnGymOnlyPlans() {
+        for (var tier : List.of(PackageCategory.SELF, PackageCategory.STANDARD, PackageCategory.BASIC,
+                PackageCategory.SILVER, PackageCategory.GOLD, PackageCategory.DIAMOND)) {
+            assertThatThrownBy(() -> packageService.createPackage(new CreatePackageRequest(
+                    "GYM", "Gym", null, null, BigDecimal.TEN, null, 30, 1, tier, 1, false, false)))
+                    .isInstanceOf(BadRequestException.class);
+        }
     }
 
     @Test
@@ -100,12 +122,12 @@ class PackageServiceTest {
 
         assertThatThrownBy(() -> packageService.createPackage(new CreatePackageRequest(
                 "T1", "Test", null, null, BigDecimal.ZERO, null,
-                30, 1, null, 0, false, false, false
+                30, 1, null, 0, false, false
         ))).isInstanceOf(BadRequestException.class);
 
         assertThatThrownBy(() -> packageService.createPackage(new CreatePackageRequest(
                 "T2", "Test", null, null, new BigDecimal("-100"), null,
-                30, 1, null, 0, false, false, false
+                30, 1, null, 0, false, false
         ))).isInstanceOf(BadRequestException.class);
     }
 
@@ -115,12 +137,12 @@ class PackageServiceTest {
 
         assertThatThrownBy(() -> packageService.createPackage(new CreatePackageRequest(
                 "T1", "Test", null, null, new BigDecimal("500000"), null,
-                0, null, null, 0, false, false, false
+                0, null, null, 0, false, false
         ))).isInstanceOf(BadRequestException.class);
 
         assertThatThrownBy(() -> packageService.createPackage(new CreatePackageRequest(
                 "T2", "Test", null, null, new BigDecimal("500000"), null,
-                -5, null, null, 0, false, false, false
+                -5, null, null, 0, false, false
         ))).isInstanceOf(BadRequestException.class);
     }
 
@@ -130,7 +152,7 @@ class PackageServiceTest {
 
         assertThatThrownBy(() -> packageService.createPackage(new CreatePackageRequest(
                 "T1", "Gói 1 Tháng", null, null, new BigDecimal("500000"), null,
-                30, 1, null, 0, false, false, false
+                30, 1, null, 0, false, false
         ))).isInstanceOf(ConflictException.class);
     }
 
@@ -153,6 +175,16 @@ class PackageServiceTest {
     }
 
     @Test
+    void memberCannotOpenRetiredOffersById() {
+        setRole(Role.MEMBER);
+        activePackage.setCategory(PackageCategory.GOLD);
+        when(packageRepository.findByIdAndDeletedFalse(1L)).thenReturn(Optional.of(activePackage));
+
+        assertThatThrownBy(() -> packageService.getPackageById(1L))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
     void updatePackageSuccess() {
         when(packageRepository.findByIdAndDeletedFalse(1L)).thenReturn(Optional.of(activePackage));
         when(packageRepository.existsByNameIgnoreCaseAndDeletedFalseAndIdNot("Gói 1 Tháng VIP", 1L)).thenReturn(false);
@@ -161,7 +193,7 @@ class PackageServiceTest {
         PackageResponse res = packageService.updatePackage(1L, new UpdatePackageRequest(
                 "Gói 1 Tháng VIP", "Mới", List.of("Sauna"),
                 new BigDecimal("1100000"), new BigDecimal("1400000"),
-                30, 1, PackageCategory.SILVER, 2, true, false, true
+                30, 1, PackageCategory.PREMIUM, 2, true, true
         ));
 
         assertThat(res.name()).isEqualTo("Gói 1 Tháng VIP");

@@ -3,6 +3,7 @@ import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core
 import enDict from '../../../assets/i18n/en.json';
 import viDict from '../../../assets/i18n/vi.json';
 import { StorageService } from './storage.service';
+import type { BookingStatus, MembershipDto, PaymentDto, PaymentStatus } from '../models/api.models';
 
 export type SupportedLang = 'vi' | 'en';
 
@@ -19,6 +20,69 @@ const DICTIONARIES: Record<SupportedLang, Record<string, TranslationNode>> = {
   providedIn: 'root'
 })
 export class I18nService {
+  paymentMethod(payment: PaymentDto): string {
+    if (payment.provider === 'DEMO') return this.t('payment.methodDemo');
+    const keys = {
+      MB_BANK: 'payment.methodLabelMb', CASH: 'payment.methodLabelCash',
+      BANK_TRANSFER: 'payment.methodLabelTransfer', VIETQR: 'payment.methodLabelVietQr'
+    };
+    return this.t(keys[payment.method]);
+  }
+
+  attendanceStatus(booking: { workoutConfirmed?: boolean; hasCheckIn?: boolean; hasCheckOut?: boolean }): string {
+    if (booking.workoutConfirmed) return this.t(booking.hasCheckOut ? 'checkin.successful' : 'checkin.waitCheckout');
+    if (booking.hasCheckOut) return this.t('booking.checkedOut');
+    return this.t(booking.hasCheckIn ? 'booking.awaitingCheckout' : 'booking.noCheckIn');
+  }
+
+  bookingStatus(status: BookingStatus): string {
+    const keys = {
+      BOOKED: 'booking.statusBooked', COMPLETED: 'booking.statusCompleted',
+      NO_SHOW: 'booking.statusNoShow', CANCELLED: 'booking.statusCancelled'
+    };
+    return this.t(keys[status]);
+  }
+
+  private readonly gymDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+
+  todayIsoDate(now = new Date()): string {
+    return this.gymDate.format(now);
+  }
+
+  ptReportStatus(report: BookingStatus, checkedOut = false): string {
+    if (report === 'NO_SHOW') return this.t('ptPortal.absenceReportedAwaitingAdminVeri');
+    return this.t(checkedOut ? 'ptPortal.awaitingStaff' : 'ptPortal.awaitingCheckout');
+  }
+
+  membershipStatus(item: MembershipDto, today = this.todayIsoDate()): string {
+    if (item.awaitingConfirmation) return this.t('memberPay.awaitingConsent');
+    if (item.status === 'EXPIRED' && !item.startDate) return this.t('memberPay.orderExpired');
+    if (item.status === 'ACTIVE') {
+      if (item.endDate && item.endDate < today) return this.t('membership.statusExpired');
+      if (item.startDate && item.startDate > today) return this.t('membership.statusFutureRenewal');
+      if (item.frozenUntil && item.frozenUntil >= today) {
+        return this.t('memberPay.frozenUntil') + ' ' + this.formatDate(item.frozenUntil);
+      }
+    }
+    const keys = {
+      ACTIVE: 'membership.statusActive', PENDING: 'membership.statusPending',
+      EXPIRED: 'membership.statusExpired', CANCELLED: 'membership.statusCancelled'
+    };
+    return this.t(keys[item.status]);
+  }
+
+  paymentStatus(status: PaymentStatus, membershipStatus?: PaymentDto['membershipStatus'], simulatedRefund = false): string {
+    if (status === 'REFUNDED' && simulatedRefund) return this.t('payment.legacySimulation');
+    if (status === 'FAILED' && membershipStatus === 'CANCELLED') return this.t('memberPay.cancelledOrder');
+    const keys = {
+      SUCCESS: 'payment.statusSuccess', PENDING: 'payment.statusPending',
+      REVIEW_REQUIRED: 'payment.statusReview', EXPIRED: 'payment.statusExpired',
+      FAILED: 'payment.statusFailed', REFUND_PENDING: 'payment.statusRefundPending',
+      REFUNDED: 'payment.statusRefunded'
+    };
+    return keys[status] ? this.t(keys[status]) : status;
+  }
+
   private readonly storage = inject(StorageService);
   private readonly platformId = inject(PLATFORM_ID);
   private readonly doc = inject(DOCUMENT, { optional: true });
@@ -104,6 +168,11 @@ export class I18nService {
     }
   }
 
+  formatTimeRange(start: string, end: string): string {
+    const endDate = start.slice(0, 10) === end.slice(0, 10) ? '' : this.formatDate(end) + ' · ';
+    return `${this.formatTime(start)} – ${endDate}${this.formatTime(end)}`;
+  }
+
   shortWeekday(dayOfWeek: number): string {
     return this.t(`common.weekdaysShort.${dayOfWeek}`);
   }
@@ -134,7 +203,7 @@ export class I18nService {
       this.doc.documentElement.lang = lang;
     }
     if (this.isBrowser) {
-      const docTitle = this.lookup(DICTIONARIES[lang], 'app.documentTitle');
+      const docTitle = this.t('app.documentTitle');
       if (docTitle) {
         this.doc.title = docTitle;
       }

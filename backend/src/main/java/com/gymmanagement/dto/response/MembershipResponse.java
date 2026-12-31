@@ -1,5 +1,7 @@
 package com.gymmanagement.dto.response;
 
+import com.gymmanagement.enums.PackageCategory;
+import com.gymmanagement.enums.PaymentStatus;
 import com.gymmanagement.entity.GymPackage;
 import com.gymmanagement.entity.Member;
 import com.gymmanagement.entity.Membership;
@@ -26,12 +28,27 @@ public record MembershipResponse(
         LocalDate startDate,
         LocalDate endDate,
         MembershipStatus status,
+        boolean ptOnly,
+        boolean groupClasses,
+        PackageCategory accessCategory,
+        int ptSessionsIncluded,
+        int ptSessionsRemaining,
         Long renewedFromId,
+        Long upgradeCredit,
+        String cancellationRequestReason,
+        LocalDate frozenUntil,
+        PaymentStatus refundStatus,
+        LocalDateTime cancellationRequestedAt,
         LocalDateTime activatedAt,
         LocalDateTime cancelledAt,
         String cancelReason,
         String notes,
         boolean validForUse,
+        String createdByName,
+        String createdByRole,
+        boolean awaitingConfirmation,
+        LocalDateTime memberConfirmedAt,
+        LocalDateTime orderExpiresAt,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
@@ -42,8 +59,7 @@ public record MembershipResponse(
     }
 
     public static MembershipResponse from(Membership m, Clock clock) {
-        LocalDate today = clock != null ? LocalDate.now(clock) : LocalDate.now(DEFAULT_APP_ZONE);
-        return from(m, today);
+        return clock == null ? from(m) : from(m, LocalDate.now(clock));
     }
 
     public static MembershipResponse from(Membership m, LocalDate referenceDate) {
@@ -65,12 +81,27 @@ public record MembershipResponse(
                 m.getStartDate(),
                 m.getEndDate(),
                 m.getStatus(),
+                m.isPtOnly(),
+                !m.isPtOnly() && (m.getAccessCategory() == null || m.getAccessCategory().allowsGroups()),
+                m.getAccessCategory(),
+                m.getPtSessionsIncluded(),
+                m.getPtSessionsRemaining(),
                 m.getRenewedFrom() != null ? m.getRenewedFrom().getId() : null,
+                m.getUpgradeCredit(),
+                m.getCancellationRequestReason(),
+                m.getFrozenUntil(),
+                m.getRefundStatus(),
+                m.getCancellationRequestedAt(),
                 m.getActivatedAt(),
                 m.getCancelledAt(),
                 m.getCancelReason(),
                 m.getNotes(),
                 m.isValidOn(effectiveDate),
+                m.getCreatedBy() != null ? m.getCreatedBy().getFullName() : null,
+                m.getCreatedBy() != null && m.getCreatedBy().getRole() != null ? m.getCreatedBy().getRole().name() : null,
+                m.awaitingConfirmation(),
+                m.getMemberConfirmedAt(),
+                m.getOrderExpiresAt(),
                 m.getCreatedAt(),
                 m.getUpdatedAt()
         );

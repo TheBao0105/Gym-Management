@@ -1,8 +1,10 @@
 package com.gymmanagement.service;
 
+import com.gymmanagement.repository.KnowledgeEmbeddingRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.io.Resource;
@@ -21,28 +23,30 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-/**
- * Pipeline RAG In-Memory tốc độ cao:
- * - Đọc & chia chunk các file trong classpath:knowledge/ khi khởi động.
- * - Pre-compute và cache sẵn vector embedding cho toàn bộ chunk 1 lần duy nhất
- * bất đồng bộ (async) sau startup;
- * TUYỆT ĐỐI KHÔNG nhúng lại tài liệu khi người dùng đang chat.
- * - Khi người dùng hỏi: gọi embedContent với timeout cứng 1500ms; nếu quá hạn
- * hoặc lỗi thì fallback ngay sang
- * BM25/keyword cục bộ (xử lý cả tiếng Việt có dấu và không dấu) để lấy Top 3
- * đoạn liên quan nhất.
- */
+/** Truy xuất cục bộ luôn sẵn sàng trong khi chỉ mục ngữ nghĩa được nạp nền. */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class AiKnowledgeRagService {
 
-    private static final int MAX_CHUNK_CHARS = 750;
+    private static final int MAX_CHUNK_CHARS = 1400;
+    private static final int RRF_K = 60;
+    private static final double MIN_COSINE = 0.68;
+    private static final double MIN_BM25 = 2.0;
+    private static final double MIN_RELATIVE_SCORE = 0.4;
+    private static final Set<String> GENERIC_PHRASES = Set.of(
+            "phong tap", "phong gym", "tap gym", "gym pro", "gympro co", "tap co", "hom nay",
+            "o day", "xin hoi", "co the", "bao gio", "may gio", "hien tai", "tai phong", "tai gympro");
+    private static final Set<String> STOP_WORDS = Set.of(
+            "toi", "minh", "ban", "cho", "cua", "thi", "la", "va", "duoc", "khong",
+            "nhu", "nao", "the", "gi", "hay", "can", "muon", "vay", "bao", "nhieu", "nay");
     private static final double BM25_K1 = 1.5;
     private static final double BM25_B = 0.75;
     private static final String[] KNOWLEDGE_PATTERNS = {
@@ -51,6 +55,10 @@ public class AiKnowledgeRagService {
     };
 
     private final GeminiClient geminiClient;
+    private final KnowledgeEmbeddingRepository embeddingRepository;
+
+    @Value("${app.ai-coach.embeddings-enabled:true}")
+    private boolean embeddingsEnabled;
 
     private final List<KnowledgeChunk> chunks = new CopyOnWriteArrayList<>();
     private final Map<String, float[]> embeddingCache = new ConcurrentHashMap<>();
@@ -64,7 +72,6 @@ public class AiKnowledgeRagService {
             String title,
             String content,
             String normalizedSearchText,
-            String normalizedAccentedText,
             String normalizedUnaccentedTitle,
             String normalizedAccentedTitle,
             Map<String, Integer> unaccentedTermFreq,
@@ -108,10 +115,44 @@ public class AiKnowledgeRagService {
 
     @EventListener(ApplicationReadyEvent.class)
     public void triggerAsyncEmbeddingPrecomputeOnStartup() {
-        // Dùng trực tiếp chỉ mục BM25 tiếng Việt (có dấu + không dấu) trong bộ nhớ (<
-        // 1ms),
-        // tránh tốn quota Gemini API khi khởi động và không gây trễ trước bước
-        // generateContent.
+        if (embeddingsEnabled && geminiClient.isValidApiKeyConfigured()) {
+            Thread.startVirtualThread(this::precomputeEmbeddings);
+        }
+    }
+
+    void precomputeEmbeddings() {
+        String model = geminiClient.embeddingModel();
+        boolean providerAvailable = true;
+        for (KnowledgeChunk chunk : chunks) {
+            String document = chunk.title() + "\n" + chunk.content();
+            String key = model + "\n" + document;
+            try {
+                float[] vector = embeddingRepository.find(key).orElse(null);
+                if (vector == null) {
+                    if (!providerAvailable) {
+                        continue;
+                    }
+                    vector = geminiClient.embedDocumentForCache(document);
+                    if (vector == null || vector.length == 0) {
+                        log.warn("Embedding unavailable for {}, continuing with cached vectors and BM25", model);
+                        providerAvailable = false;
+                        continue;
+                    }
+                    embeddingRepository.save(key, vector);
+                }
+                embeddingCache.put(chunk.id(), vector);
+            } catch (RuntimeException ex) {
+                log.warn("Failed to load knowledge embedding for {}, falling back to BM25", chunk.id(), ex);
+                break;
+            }
+        }
+    }
+
+    Optional<KnowledgeChunk> faqByHeading(String normalizedHeading) {
+        return chunks.stream()
+                .filter(c -> c.source().equals("gym_rules_and_faq.md"))
+                .filter(c -> c.normalizedUnaccentedTitle().contains(normalizedHeading))
+                .findFirst();
     }
 
     public List<KnowledgeChunk> retrieveTopK(String query, int topK) {
@@ -119,42 +160,59 @@ public class AiKnowledgeRagService {
             return List.of();
         }
         int limit = Math.min(topK, chunks.size());
+        int candidates = Math.min(chunks.size(), limit * 2);
+        List<KnowledgeChunk> lexical = rankByBm25(query, candidates);
+        if (embeddingCache.isEmpty() || tokenize(normalizeUnaccented(query)).isEmpty()) {
+            return lexical.stream().limit(limit).toList();
+        }
 
-        // Nếu cache vector đã có sẵn thì chỉ cho phép tối đa 500ms; mặc định truy xuất
-        // trực tiếp bằng BM25 tiếng Việt không độ trễ mạng
-        if (!embeddingCache.isEmpty() && geminiClient != null) {
-            float[] queryVector = geminiClient.embedQueryFast(query);
-            if (queryVector != null && queryVector.length > 0) {
-                List<ScoredChunk> vectorRanked = new ArrayList<>(chunks.size());
-                for (KnowledgeChunk chunk : chunks) {
-                    float[] chunkVec = embeddingCache.get(chunk.id());
-                    if (chunkVec != null && chunkVec.length == queryVector.length) {
-                        double sim = cosineSimilarity(queryVector, chunkVec);
-                        vectorRanked.add(new ScoredChunk(chunk, sim));
-                    }
-                }
-                if (vectorRanked.size() >= limit) {
-                    return vectorRanked.stream()
-                            .sorted(Comparator.comparingDouble(ScoredChunk::score).reversed())
-                            .limit(limit)
-                            .map(ScoredChunk::chunk)
-                            .toList();
+        List<KnowledgeChunk> semantic = rankBySimilarity(query, candidates);
+        Map<String, Double> scores = new HashMap<>();
+        addReciprocalRanks(scores, lexical);
+        addReciprocalRanks(scores, semantic);
+        return Stream.concat(lexical.stream(), semantic.stream())
+                .distinct()
+                .sorted(Comparator.comparingDouble((KnowledgeChunk c) -> scores.get(c.id())).reversed())
+                .limit(limit).toList();
+    }
+
+    private static void addReciprocalRanks(Map<String, Double> scores, List<KnowledgeChunk> ranking) {
+        for (int i = 0; i < ranking.size(); i++) {
+            scores.merge(ranking.get(i).id(), 1.0 / (RRF_K + i + 1), Double::sum);
+        }
+    }
+
+    private List<KnowledgeChunk> rankBySimilarity(String query, int limit) {
+        float[] queryVector = geminiClient.embedQueryFast(query);
+        if (queryVector == null || queryVector.length == 0) {
+            return List.of();
+        }
+        List<ScoredChunk> matches = new ArrayList<>();
+        for (KnowledgeChunk chunk : chunks) {
+            float[] vector = embeddingCache.get(chunk.id());
+            if (vector != null && vector.length == queryVector.length) {
+                double score = cosineSimilarity(queryVector, vector);
+                if (score >= MIN_COSINE) {
+                    matches.add(new ScoredChunk(chunk, score));
                 }
             }
         }
-
-        return bm25FallbackRetrieve(query, limit);
+        return matches.stream().sorted(Comparator.comparingDouble(ScoredChunk::score).reversed())
+                .limit(limit).map(ScoredChunk::chunk).toList();
     }
 
-    private List<KnowledgeChunk> bm25FallbackRetrieve(String query, int limit) {
+    private List<KnowledgeChunk> rankByBm25(String query, int limit) {
         String unaccentedQuery = normalizeUnaccented(query);
         String accentedQuery = normalizeAccented(query);
 
         Set<String> unaccentedTokens = tokenize(unaccentedQuery);
-        Set<String> accentedTokens = tokenize(accentedQuery);
+        // An unaccented query such as "an gi truoc tap" cannot distinguish "ăn" from "an".
+        Set<String> accentedTokens = accentedQuery.equals(unaccentedQuery) ? new LinkedHashSet<>() : tokenize(accentedQuery);
 
+        unaccentedTokens.removeAll(STOP_WORDS);
+        accentedTokens.removeIf(token -> STOP_WORDS.contains(normalizeUnaccented(token)));
         if (unaccentedTokens.isEmpty() && accentedTokens.isEmpty()) {
-            return chunks.subList(0, limit);
+            return List.of();
         }
 
         List<String> unaccentedList = new ArrayList<>(unaccentedTokens);
@@ -163,7 +221,7 @@ public class AiKnowledgeRagService {
             queryBigrams.add(unaccentedList.get(i) + " " + unaccentedList.get(i + 1));
         }
 
-        double avgLen = Math.max(1.0, this.avgDocLength);
+        double avgLen = avgDocLength;
         List<ScoredChunk> scored = new ArrayList<>(chunks.size());
 
         for (KnowledgeChunk chunk : chunks) {
@@ -173,11 +231,10 @@ public class AiKnowledgeRagService {
             // 1. Điểm BM25 trên tiếng Việt không dấu (bắt được cả truy vấn gõ không dấu)
             for (String token : unaccentedTokens) {
                 int tf = chunk.unaccentedTermFreq().getOrDefault(token, 0);
-                if (tf > 0) {
-                    double idf = unaccentedIdf.getOrDefault(token, 0.5);
-                    score += idf * ((tf * (BM25_K1 + 1.0)) / (tf + BM25_K1 * lengthNorm));
-                }
-                if (chunk.normalizedUnaccentedTitle().contains(token)) {
+                if (tf <= 0) continue;
+                double idf = unaccentedIdf.getOrDefault(token, 0.5);
+                score += idf * ((tf * (BM25_K1 + 1.0)) / (tf + BM25_K1 * lengthNorm));
+                if (containsTerm(chunk.normalizedUnaccentedTitle(), token)) {
                     score += 1.4;
                 }
             }
@@ -186,21 +243,20 @@ public class AiKnowledgeRagService {
             // "mỡ"/"mở", v.v.)
             for (String token : accentedTokens) {
                 int tf = chunk.accentedTermFreq().getOrDefault(token, 0);
-                if (tf > 0) {
-                    double idf = accentedIdf.getOrDefault(token, 0.6);
-                    score += 1.35 * idf * ((tf * (BM25_K1 + 1.0)) / (tf + BM25_K1 * lengthNorm));
-                }
-                if (chunk.normalizedAccentedTitle().contains(token)) {
+                if (tf <= 0) continue;
+                double idf = accentedIdf.getOrDefault(token, 0.6);
+                score += 1.35 * idf * ((tf * (BM25_K1 + 1.0)) / (tf + BM25_K1 * lengthNorm));
+                if (containsTerm(chunk.normalizedAccentedTitle(), token)) {
                     score += 1.8;
                 }
             }
 
             // 3. Điểm thưởng cụm từ ghép (bigram) tiếng Việt
             for (String bigram : queryBigrams) {
-                if (chunk.normalizedUnaccentedTitle().contains(bigram)) {
+                if (containsTerm(chunk.normalizedUnaccentedTitle(), bigram)) {
                     score += 2.5;
                 }
-                if (chunk.normalizedSearchText().contains(bigram)) {
+                if (containsTerm(chunk.normalizedSearchText(), bigram)) {
                     score += 1.2;
                 }
             }
@@ -208,11 +264,18 @@ public class AiKnowledgeRagService {
             scored.add(new ScoredChunk(chunk, score));
         }
 
+        double bestScore = scored.stream().mapToDouble(ScoredChunk::score).max().orElse(0);
+        double threshold = Math.max(MIN_BM25, bestScore * MIN_RELATIVE_SCORE);
         return scored.stream()
+                .filter(hit -> hit.score() >= threshold)
                 .sorted(Comparator.comparingDouble(ScoredChunk::score).reversed())
                 .limit(limit)
                 .map(ScoredChunk::chunk)
                 .toList();
+    }
+
+    private static boolean containsTerm(String normalizedText, String term) {
+        return (" " + normalizedText + " ").contains(" " + term + " ");
     }
 
     private void rebuildBm25Statistics(List<KnowledgeChunk> loaded) {
@@ -239,14 +302,12 @@ public class AiKnowledgeRagService {
         }
 
         avgDocLength = Math.max(1.0, (double) totalTokens / n);
-        for (Map.Entry<String, Integer> e : unaccentedDf.entrySet()) {
-            int df = e.getValue();
-            unaccentedIdf.put(e.getKey(), Math.log(1.0 + (n - df + 0.5) / (df + 0.5)));
-        }
-        for (Map.Entry<String, Integer> e : accentedDf.entrySet()) {
-            int df = e.getValue();
-            accentedIdf.put(e.getKey(), Math.log(1.0 + (n - df + 0.5) / (df + 0.5)));
-        }
+        unaccentedDf.forEach((term, df) -> unaccentedIdf.put(term, inverseDocumentFrequency(n, df)));
+        accentedDf.forEach((term, df) -> accentedIdf.put(term, inverseDocumentFrequency(n, df)));
+    }
+
+    private static double inverseDocumentFrequency(int documents, int frequency) {
+        return Math.log(1.0 + (documents - frequency + 0.5) / (frequency + 0.5));
     }
 
     static List<KnowledgeChunk> chunkDocument(String source, String rawText) {
@@ -349,7 +410,6 @@ public class AiKnowledgeRagService {
                 title,
                 content,
                 unaccentedText,
-                accentedText,
                 unaccentedTitle,
                 accentedTitle,
                 Map.copyOf(unaccentedFreq),
@@ -370,9 +430,23 @@ public class AiKnowledgeRagService {
         return freq;
     }
 
+    static boolean hasTopicPhrase(String query, KnowledgeChunk hit) {
+        // Isolated unaccented words can have unrelated meanings ("đấu" vs "đau").
+        String document = " " + hit.normalizedSearchText() + " ";
+        String[] words = query.trim().split(" ");
+        for (int i = 1; i < words.length; i++) {
+            String first = words[i - 1];
+            String second = words[i];
+            if (STOP_WORDS.contains(first) || STOP_WORDS.contains(second)) continue;
+            String phrase = first + " " + second;
+            if (!GENERIC_PHRASES.contains(phrase) && document.contains(" " + phrase + " ")) return true;
+        }
+        return false;
+    }
+
     private static Set<String> tokenize(String normalizedText) {
         if (!StringUtils.hasText(normalizedText)) {
-            return Set.of();
+            return new LinkedHashSet<>();
         }
         return Arrays.stream(normalizedText.split("\\s+"))
                 .filter(t -> t.length() >= 2)

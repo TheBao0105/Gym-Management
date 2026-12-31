@@ -56,9 +56,7 @@ export class AiCoachPageComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   onSend(): void {
-    if (!this.promptText.trim()) return;
-    this.chatbot.sendMessage(this.promptText);
-    this.promptText = '';
+    if (this.chatbot.sendMessage(this.promptText)) this.promptText = '';
   }
 
   sendPrompt(text: string): void {
@@ -68,17 +66,6 @@ export class AiCoachPageComponent implements OnInit, AfterViewInit, OnDestroy {
   confirmClear(): void {
     this.clearConfirmOpen.set(false);
     this.chatbot.clearHistory();
-  }
-
-  formatMessage(raw: string): string {
-    const escaped = raw
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-    return escaped
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*(.+?)\*/g, '<em>$1</em>')
-      .replace(/\n/g, '<br>');
   }
 
   private scheduleScrollToBottom(): void {

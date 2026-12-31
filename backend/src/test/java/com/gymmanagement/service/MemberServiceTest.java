@@ -22,6 +22,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -36,7 +38,6 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -158,7 +159,7 @@ class MemberServiceTest {
     @Test
     void createMemberThrowsWhenLinkedUserNotFound() {
         when(memberRepository.existsByMemberCodeIgnoreCase("APX-1001")).thenReturn(false);
-        when(userRepository.findById(404L)).thenReturn(Optional.empty());
+        when(userRepository.lockUser(404L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> memberService.createMember(new CreateMemberRequest(
                 404L, null, null, null, null, "APX-1001",
@@ -169,7 +170,7 @@ class MemberServiceTest {
     @Test
     void createMemberThrowsWhenLinkedUserNotMemberRole() {
         when(memberRepository.existsByMemberCodeIgnoreCase("APX-1001")).thenReturn(false);
-        when(userRepository.findById(1L)).thenReturn(Optional.of(adminUser));
+        when(userRepository.lockUser(1L)).thenReturn(Optional.of(adminUser));
 
         assertThatThrownBy(() -> memberService.createMember(new CreateMemberRequest(
                 1L, null, null, null, null, "APX-1001",
@@ -180,7 +181,7 @@ class MemberServiceTest {
     @Test
     void createMemberThrowsWhenLinkedUserAlreadyHasProfile() {
         when(memberRepository.existsByMemberCodeIgnoreCase("APX-1001")).thenReturn(false);
-        when(userRepository.findById(3L)).thenReturn(Optional.of(memberUser));
+        when(userRepository.lockUser(3L)).thenReturn(Optional.of(memberUser));
         when(memberRepository.existsByUserId(3L)).thenReturn(true);
 
         assertThatThrownBy(() -> memberService.createMember(new CreateMemberRequest(
@@ -194,7 +195,7 @@ class MemberServiceTest {
         when(memberRepository.findByIdWithUser(20L)).thenReturn(Optional.of(member));
         when(userRepository.existsByPhoneAndIdNot("0933445566", 3L)).thenReturn(false);
         when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(memberRepository.countActiveMemberships(20L)).thenReturn(1L);
+        when(memberRepository.countActiveMemberships(eq(20L), any(LocalDate.class))).thenReturn(1L);
         when(memberRepository.countTotalMemberships(20L)).thenReturn(2L);
 
         MemberResponse res = memberService.updateMember(20L, new UpdateMemberRequest(
@@ -218,42 +219,76 @@ class MemberServiceTest {
     }
 
     @Test
+    void oldMemberProfileCannotLockAnotherRole() {
+        memberUser.setRole(Role.ADMIN);
+        when(memberRepository.findByIdWithUser(20L)).thenReturn(Optional.of(member));
+        assertThatThrownBy(() -> memberService.updateMemberStatus(20L,
+                new UpdateMemberStatusRequest(MemberStatus.SUSPENDED, true)))
+                .isInstanceOf(ConflictException.class);
+        assertThat(memberUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
+    }
+
+    @Test
+    void futurePaidMembershipAlsoPreventsDeactivation() {
+        when(memberRepository.findByIdWithUser(20L)).thenReturn(Optional.of(member));
+        when(memberRepository.hasScheduledMembership(eq(20L), any(LocalDate.class))).thenReturn(true);
+        assertThatThrownBy(() -> memberService.updateMemberStatus(20L,
+                new UpdateMemberStatusRequest(MemberStatus.INACTIVE, false))).isInstanceOf(ConflictException.class);
+        assertThat(member.getStatus()).isEqualTo(MemberStatus.ACTIVE);
+    }
+
+    @Test
     void updateMemberStatusInactiveThrowsWhenActiveMembershipExists() {
         when(memberRepository.findByIdWithUser(20L)).thenReturn(Optional.of(member));
-        when(memberRepository.countActiveMemberships(20L)).thenReturn(1L);
+        when(memberRepository.countActiveMemberships(eq(20L), any(LocalDate.class))).thenReturn(1L);
 
         assertThatThrownBy(() -> memberService.updateMemberStatus(20L, new UpdateMemberStatusRequest(
                 MemberStatus.INACTIVE, null
         ))).isInstanceOf(ConflictException.class);
     }
 
-    @Test
-    void updateMemberStatusSuspendedLocksUserAndRevokesTokens() {
+    @ParameterizedTest
+    @CsvSource({"SUSPENDED,true", "SUSPENDED,", "INACTIVE,true"})
+    void locksLinkedUserAndRevokesTokensWhenRequired(MemberStatus status, Boolean lockAccount) {
         CustomUserDetails details = new CustomUserDetails(adminUser);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities())
         );
         when(memberRepository.findByIdWithUser(20L)).thenReturn(Optional.of(member));
-        when(memberRepository.countActiveMemberships(20L)).thenReturn(1L);
+        when(memberRepository.countActiveMemberships(eq(20L), any(LocalDate.class)))
+                .thenReturn(status == MemberStatus.SUSPENDED ? 1L : 0L);
         when(memberRepository.countTotalMemberships(20L)).thenReturn(1L);
         when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
 
         MemberResponse res = memberService.updateMemberStatus(20L, new UpdateMemberStatusRequest(
-                MemberStatus.SUSPENDED, true
+                status, lockAccount
         ));
 
-        assertThat(res.status()).isEqualTo(MemberStatus.SUSPENDED);
+        assertThat(res.status()).isEqualTo(status);
         assertThat(memberUser.getStatus()).isEqualTo(UserStatus.LOCKED);
         verify(userRepository).save(memberUser);
         verify(refreshTokenRepository).revokeAllActiveByUserId(eq(3L), any(LocalDateTime.class));
     }
 
+    @ParameterizedTest
+    @CsvSource({"SUSPENDED,false", "INACTIVE,false", "INACTIVE,"})
+    void leavesLinkedUserUnchangedWithoutALockRequest(MemberStatus status, Boolean lockAccount) {
+        when(memberRepository.findByIdWithUser(20L)).thenReturn(Optional.of(member));
+        when(memberRepository.save(member)).thenReturn(member);
+
+        MemberResponse result = memberService.updateMemberStatus(20L, new UpdateMemberStatusRequest(status, lockAccount));
+
+        assertThat(result.status()).isEqualTo(status);
+        assertThat(memberUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        verifyNoInteractions(userRepository, refreshTokenRepository);
+    }
+
     @Test
     void generateMemberQrRotatesUniqueCheckinTokenAndReturnsQrImage() {
         MemberService serviceWithQr = new MemberService(
-                memberRepository, userRepository, refreshTokenRepository, passwordEncoder, new QrCodeService()
+                memberRepository, userRepository, refreshTokenRepository, passwordEncoder, new QrCodeService(), null
         );
-        when(memberRepository.findByIdWithUser(20L)).thenReturn(Optional.of(member));
+        when(memberRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(member));
         when(memberRepository.existsByCheckinToken(anyString())).thenReturn(false);
         when(memberRepository.save(any(Member.class))).thenAnswer(inv -> inv.getArgument(0));
 

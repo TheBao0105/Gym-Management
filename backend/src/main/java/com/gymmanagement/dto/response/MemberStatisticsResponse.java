@@ -8,6 +8,8 @@ public record MemberStatisticsResponse(
         long activeMemberships,
         long expiredMemberships,
         long pendingMemberships,
+        long awaitingConfirmation,
+        long expiredOrders,
         long newMembersThisMonth
 ) {
 }

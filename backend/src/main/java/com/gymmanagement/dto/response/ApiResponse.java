@@ -12,7 +12,7 @@ public record ApiResponse<T>(
         Instant timestamp
 ) {
     public static <T> ApiResponse<T> ok(T data) {
-        return new ApiResponse<>(true, "Success", data, Instant.now());
+        return ok("Success", data);
     }
 
     public static <T> ApiResponse<T> ok(String message, T data) {
@@ -20,6 +20,6 @@ public record ApiResponse<T>(
     }
 
     public static ApiResponse<Void> ok(String message) {
-        return new ApiResponse<>(true, message, null, Instant.now());
+        return ok(message, null);
     }
 }

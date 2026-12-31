@@ -16,9 +16,14 @@ public record UserResponse(
         UserStatus status,
         LocalDateTime lastLoginAt,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        Boolean profileLinked
 ) {
     public static UserResponse from(User user) {
+        return from(user, null);
+    }
+
+    public static UserResponse from(User user, Boolean profileLinked) {
         return new UserResponse(
                 user.getId(),
                 user.getEmail(),
@@ -29,7 +34,8 @@ public record UserResponse(
                 user.getStatus(),
                 user.getLastLoginAt(),
                 user.getCreatedAt(),
-                user.getUpdatedAt()
+                user.getUpdatedAt(),
+                profileLinked
         );
     }
 }

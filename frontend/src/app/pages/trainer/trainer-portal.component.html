@@ -1,0 +1,261 @@
+<div class="gp-page">
+  <div class="gp-page-header">
+    <div>
+      <h1 class="gp-page-title">{{ admin ? i18n.t('ptPortal.management') : i18n.t('ptPortal.teachingScheduleIncome') }}</h1>
+      <p class="gp-page-subtitle">{{ i18n.t('ptPortal.groupClassesPrivateSessionsAndMo') }}</p>
+    </div>
+    <button class="btn btn-secondary" [disabled]="busy() || loading()" (click)="admin && !trainerId ? ngOnInit() : load(true)">{{ i18n.t('ptPortal.refresh') }}</button>
+  </div>
+  <div class="gp-card gp-card-pad filters">
+    @if (admin) {
+      <select class="gp-select" aria-label="{{ i18n.t('ptPortal.trainerProfile') }}" [disabled]="busy()" [(ngModel)]="trainerId" (change)="load()">
+        @for (t of trainers(); track t.id) {
+          <option [ngValue]="t.id">{{ t.code }} · {{ t.fullName }}</option>
+        }
+      </select>
+    }
+    <div class="period">
+      <button class="btn btn-secondary" aria-label="{{ i18n.t('ptPortal.previousMonth') }}" (click)="changeMonth(-1)">‹</button>
+      <input class="gp-input" type="month" aria-label="{{ i18n.t('ptPortal.teachingMonth') }}" [ngModel]="month()"
+             (ngModelChange)="month.set($event || month()); load()" />
+      <button class="btn btn-secondary" aria-label="{{ i18n.t('ptPortal.nextMonth') }}" (click)="changeMonth(1)">›</button>
+    </div>
+  </div>
+  @if (error()) { <div class="gp-alert gp-alert-danger" role="alert">{{ error() }}</div> }
+  @if (loading() && !data()) { <div class="gp-state-box"><div class="gp-spinner"></div></div> }
+  @if (data(); as d) {
+    <div class="metrics">
+      <div class="gp-card"><span>{{ i18n.t('ptPortal.completedPT') }}</span><strong>{{ d.completed }}</strong></div>
+      <div class="gp-card"><span>{{ i18n.t('ptPortal.absentPT') }}</span><strong>{{ d.absent }}</strong></div>
+      <div class="gp-card"><span>{{ i18n.t('ptPortal.monthlyPay') }}</span><strong>{{ i18n.formatCurrencyVnd(d.totalPay) }}</strong></div>
+    </div>
+    <nav class="tabs" aria-label="{{ i18n.t('ptPortal.trainerTools') }}">
+      <button class="btn" [class.btn-primary]="section() === 'calendar'" (click)="section.set('calendar')">{{ i18n.t('ptPortal.teachingSchedule') }}</button>
+      <button class="btn" [class.btn-primary]="section() === 'history'" (click)="section.set('history')">{{ i18n.t('ptPortal.history') }}</button>
+      <button class="btn" [class.btn-primary]="section() === 'packages'" (click)="section.set('packages')">{{ i18n.t('ptPortal.packages') }}</button>
+      <button class="btn" [class.btn-primary]="section() === 'pay'" (click)="section.set('pay')">{{ i18n.t('ptPortal.pay') }}</button>
+      @if (admin) {
+        <button class="btn" [class.btn-primary]="section() === 'settings'" [disabled]="loading()" (click)="openSettings()">{{ i18n.t('ptPortal.trainerSettings') }}</button>
+      } @else {
+        <button class="btn" [class.btn-primary]="section() === 'profile'" (click)="section.set('profile')">{{ i18n.t('navigation.portalProfile') }}</button>
+      }
+    </nav>
+    @if (!admin && section() === 'profile') {
+      <form class="gp-card gp-card-pad" #passwordForm="ngForm" (ngSubmit)="changePassword(passwordForm)">
+        <h3>{{ d.name }}</h3>
+        <p>{{ auth.currentUser()?.email }} · {{ auth.currentUser()?.phone || '—' }}</p>
+        <h3>{{ i18n.t('profileForm.changeAccountPassword') }}</h3>
+        <label class="gp-field">{{ i18n.t('profileForm.currentPassword') }}
+          <input class="gp-input" type="password" name="currentPassword" ngModel autocomplete="current-password" required />
+        </label>
+        <label class="gp-field">{{ i18n.t('profileForm.newPassword') }}
+          <input class="gp-input" type="password" name="newPassword" ngModel minlength="6" maxlength="100" autocomplete="new-password" required />
+        </label>
+        <label class="gp-field">{{ i18n.t('profileForm.confirmNewPassword') }}
+          <input class="gp-input" type="password" name="confirmation" ngModel autocomplete="new-password" required />
+        </label>
+        <button class="btn btn-primary" [disabled]="busy() || passwordForm.invalid">{{ i18n.t('profileForm.updatePassword') }}</button>
+      </form>
+    }
+    @if (section() === 'calendar' || section() === 'history') {
+      @for (s of lessons(); track s.id) {
+        <article class="gp-card lesson" [class.cancelled]="s.status === 'CANCELLED'">
+          <div class="line">
+            <div class="date"><strong>{{ s.startTime | date:'dd/MM' }}</strong>{{ s.startTime | date:'HH:mm' }} – {{ s.endTime | date:'HH:mm' }}</div>
+            <div class="grow"><h3>{{ s.title }}</h3>{{ s.roomName }} · {{ s.attendees.length }}/{{ s.capacity }} {{ i18n.t('ptPortal.seats') }}</div>
+            <span class="gp-badge" [ngClass]="s.personalTraining ? 'gp-badge-success' : 'gp-badge-info'">{{ s.personalTraining ? 'PT 1-1' : i18n.t('ptPortal.groupClass') }}</span>
+            @let state = lessonState(s);
+            <span class="gp-badge lesson-state" [attr.data-state]="state">{{ i18n.t('schedule.lessonState.' + state) }}</span>
+          </div>
+          @for (b of s.attendees; track b.bookingId) {
+            <div class="line attendee">
+              <div class="grow">
+                <strong>{{ b.memberName }}</strong> · {{ b.memberCode }}
+                @if (b.packageName) { <p>{{ b.packageName }}</p> }
+                @if (b.status === 'BOOKED' && s.status !== 'CANCELLED' && !b.report) {
+                  @if (b.hasCheckIn) {
+                    <span class="gp-badge" [class.gp-badge-success]="b.hasCheckOut" [class.gp-badge-warning]="!b.hasCheckOut">
+                      {{ i18n.attendanceStatus(b) }}
+                    </span>
+                  } @else if (state === 'ongoing') {
+                    <span class="gp-badge gp-badge-warning">{{ i18n.t('schedule.lessonState.awaitingCheckIn') }}</span>
+                  } @else if (finished(s)) {
+                    <span class="gp-badge gp-badge-warning">{{ i18n.t('booking.noCheckIn') }}</span>
+                  }
+                }
+                @if (b.status !== 'BOOKED') {
+                  <p>{{ b.status === 'COMPLETED' ? i18n.t('ptPortal.completed') : i18n.t('ptPortal.absent') }}
+                    @if (b.overrideReason) { {{ i18n.t('ptPortal.verifiedByAdmin') }} {{ b.overrideReason }} }</p>
+                } @else if (b.missingPtTerms) {
+                  <p>{{ i18n.t('ptPortal.missingTerms') }}</p>
+                } @else if (b.report) {
+                  <p>{{ i18n.ptReportStatus(b.report, b.hasCheckOut) }}</p>
+                } @else if (!b.workoutConfirmed) { <p>{{ i18n.t('ptPortal.booked') }}</p> }
+              </div>
+          @if (b.sessionPay != null) {
+            <strong class="money">{{ i18n.formatCurrencyVnd(b.sessionPay) }}</strong>
+          } @else if (b.legacyCommission != null) {
+            <small>{{ i18n.t('ptPortal.legacy') }} · {{ i18n.formatCurrencyVnd(b.legacyCommission) }}</small>
+          }
+              @if (s.personalTraining && finished(s) && canRecordAttendance(b)) {
+                <button class="btn btn-primary btn-sm" [disabled]="!canComplete(b) || busy()" (click)="openAttendance(s, b, 'COMPLETED')">{{ admin ? i18n.t('ptPortal.verifyCompletion') : i18n.t('ptPortal.taught') }}</button>
+                <button class="btn btn-secondary btn-sm" [disabled]="busy() || !!b.workoutConfirmed || !!b.hasCheckOut" (click)="openAttendance(s, b, 'NO_SHOW')">{{ i18n.t('ptPortal.memberAbsent') }}</button>
+              }
+              @if (admin && s.personalTraining && b.status === 'BOOKED' && finished(s)) {
+                <button class="btn btn-danger btn-sm" [disabled]="busy()" (click)="openAttendance(s, b, 'TRAINER_ABSENT')">{{ i18n.t('ptPortal.trainerAbsent') }}</button>
+              }
+            </div>
+          }
+        </article>
+      } @empty { <div class="gp-card gp-state-box">{{ i18n.t('ptPortal.emptySchedule') }}</div> }
+    }
+    @if (section() === 'packages') {
+      <section class="gp-card lesson">
+        <div class="line">
+          <div class="grow">
+            <h3>{{ i18n.t('ptPortal.packages') }} ({{ assignedPackages().length }})</h3>
+            <p>{{ i18n.t(d.allPackages ? 'ptPortal.autoPackages' : 'ptPortal.customPackages') }}</p>
+          </div>
+          @if (admin) {
+            <button class="btn btn-primary" [disabled]="loading()" (click)="openPackages()">{{ i18n.t('ptPortal.assignPackages') }}</button>
+          }
+        </div>
+        @for (plan of assignedPackages(); track plan.id) {
+          <div class="line attendee">
+            <div class="grow"><strong>{{ plan.name }}</strong><p>{{ plan.code }}</p></div>
+            <span>{{ plan.sessions }} {{ i18n.t('ptPortal.sessions') }} PT · {{ plan.durationDays }} {{ i18n.t('memberPay.days') }}</span>
+          </div>
+        } @empty {
+          <p class="attendee">{{ i18n.t('ptPortal.noPackages') }}</p>
+        }
+      </section>
+      <section class="gp-card lesson">
+        <h3>{{ i18n.t('ptPortal.packageStudents') }} · {{ month() }}</h3>
+        @for (group of packageRoster(); track group.key) {
+          <div class="attendee">
+            <strong>{{ group.name }}</strong>
+            @for (student of group.students; track student.code) {
+              <div class="line">
+                <span class="grow">{{ student.name }} · {{ student.code }}</span>
+                <span>{{ student.sessions }} {{ i18n.t('ptPortal.sessions') }}</span>
+              </div>
+            }
+          </div>
+        } @empty {
+          <p>{{ i18n.t('ptPortal.noPackageStudents') }}</p>
+        }
+      </section>
+    }
+    @if (section() === 'pay') {
+      <section class="gp-card gp-card-pad">
+        <h3>{{ d.name }} · {{ month() }}</h3>
+        <p class="hint">{{ i18n.t('ptPortal.rate') }} · {{ d.sessionRate == null ? i18n.t('ptPortal.unset') : i18n.formatCurrencyVnd(d.sessionRate) }}</p>
+        @for (row of paidSessions(); track row.attendee.bookingId) {
+          <div class="line attendee">
+            <span>{{ row.lesson.startTime | date:'dd/MM HH:mm' }}</span>
+            <strong class="grow">{{ row.lesson.title }} · {{ row.attendee.memberName }}</strong>
+            <span>{{ i18n.t(row.attendee.status === 'NO_SHOW' ? 'ptPortal.memberAbsent' : 'ptPortal.completedText') }}
+              @if (row.attendee.status === 'NO_SHOW' && row.attendee.noShowPercent != null) { · {{ row.attendee.noShowPercent }}% }
+            </span>
+            <strong>{{ row.attendee.sessionPay | number }} {{ i18n.t('ptPortal.vND') }}</strong>
+          </div>
+        } @empty { <p class="hint">{{ i18n.t('ptPortal.noPay') }}</p> }
+      <p class="hint">{{ i18n.t('ptPortal.externalPay') }}</p>
+      </section>
+    }
+    @if (admin && section() === 'settings') {
+      <section class="gp-card gp-card-pad">
+        <h3>{{ i18n.t('schedule.worktitle') }}</h3>
+        <p>{{ i18n.t('schedule.worknote') }}</p>
+        <form (ngSubmit)="addHours()" class="hours-row">
+          <select class="gp-select" name="weekday" [(ngModel)]="weekday" [attr.aria-label]="i18n.t('schedule.worktitle')">
+            @for (day of [1,2,3,4,5,6,7]; track day) {
+              <option [ngValue]="day">{{ i18n.shortWeekday(day % 7) }} · {{ i18n.t('schedule.workweekly') }}</option>
+            }
+            <option [ngValue]="0">{{ i18n.t('schedule.workleave') }}</option>
+          </select>
+          @if (weekday) {
+            <input class="gp-input" type="time" required name="from" [(ngModel)]="shiftFrom" [attr.aria-label]="i18n.t('schedule.startTimeLabel')">
+            <input class="gp-input" type="time" required name="to" [(ngModel)]="shiftTo" [attr.aria-label]="i18n.t('schedule.endTimeLabel')">
+          } @else {
+            <input class="gp-input" type="datetime-local" required name="leaveFrom" [(ngModel)]="leaveFrom" [attr.aria-label]="i18n.t('schedule.startTimeLabel')">
+            <input class="gp-input" type="datetime-local" required name="leaveTo" [(ngModel)]="leaveTo" [attr.aria-label]="i18n.t('schedule.endTimeLabel')">
+          }
+          <button class="btn btn-primary" [disabled]="editingHours() || (weekday ? !shiftFrom || !shiftTo : !leaveFrom || !leaveTo)">{{ i18n.t('schedule.workadd') }}</button>
+        </form>
+        @for (w of work(); track w.id) {
+          <div class="hours-row">
+            <span>{{ w.weekday ? i18n.shortWeekday(w.weekday % 7) : i18n.t('schedule.workleave') }}</span>
+            <span>{{ w.start | date:(w.weekday ? 'HH:mm' : 'dd/MM/yyyy HH:mm') }} – {{ w.end | date:(w.weekday ? 'HH:mm' : 'dd/MM/yyyy HH:mm') }}</span>
+            <button type="button" class="btn btn-secondary btn-sm" [disabled]="editingHours()" (click)="loadHours(w.id)">{{ i18n.t('schedule.workremove') }}</button>
+          </div>
+        }
+      </section>
+      <form class="gp-card gp-card-pad" #config="ngForm" (ngSubmit)="saveSettings()">
+        <h3>{{ d.name }}</h3>
+        <p class="hint">{{ i18n.t('ptPortal.createATRAINERLoginInAccountsThe') }}</p>
+        <div class="gp-modal-form-grid">
+          <label class="gp-field gp-col-span-2">{{ i18n.t('ptPortal.loginAccount') }}
+            <select class="gp-select" [(ngModel)]="settings.userId" name="userId">
+              <option [ngValue]="null">{{ i18n.t('ptPortal.unlinked') }}</option>
+              @for (u of users(); track u.id) {
+                <option [ngValue]="u.id" [disabled]="u.status !== 'ACTIVE' || (u.profileLinked && u.id !== d.userId)">
+                  {{ u.fullName }} · {{ u.email }} · {{ u.status }}
+                </option>
+              }
+            </select>
+          </label>
+          <label class="gp-field gp-col-span-2">{{ i18n.t('ptPortal.rate') }}
+            <input class="gp-input" type="number" name="sessionRate" min="0" max="999999999999999" step="1" required [(ngModel)]="settings.sessionRate" />
+          </label>
+        </div>
+        <button class="btn btn-primary" [disabled]="config.invalid || busy() || loading()">{{ i18n.t('ptPortal.saveSettings') }}</button>
+      </form>
+    }
+  }
+  @if (modal()) {
+    <div class="gp-modal-backdrop">
+      <div class="gp-modal" role="dialog" aria-modal="true" aria-label="{{ i18n.t('ptPortal.confirmPTAction') }}">
+        <div class="gp-modal-header"><h3>{{ modalTitles[modal()!] }}</h3>
+          <button type="button" class="gp-modal-close" [disabled]="busy()" (click)="close()">✕</button></div>
+        <div class="gp-modal-body">
+          @if (modalError()) { <div role="alert" class="gp-alert gp-alert-danger">{{ modalError() }}</div> }
+          @if (admin && modal() === 'packages' && data(); as overview) {
+            <strong>{{ overview.name }}</strong>
+            <label class="line">
+              <input type="checkbox" [(ngModel)]="allPackages" [disabled]="busy()" />
+              <span class="grow">{{ i18n.t('ptPortal.autoPackages') }}</span>
+            </label>
+            @if (!allPackages) {
+              @for (plan of overview.packages; track plan.id) {
+                <label class="line">
+                  <input type="checkbox" [checked]="selectedPackageIds.has(plan.id)" [disabled]="busy()" (change)="togglePackage(plan.id)" />
+                  <span class="grow">{{ plan.name }} · {{ plan.code }}</span>
+                </label>
+              }
+              @if (!selectedPackageIds.size) { <p>{{ i18n.t('ptPortal.noPackages') }}</p> }
+            }
+            <p>{{ i18n.t('ptPortal.assignmentHint') }}</p>
+            <button class="btn btn-primary" [disabled]="busy()" (click)="savePackages()">{{ i18n.t('ptPortal.saveSettings') }}</button>
+          }
+          @if (modal() === 'report' && selected(); as session) {
+      <p>{{ session.attendee.memberName }} · {{ i18n.t(outcome === 'COMPLETED' ? 'ptPortal.completedText' : outcome === 'TRAINER_ABSENT' ? 'ptPortal.trainerAbsent' : 'ptPortal.memberAbsent') }}</p>
+      @if (outcome === 'TRAINER_ABSENT') { <p class="gp-alert gp-alert-warning">{{ i18n.t('ptPortal.restoreCredit') }}</p> }
+            <p>{{ session.lesson.title }} · {{ i18n.formatDate(session.lesson.startTime) }} · {{ i18n.formatTimeRange(session.lesson.startTime, session.lesson.endTime) }}</p>
+            @if (session.attendee.packageName) { <p>{{ session.attendee.packageName }}</p> }
+            @if (outcome === 'NO_SHOW' && session.attendee.noShowPercent != null) {
+              <p class="gp-alert gp-alert-warning">{{ i18n.t('ptPortal.absencePay', {percent: session.attendee.noShowPercent}) }}</p>
+            }
+            @if (!admin && outcome === 'COMPLETED') { <p>{{ i18n.t('ptPortal.confirmationHint') }}</p> }
+            @if (admin) {
+              <label class="gp-field">{{ i18n.t('ptPortal.reasonForVerificationOnBehalfOfT') }}
+                <textarea class="gp-textarea" [(ngModel)]="reason" maxlength="500"></textarea>
+              </label>
+            }
+            <button class="btn btn-primary" [disabled]="busy() || (admin && !reason.trim())" (click)="report()">{{ admin ? i18n.t('ptPortal.verify') : i18n.t('ptPortal.sendReport') }}</button>
+          }
+        </div>
+      </div>
+    </div>
+  }
+</div>

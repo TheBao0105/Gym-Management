@@ -49,6 +49,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -66,6 +67,8 @@ class MembershipServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock private BookingService bookings;
+    @Mock private ActivityService activity;
     @InjectMocks
     private MembershipService membershipService;
 
@@ -109,6 +112,7 @@ class MembershipServiceTest {
         member.setStatus(MemberStatus.ACTIVE);
 
         activePackage = new GymPackage();
+        activePackage.setCategory(PackageCategory.STANDARD);
         activePackage.setId(5L);
         activePackage.setCode("FIT-01M");
         activePackage.setName("Standard 1M");
@@ -132,6 +136,81 @@ class MembershipServiceTest {
         SecurityContextHolder.clearContext();
     }
 
+    private Membership currentPass(long id, boolean ptOnly) {
+        Membership pass = new Membership();
+        pass.setId(id);
+        pass.setMember(member);
+        pass.setGymPackage(activePackage);
+        pass.setStatus(MembershipStatus.ACTIVE);
+        pass.setPtOnly(ptOnly);
+        pass.setPtSessionsIncluded(5);
+        pass.setDurationDays(30);
+        pass.setPriceAtPurchase(new BigDecimal("900000"));
+        LocalDate today = LocalDate.now(MembershipService.DEFAULT_APP_ZONE);
+        pass.setStartDate(today.minusDays(10));
+        pass.setEndDate(today.plusDays(19));
+        return pass;
+    }
+
+    @Test
+    void unexpiredPtPackBlocksAnyRegistrationEvenWhenAllSessionsAreUsed() {
+        setPrincipal(adminUser);
+        Membership pt = currentPass(51, true);
+        activePackage.setCategory(PackageCategory.PT_ONLY);
+        activePackage.setPtSessionsIncluded(5);
+        when(memberRepository.findByIdWithUser(10L)).thenReturn(Optional.of(member));
+        when(membershipRepository.findByIdWithDetails(51L)).thenReturn(Optional.of(pt));
+        when(packageRepository.findByIdAndDeletedFalse(5L)).thenReturn(Optional.of(activePackage));
+        when(membershipRepository.findUnexpiredActiveByMemberId(10L, LocalDate.now(MembershipService.DEFAULT_APP_ZONE)))
+                .thenReturn(List.of(pt));
+        var request = new CreateMembershipRequest(10L, 5L, null);
+        assertThatThrownBy(() -> membershipService.createMembership(request))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("đã có gói");
+        assertThatThrownBy(() -> membershipService.renewMembership(51L, null))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("đã có gói");
+        pt.setPtSessionsUsed(5);
+        activePackage.setCategory(PackageCategory.STANDARD);
+        assertThatThrownBy(() -> membershipService.createMembership(request))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("đã có gói");
+    }
+
+    @Test
+    void futureRenewalBlocksAnotherRenewalAndImmediateUpgrade() {
+        setPrincipal(adminUser);
+        Membership active = currentPass(51, false);
+        Membership next = currentPass(52, false);
+        next.setStartDate(active.getEndDate().plusDays(1));
+        next.setEndDate(next.getStartDate().plusDays(29));
+        when(membershipRepository.findByIdWithDetails(51L)).thenReturn(Optional.of(active));
+        when(packageRepository.findByIdAndDeletedFalse(5L)).thenReturn(Optional.of(activePackage));
+        when(membershipRepository.findUnexpiredActiveByMemberId(10L, LocalDate.now(MembershipService.DEFAULT_APP_ZONE)))
+                .thenReturn(List.of(next));
+        assertThatThrownBy(() -> membershipService.renewMembership(51L, null))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("đã có gói");
+        assertThatThrownBy(() -> membershipService.upgradeMembership(51L, new RenewMembershipRequest(5L, null, BigDecimal.ONE)))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("nâng cấp");
+    }
+
+    @Test
+    void freezeOnlyOnceForPassOfAtLeastNinetyDays() {
+        setPrincipal(adminUser);
+        Membership pass = currentPass(51, false);
+        LocalDate end = pass.getEndDate();
+        when(membershipRepository.findByIdForUpdate(51L)).thenReturn(Optional.of(pass));
+        pass.setDurationDays(89);
+        assertThatThrownBy(() -> membershipService.freeze(51L, 1)).isInstanceOf(ConflictException.class);
+        pass.setDurationDays(90);
+        assertThatThrownBy(() -> membershipService.freeze(51L, 31)).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> membershipService.freeze(51L, 0)).isInstanceOf(ConflictException.class);
+        var result = membershipService.freeze(51L, 30);
+        assertThat(result.validForUse()).isFalse();
+        assertThat(result.endDate()).isEqualTo(end.plusDays(30));
+        assertThat(pass.isValidOn(result.frozenUntil())).isFalse();
+        assertThat(pass.isValidOn(result.frozenUntil().plusDays(1))).isTrue();
+        pass.setFrozenUntil(LocalDate.now(MembershipService.DEFAULT_APP_ZONE).minusDays(1));
+        assertThatThrownBy(() -> membershipService.freeze(51L, 1)).isInstanceOf(ConflictException.class);
+    }
+
     @Test
     void createMembershipCreatesPendingWithSnapshot() {
         setPrincipal(adminUser);
@@ -152,6 +231,17 @@ class MembershipServiceTest {
         assertThat(res.priceAtPurchase()).isEqualByComparingTo("900000");
         assertThat(res.durationDays()).isEqualTo(30);
         assertThat(res.startDate()).isNull();
+    }
+
+    @Test
+    void legacyBasicCannotBeSoldAsANewContract() {
+        setPrincipal(adminUser);
+        activePackage.setCategory(PackageCategory.BASIC);
+        activePackage.setPtSessionsIncluded(3);
+        when(memberRepository.findByIdWithUser(10L)).thenReturn(Optional.of(member));
+        when(packageRepository.findByIdAndDeletedFalse(5L)).thenReturn(Optional.of(activePackage));
+        assertThatThrownBy(() -> membershipService.createMembership(new CreateMembershipRequest(10L, 5L, null)))
+                .isInstanceOf(BadRequestException.class).hasMessageContaining("không còn mở bán");
     }
 
     @Test
@@ -185,7 +275,7 @@ class MembershipServiceTest {
     }
 
     @Test
-    void activateRenewedMembershipExtendsFromOldEndDate() {
+    void cannotActivatePendingRenewalUntilCurrentPassEnds() {
         LocalDate oldEnd = LocalDate.now().plusDays(10);
         Membership oldM = new Membership();
         oldM.setId(50L);
@@ -204,23 +294,26 @@ class MembershipServiceTest {
         renewed.setRenewedFrom(oldM);
 
         when(membershipRepository.findByIdForUpdate(51L)).thenReturn(Optional.of(renewed));
-        when(membershipRepository.save(any(Membership.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any())).thenReturn(List.of(oldM));
 
-        Membership activated = membershipService.activateMembership(51L);
-
-        assertThat(activated.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
-        assertThat(activated.getStartDate()).isEqualTo(oldEnd.plusDays(1));
-        assertThat(activated.getEndDate()).isEqualTo(oldEnd.plusDays(30));
+        assertThatThrownBy(() -> membershipService.activateMembership(51L)).isInstanceOf(ConflictException.class);
+        assertThat(renewed.getStatus()).isEqualTo(MembershipStatus.PENDING);
+        assertThat(renewed.getStartDate()).isNull();
+        assertThat(oldM.getEndDate()).isEqualTo(oldEnd);
     }
 
     @Test
-    void renewMembershipCreatesPendingChild() {
+    void renewMembershipCreatesPendingChildKeepingLegacyBasicRights() {
+        activePackage.setCategory(PackageCategory.BASIC);
+        activePackage.setPtSessionsIncluded(3);
         setPrincipal(memberUser);
         Membership activeM = new Membership();
         activeM.setId(50L);
         activeM.setMember(member);
         activeM.setGymPackage(activePackage);
-        activeM.setStatus(MembershipStatus.ACTIVE);
+        activeM.setStatus(MembershipStatus.EXPIRED);
+        activeM.setStartDate(LocalDate.now().minusDays(30));
+        activeM.setEndDate(LocalDate.now().minusDays(1));
 
         when(membershipRepository.findByIdWithDetails(50L)).thenReturn(Optional.of(activeM));
         when(membershipRepository.existsByMemberIdAndStatus(10L, MembershipStatus.PENDING)).thenReturn(false);
@@ -235,7 +328,31 @@ class MembershipServiceTest {
         MembershipResponse res = membershipService.renewMembership(50L, new RenewMembershipRequest(null, "Gia hạn"));
 
         assertThat(res.renewedFromId()).isEqualTo(50L);
+        assertThat(res.accessCategory()).isEqualTo(PackageCategory.BASIC);
+        assertThat(res.ptSessionsIncluded()).isEqualTo(3);
         assertThat(res.status()).isEqualTo(MembershipStatus.PENDING);
+    }
+
+    @Test
+    void onlyAdminCanApproveRequestedCancellationWithoutChangingPaidReceipts() {
+        Membership pass = currentPass(51, false);
+        when(membershipRepository.findByIdForUpdate(51L)).thenReturn(Optional.of(pass));
+        setPrincipal(adminUser);
+        assertThatThrownBy(() -> membershipService.cancelMembership(51L, null)).isInstanceOf(ConflictException.class);
+
+        setPrincipal(memberUser);
+        membershipService.requestCancellation(51L, new CancelRequest("Chuyển nơi ở"));
+        setPrincipal(employeeUser);
+        assertThatThrownBy(() -> membershipService.cancelMembership(51L, null)).isInstanceOf(ForbiddenException.class);
+        assertThat(pass.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
+
+        setPrincipal(adminUser);
+        when(membershipRepository.save(pass)).thenReturn(pass);
+        var result = membershipService.cancelMembership(51L, null);
+        assertThat(result.status()).isEqualTo(MembershipStatus.CANCELLED);
+        assertThat(result.cancelReason()).isEqualTo("Chuyển nơi ở");
+        verify(bookings).releaseForCancelledPass(eq(pass), any());
+        verify(paymentRepository, never()).save(any());
     }
 
     @Test
@@ -254,13 +371,19 @@ class MembershipServiceTest {
     }
 
     @Test
-    void hasValidMembershipChecksActiveList() {
-        LocalDate today = LocalDate.now(MembershipService.DEFAULT_APP_ZONE);
-        when(membershipRepository.findActiveByMemberId(10L, today)).thenReturn(List.of(new Membership()));
-        assertThat(membershipService.hasValidMembership(10L)).isTrue();
-
-        when(membershipRepository.findActiveByMemberId(10L, today)).thenReturn(List.of());
-        assertThat(membershipService.hasValidMembership(10L)).isFalse();
+    void membershipRequiresActiveStatusAndIncludesBothBoundaryDates() {
+        var pass = new Membership();
+        var start = LocalDate.of(2026, 1, 1);
+        var end = start.plusDays(29);
+        pass.setStartDate(start);
+        pass.setEndDate(end);
+        pass.setStatus(MembershipStatus.ACTIVE);
+        assertThat(pass.isValidOn(start)).isTrue();
+        assertThat(pass.isValidOn(end)).isTrue();
+        assertThat(pass.isValidOn(start.minusDays(1))).isFalse();
+        assertThat(pass.isValidOn(end.plusDays(1))).isFalse();
+        pass.setStatus(MembershipStatus.CANCELLED);
+        assertThat(pass.isValidOn(start)).isFalse();
     }
 
     @Test
@@ -279,10 +402,11 @@ class MembershipServiceTest {
         when(membershipRepository.existsByMemberIdAndStatus(10L, MembershipStatus.PENDING)).thenReturn(false);
         when(membershipRepository.findUnexpiredActiveByMemberId(10L, today))
                 .thenReturn(List.of(existingActive));
+        when(packageRepository.findByIdAndDeletedFalse(5L)).thenReturn(Optional.of(activePackage));
 
         assertThatThrownBy(() -> membershipService.createMembership(new CreateMembershipRequest(10L, 5L, null)))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("gia hạn");
+                .hasMessageContaining("đã có gói");
     }
 
     @Test
@@ -306,7 +430,6 @@ class MembershipServiceTest {
         when(membershipRepository.save(any(Membership.class))).thenAnswer(inv -> inv.getArgument(0));
         when(paymentRepository.findByMembershipIdAndStatusForUpdate(60L, PaymentStatus.PENDING))
                 .thenReturn(List.of(pendingQrPay));
-        when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
 
         MembershipResponse res = membershipService.cancelMembership(60L, new CancelRequest("Không mua nữa"));
 
@@ -327,7 +450,7 @@ class MembershipServiceTest {
                 ZoneId.of("Asia/Ho_Chi_Minh")
         );
         MembershipService fixedService = new MembershipService(
-                membershipRepository, memberRepository, packageRepository, paymentRepository, userRepository, fixedIctClock
+                membershipRepository, memberRepository, packageRepository, paymentRepository, userRepository, fixedIctClock, bookings, activity
         );
 
         Membership overdueActive = new Membership();
@@ -352,7 +475,6 @@ class MembershipServiceTest {
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("hết hạn");
 
-        // Ngược lại, EMPLOYEE vẫn được phép hủy gói ACTIVE còn hiệu lực bình thường
         Membership validActive = new Membership();
         validActive.setId(71L);
         validActive.setMember(member);
@@ -363,11 +485,10 @@ class MembershipServiceTest {
         validActive.setEndDate(todayIct);
 
         when(membershipRepository.findByIdForUpdate(71L)).thenReturn(Optional.of(validActive));
-        when(paymentRepository.findByMembershipIdAndStatusForUpdate(71L, PaymentStatus.PENDING)).thenReturn(List.of());
-        when(membershipRepository.save(any(Membership.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        MembershipResponse empCancelRes = fixedService.cancelMembership(71L, new CancelRequest("Hủy theo yêu cầu"));
-        assertThat(empCancelRes.status()).isEqualTo(MembershipStatus.CANCELLED);
+        validActive.setCancellationRequestedAt(todayIct.atStartOfDay());
+        assertThatThrownBy(() -> fixedService.cancelMembership(71L, new CancelRequest("Hủy theo yêu cầu")))
+                .isInstanceOf(ForbiddenException.class);
+        assertThat(validActive.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
     }
 
     @Test
@@ -381,7 +502,7 @@ class MembershipServiceTest {
             LocalDate expectedVnDate = LocalDate.of(2026, 12, 5);
 
             MembershipService vnService = new MembershipService(
-                    membershipRepository, memberRepository, packageRepository, paymentRepository, userRepository, vn0005Clock
+                    membershipRepository, memberRepository, packageRepository, paymentRepository, userRepository, vn0005Clock, bookings, activity
             );
 
             when(membershipRepository.expireOverdueMemberships(eq(expectedVnDate), eq(LocalDateTime.of(2026, 12, 5, 0, 5))))
@@ -427,11 +548,14 @@ class MembershipServiceTest {
     @Test
     void startupExpiryCatchUpRunsSafelyAndDoesNotFailStartupOnException() {
         MembershipService mockSvc = mock(MembershipService.class);
-        MembershipExpiryScheduler scheduler = new MembershipExpiryScheduler(mockSvc);
+        ActivityService activity = mock(ActivityService.class);
+        MembershipExpiryScheduler scheduler = new MembershipExpiryScheduler(mockSvc, activity);
 
         when(mockSvc.expireOverdueMemberships()).thenReturn(3);
         assertThatCode(scheduler::expireOverdueMembershipsOnStartup).doesNotThrowAnyException();
         verify(mockSvc).expireOverdueMemberships();
+        scheduler.expireOverdueMemberships();
+        verify(activity).changed();
 
         doThrow(new RuntimeException("Simulated transient DB failure")).when(mockSvc).expireOverdueMemberships();
         assertThatCode(scheduler::expireOverdueMembershipsOnStartup).doesNotThrowAnyException();

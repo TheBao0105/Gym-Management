@@ -36,7 +36,6 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -157,7 +156,7 @@ class EmployeeServiceTest {
     @Test
     void createEmployeeThrowsWhenLinkedUserNotFound() {
         when(employeeRepository.existsByEmployeeCodeIgnoreCase("NV-100")).thenReturn(false);
-        when(userRepository.findById(404L)).thenReturn(Optional.empty());
+        when(userRepository.lockUser(404L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> employeeService.createEmployee(new CreateEmployeeRequest(
                 404L, null, null, null, null, "NV-100",
@@ -168,7 +167,7 @@ class EmployeeServiceTest {
     @Test
     void createEmployeeThrowsWhenLinkedUserIsNotEmployeeRole() {
         when(employeeRepository.existsByEmployeeCodeIgnoreCase("NV-100")).thenReturn(false);
-        when(userRepository.findById(1L)).thenReturn(Optional.of(adminUser));
+        when(userRepository.lockUser(1L)).thenReturn(Optional.of(adminUser));
 
         assertThatThrownBy(() -> employeeService.createEmployee(new CreateEmployeeRequest(
                 1L, null, null, null, null, "NV-100",
@@ -179,13 +178,23 @@ class EmployeeServiceTest {
     @Test
     void createEmployeeThrowsWhenLinkedUserAlreadyHasProfile() {
         when(employeeRepository.existsByEmployeeCodeIgnoreCase("NV-100")).thenReturn(false);
-        when(userRepository.findById(2L)).thenReturn(Optional.of(empUser));
+        when(userRepository.lockUser(2L)).thenReturn(Optional.of(empUser));
         when(employeeRepository.existsByUserId(2L)).thenReturn(true);
 
         assertThatThrownBy(() -> employeeService.createEmployee(new CreateEmployeeRequest(
                 2L, null, null, null, null, "NV-100",
                 null, null, null, null, null, null, null, null
         ))).isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void oldEmployeeProfileCannotLockAnotherRole() {
+        empUser.setRole(Role.ADMIN);
+        when(employeeRepository.findByIdWithUser(10L)).thenReturn(Optional.of(employee));
+        assertThatThrownBy(() -> employeeService.updateEmployeeStatus(10L,
+                new UpdateEmployeeStatusRequest(EmployeeStatus.TERMINATED, true)))
+                .isInstanceOf(ConflictException.class);
+        assertThat(empUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
     }
 
     @Test

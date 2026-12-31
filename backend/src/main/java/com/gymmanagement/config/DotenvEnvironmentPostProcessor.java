@@ -1,7 +1,7 @@
 package com.gymmanagement.config;
 
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.env.EnvironmentPostProcessor;
+import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
@@ -12,7 +12,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,35 +22,60 @@ import java.util.Set;
  * Tự động nạp biến cấu hình từ file .env bất kể thư mục làm việc khi khởi chạy
  * (thư mục gốc dự án, thư mục backend/, IDE launcher hoặc file JAR trong target/).
  */
-@SuppressWarnings("removal")
 public class DotenvEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
 
     private static final String PROPERTY_SOURCE_NAME = "gymDotenv";
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        loadDotenv(environment, application);
+        validatePaymentDatabase(environment);
+    }
+
+    private void loadDotenv(ConfigurableEnvironment environment, SpringApplication application) {
         Map<String, Object> loaded = new LinkedHashMap<>();
         for (Path candidate : resolveCandidatePaths(application)) {
             if (Files.isRegularFile(candidate)) {
                 parseEnvFile(candidate, loaded);
             }
         }
-        if (loaded.isEmpty()) {
-            return;
-        }
 
-        Map<String, Object> effective = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> entry : loaded.entrySet()) {
-            String key = entry.getKey();
-            String existing = environment.getProperty(key);
-            if (!StringUtils.hasText(existing)) {
-                effective.put(key, entry.getValue());
+        loaded.keySet().removeIf(key -> StringUtils.hasText(environment.getProperty(key)));
+        if (!loaded.isEmpty()) {
+            environment.getPropertySources().addLast(new MapPropertySource(PROPERTY_SOURCE_NAME, loaded));
+        }
+    }
+
+    // Kiểm tra trước khi Flyway hoặc tác vụ nền có thể ghi vào database khác chế độ.
+    private static void validatePaymentDatabase(ConfigurableEnvironment env) {
+        String mode = env.getProperty("gym.sepay.mode");
+        if (mode == null) return;
+        if (!"TEST".equals(mode) && !"LIVE".equals(mode)) {
+            throw new IllegalStateException("GYM_SEPAY_MODE phải là TEST hoặc LIVE.");
+        }
+        String other = "TEST".equals(mode) ? "LIVE" : "TEST";
+        String activeDb = databaseName(env.getRequiredProperty("spring.datasource.url"));
+        String otherDb = databaseName(env.getRequiredProperty("gym.db." + other));
+        if (activeDb.equalsIgnoreCase(otherDb)) {
+            throw new IllegalStateException("GYM_TEST_DB_URL và DB_URL phải dùng hai database khác nhau.");
+        }
+    }
+
+    private static String databaseName(String url) {
+        String name = null;
+        for (String property : url.split(";")) {
+            String[] pair = property.split("=", 2);
+            if (pair.length == 2 && pair[0].trim().matches("(?i)database(Name)?") && !pair[1].isBlank()) {
+                if (name != null) {
+                    throw new IllegalStateException("URL SQL Server chỉ được đặt databaseName một lần.");
+                }
+                name = pair[1].replace("{", "").replace("}", "").strip();
             }
         }
-
-        if (!effective.isEmpty()) {
-            environment.getPropertySources().addLast(new MapPropertySource(PROPERTY_SOURCE_NAME, effective));
+        if (!StringUtils.hasText(name)) {
+            throw new IllegalStateException("URL SQL Server phải chỉ rõ databaseName cho SePay TEST và LIVE.");
         }
+        return name;
     }
 
     @Override
@@ -59,7 +83,7 @@ public class DotenvEnvironmentPostProcessor implements EnvironmentPostProcessor,
         return Ordered.LOWEST_PRECEDENCE;
     }
 
-    private List<Path> resolveCandidatePaths(SpringApplication application) {
+    private Set<Path> resolveCandidatePaths(SpringApplication application) {
         Set<Path> candidates = new LinkedHashSet<>();
         addNormalized(candidates, Path.of(".env"));
         addNormalized(candidates, Path.of("backend", ".env"));
@@ -87,7 +111,7 @@ public class DotenvEnvironmentPostProcessor implements EnvironmentPostProcessor,
             // Bỏ qua nếu chạy từ nguồn không phải file cục bộ
         }
 
-        return new ArrayList<>(candidates);
+        return candidates;
     }
 
     private static void addNormalized(Set<Path> set, Path path) {

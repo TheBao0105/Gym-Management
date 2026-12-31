@@ -11,7 +11,7 @@
         </svg>
       </div>
       <h1>{{ 'auth.registerTitle' | t }}</h1>
-      <p>{{ 'auth.registerSubtitle' | t }}</p>
+      <p>{{ (target?.packageId ? 'catalog.selected' : 'auth.registerSubtitle') | t }}</p>
     </div>
 
     <div class="gp-alert gp-alert-danger" *ngIf="displayError()" style="margin-bottom: 16px;">
@@ -85,12 +85,6 @@
         </div>
       </div>
 
-      <div class="gp-benefits-box">
-        <div>{{ 'auth.benefitQr' | t }}</div>
-        <div>{{ 'auth.benefitVietQr' | t }}</div>
-        <div>{{ 'auth.benefitAi' | t }}</div>
-      </div>
-
       <button type="submit" class="btn btn-primary btn-lg gp-submit-btn" [disabled]="isSubmitting()">
         <span class="gp-spinner" *ngIf="isSubmitting()" style="border-top-color:#fff;border-color:rgba(255,255,255,0.3);"></span>
         <span>{{ (isSubmitting() ? 'auth.creatingAccount' : 'auth.createMemberAccount') | t }}</span>
@@ -99,7 +93,8 @@
 
     <div class="gp-register-footer">
       {{ 'auth.hasAccount' | t }}
-      <a routerLink="/login" class="gp-footer-link">{{ 'auth.loginHere' | t }}</a>
+      <a routerLink="/login" [queryParams]="target" class="gp-footer-link">{{ 'auth.loginHere' | t }}</a>
+      <div><a routerLink="/packages" class="gp-footer-link">{{ 'catalog.plans' | t }}</a></div>
     </div>
   </div>
   <app-toast></app-toast>

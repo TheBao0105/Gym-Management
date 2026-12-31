@@ -1,9 +1,9 @@
 package com.gymmanagement.dto.response;
 
+import com.gymmanagement.enums.TrainerLevel;
 import com.gymmanagement.entity.Trainer;
 import com.gymmanagement.enums.TrainerStatus;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
@@ -19,9 +19,10 @@ public record TrainerResponse(
         List<String> certifications,
         String bio,
         Integer experienceYears,
-        BigDecimal hourlyRate,
+        TrainerLevel trainerLevel,
         String avatarUrl,
         TrainerStatus status,
+        boolean ptBookingReady,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
@@ -37,9 +38,10 @@ public record TrainerResponse(
                 splitLines(t.getCertifications()),
                 t.getBio(),
                 t.getExperienceYears(),
-                t.getHourlyRate(),
+                t.getTrainerLevel(),
                 t.getAvatarUrl(),
                 t.getStatus(),
+                t.canTakePersonalBookings(),
                 t.getCreatedAt(),
                 t.getUpdatedAt()
         );

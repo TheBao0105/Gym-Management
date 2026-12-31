@@ -7,6 +7,8 @@
 }
 .gp-ms-dates { font-size: 0.875rem; color: var(--gp-muted); margin-top: 4px; }
 .gp-section-heading { font-size: 1.0625rem; font-weight: 700; color: var(--gp-heading); margin-bottom: 14px; }
+.catalog-toggle { margin-bottom: 18px; }
+
 .gp-pkg-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
@@ -52,3 +54,16 @@
 .gp-qr-details div { display: flex; justify-content: space-between; gap: 8px; }
 .gp-polling-hint { margin-top: 12px; font-size: 0.78rem; color: var(--gp-muted); }
 .gp-cell-reason { font-size: 0.75rem; color: var(--gp-muted); margin-top: 3px; max-width: 240px; }
+.order-summary { flex-wrap:wrap; gap:16px; justify-content:space-between; margin-bottom:18px; }
+.order-summary h3 { font-size:1.05rem; margin:6px 0; }
+.order-summary p { line-height:1.55; margin:2px 0; }
+.order-actions { display:flex; flex-wrap:wrap; gap:8px; }
+
+.tier-summary { margin: .5rem 0; font-weight: 600; line-height: 1.5; }
+.tier-access { margin-bottom: .75rem; font-size: .9rem; line-height: 1.55; }
+.coach-link { display: block; padding: 6px 0; text-decoration: underline; }
+.tier-access summary { color: var(--gp-primary, #1663be); cursor: pointer; font-weight: 600; }
+.tier-access strong { display: block; margin-top: .65rem; }
+.tier-access p { margin: .25rem 0; }
+
+.gp-alert-success { color: var(--gp-success-text); background: var(--gp-success-bg); border: 1px solid var(--gp-success-border); }

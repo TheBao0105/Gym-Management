@@ -1,0 +1,120 @@
+<header class="wrap">
+  <a class="brand" routerLink="/">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+      <path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11"/>
+    </svg>
+    GymPro
+  </a>
+  <nav>
+    <a class="prices" routerLink="/packages">{{ 'catalog.plans' | t }}</a>
+    <app-lang-switcher />
+    @if (auth.currentUser(); as user) {
+      <button class="btn btn-primary" (click)="auth.redirectByRole(user.role)">{{ 'catalog.account' | t }}</button>
+    } @else {
+      <a class="btn btn-primary" routerLink="/login">{{ 'auth.signIn' | t }}</a>
+    }
+  </nav>
+</header>
+
+<main class="wrap">
+  @if (home) {
+    <section class="intro">
+      <div>
+        <p class="hours">{{ 'catalog.daily' | t }} &nbsp; 06:00 – 22:00</p>
+        <h1>{{ 'catalog.headline' | t }}<br><em>{{ 'catalog.highlight' | t }}</em></h1>
+        <p class="summary">{{ 'catalog.intro' | t }}</p>
+        <a class="btn" routerLink="/packages">{{ 'catalog.choose' | t }} <span aria-hidden="true">↗</span></a>
+      </div>
+      <svg class="weights" viewBox="0 0 540 400" aria-hidden="true">
+        <defs>
+          <linearGradient id="rim" x2=".8" y2="1">
+            <stop stop-color="#a1e6ff"/><stop offset=".27" stop-color="#3995fc"/>
+            <stop offset=".6" stop-color="#0c409a"/><stop offset="1" stop-color="#061f5b"/>
+          </linearGradient>
+          <linearGradient id="plate" x2="1" y2=".7">
+            <stop stop-color="#1278ef"/><stop offset="1" stop-color="#083390"/>
+          </linearGradient>
+          <linearGradient id="steel" x2="0" y2="1">
+            <stop stop-color="#849dbc"/><stop offset=".2" stop-color="#f0ffff"/>
+            <stop offset=".46" stop-color="#83a3ce"/><stop offset=".7" stop-color="#173669"/>
+            <stop offset="1" stop-color="#80b6ff"/>
+          </linearGradient>
+          <g id="disc">
+            <path d="M0 -124H42A87 124 0 0 1 42 124H0Z" fill="url(#rim)"/>
+            <ellipse rx="87" ry="124" fill="url(#plate)" stroke="#67bfff" stroke-width="3"/>
+            <ellipse rx="75" ry="107" fill="none" stroke="#11459d" stroke-width="6"/>
+            <ellipse rx="53" ry="75" fill="#0c43a7" stroke="#2481ea" stroke-width="2"/>
+            <ellipse rx="32" ry="45" fill="url(#rim)"/>
+            <ellipse rx="21" ry="30" fill="#082962"/>
+          </g>
+        </defs>
+        <g transform="translate(264 204) rotate(-28)">
+          <use href="#disc" x="160"/><use href="#disc" x="113"/>
+          <path fill="url(#steel)" d="M-170 -24H113A17 24 0 0 1 113 24H-170Z"/>
+          <path d="M-45 -21V21M-34 -21V21M-23 -21V21M-12 -21V21M-1 -21V21M10 -21V21M21 -21V21M32 -21V21M43 -21V21M54 -21V21M65 -21V21" stroke="#132e64" stroke-opacity=".48" stroke-width="4"/>
+          <use href="#disc" x="-117"/><use href="#disc" x="-164"/>
+          <g transform="translate(-164 0) scale(.72 1)" fill="#acdfff" font-weight="900" text-anchor="middle">
+            <text y="-84" font-size="19" letter-spacing="2">GYMPRO</text>
+            <text y="95" font-size="18">20 KG</text>
+          </g>
+          <path fill="url(#steel)" d="M-198 -26H-164A18 26 0 0 1 -164 26H-198Z"/>
+          <ellipse cx="-198" rx="18" ry="26" fill="#e1f5ff"/>
+          <ellipse cx="-198" rx="12" ry="18" fill="#254677"/>
+        </g>
+      </svg>
+    </section>
+  }
+  <section class="plans">
+    <div class="section-head">
+      @if (home) { <h2>{{ 'catalog.plans' | t }}</h2> }
+      @else { <h1>{{ 'catalog.plans' | t }}</h1> }
+      @if (categories().length > 1) {
+        <div class="filters" role="group" [attr.aria-label]="'catalog.plans' | t">
+          <button [attr.aria-pressed]="!category()" (click)="category.set(null)">{{ 'catalog.all' | t }}</button>
+          @for (tier of categories(); track tier) {
+            <button [attr.aria-pressed]="category() === tier" (click)="category.set(tier)">{{ ('package.tier.' + tier) | t }}</button>
+          }
+        </div>
+      }
+    </div>
+    @if (loading()) {
+      <div role="status" class="gp-state-box"><div class="gp-spinner"></div>{{ 'catalog.loading' | t }}</div>
+    } @else if (failed()) {
+      <div role="alert" class="gp-state-box">
+        <p>{{ 'memberPay.unableToLoadPackages' | t }}</p>
+        <button class="btn btn-secondary" (click)="load()">{{ 'common.retry' | t }}</button>
+      </div>
+    } @else {
+      <div class="offers">
+        @for (plan of offers(); track plan.id) {
+          <article class="gp-card">
+            <span class="tier">{{ ('package.tier.' + plan.category) | t }}</span>
+            <h3>{{ plan.name }}</h3>
+            <p class="cost"><strong>{{ i18n.formatCurrencyVnd(plan.price) }}</strong> / {{ plan.durationDays }} {{ 'common.days' | t }}</p>
+            <p>{{ plan.description || (('access.description' + plan.category) | t) }}</p>
+            <ul>
+              @if (plan.ptSessionsIncluded) { <li>{{ plan.ptSessionsIncluded }} {{ 'memberPay.oneOnOneSessions' | t }}</li> }
+              @if (plan.groupClasses) { <li>{{ 'catalog.groups' | t }}</li> }
+              @if (plan.allowSauna) { <li>{{ 'catalog.sauna' | t }}</li> }
+              @for (benefit of plan.benefits; track $index) { <li>{{ benefit }}</li> }
+            </ul>
+            @if (!auth.isLoggedIn() || auth.isMember()) {
+              <a class="btn btn-primary" [routerLink]="auth.isMember() ? '/portal/payment' : '/register'"
+                 [queryParams]="{packageId: plan.id}">{{ 'catalog.select' | t }}</a>
+            }
+          </article>
+        } @empty {
+          <p role="status">{{ 'catalog.empty' | t }}</p>
+        }
+      </div>
+    }
+  </section>
+</main>
+<footer class="wrap">
+  <div><strong>GymPro · 06:00 – 22:00</strong><p>{{ 'catalog.contact' | t }}</p></div>
+  @if (auth.isLoggedIn()) {
+    <a routerLink="/ai-coach">{{ 'catalog.ask' | t }} ↗</a>
+  } @else {
+    <a routerLink="/login" [queryParams]="{next: 'ai-coach'}">{{ 'catalog.coachLogin' | t }} ↗</a>
+  }
+</footer>

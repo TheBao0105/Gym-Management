@@ -35,7 +35,6 @@ public record UpdatePackageRequest(
         Integer ptSessionsIncluded,
 
         Boolean allowSauna,
-        Boolean allowGuests,
         Boolean popular
 ) {
 }

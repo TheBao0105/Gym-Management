@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Base64;
-import java.util.Map;
+import java.util.EnumMap;
 
 @Service
 public class QrCodeService {
@@ -22,11 +22,10 @@ public class QrCodeService {
     public byte[] generatePngBytes(String content) {
         try {
             QRCodeWriter writer = new QRCodeWriter();
-            Map<EncodeHintType, Object> hints = Map.of(
-                    EncodeHintType.CHARACTER_SET, "UTF-8",
-                    EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M,
-                    EncodeHintType.MARGIN, 1
-            );
+            var hints = new EnumMap<EncodeHintType, Object>(EncodeHintType.class);
+            hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
+            hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M);
+            hints.put(EncodeHintType.MARGIN, 1);
             BitMatrix matrix = writer.encode(content, BarcodeFormat.QR_CODE, DEFAULT_SIZE, DEFAULT_SIZE, hints);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             MatrixToImageWriter.writeToStream(matrix, "PNG", out);
@@ -37,7 +36,6 @@ public class QrCodeService {
     }
 
     public String generateBase64DataUri(String content) {
-        byte[] bytes = generatePngBytes(content);
-        return "data:image/png;base64," + Base64.getEncoder().encodeToString(bytes);
+        return "data:image/png;base64," + Base64.getEncoder().encodeToString(generatePngBytes(content));
     }
 }

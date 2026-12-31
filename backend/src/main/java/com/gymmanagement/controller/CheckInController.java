@@ -18,6 +18,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.List;
 
 @RestController
 @RequestMapping("/checkin")
@@ -50,6 +52,12 @@ public class CheckInController {
         return ResponseEntity.ok(ApiResponse.ok("Làm mới mã QR thành công", checkInService.rotateMyQr()));
     }
 
+    @GetMapping("/manual-preview")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
+    public ApiResponse<CheckInResponse.ManualPreview> manualPreview(@RequestParam String code) {
+        return ApiResponse.ok(checkInService.manualPreview(code));
+    }
+
     @PostMapping("/scan")
     @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Nhân viên quét mã QR hoặc nhập mã hội viên để Check-in")
@@ -59,11 +67,28 @@ public class CheckInController {
         return ResponseEntity.ok(ApiResponse.ok(msg, response));
     }
 
+    @GetMapping("/{id}/sessions")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
+    public ApiResponse<List<CheckInResponse.Session>> sessions(@PathVariable Long id) {
+        return ApiResponse.ok(checkInService.sessions(id));
+    }
+
+    @PatchMapping("/{id}/finish")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
+    public ApiResponse<CheckInResponse> confirmWorkout(@PathVariable Long id, @RequestBody List<Long> bookingIds) {
+        return ApiResponse.ok(checkInService.confirmWorkout(id, bookingIds));
+    }
+
+    public record CheckoutRequest(LocalTime missedExitTime, Boolean exitOnly) {}
+
     @PatchMapping("/{id}/checkout")
     @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Ghi nhận Check-out cho hội viên")
-    public ResponseEntity<ApiResponse<CheckInResponse>> checkOut(@PathVariable Long id) {
-        return ResponseEntity.ok(ApiResponse.ok("Check-out thành công", checkInService.checkOut(id)));
+    public ResponseEntity<ApiResponse<CheckInResponse>> checkOut(
+            @PathVariable Long id, @RequestBody(required = false) CheckoutRequest request) {
+        var result = checkInService.checkOut(id, request == null ? null : request.missedExitTime(),
+                request != null && Boolean.TRUE.equals(request.exitOnly()));
+        return ResponseEntity.ok(ApiResponse.ok("Check-out thành công", result));
     }
 
     @GetMapping("/history")

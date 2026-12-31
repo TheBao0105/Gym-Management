@@ -34,7 +34,6 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -128,7 +127,7 @@ class UserServiceTest {
 
     @Test
     void updateUserThrowsConflictOnDuplicatePhone() {
-        when(userRepository.findById(2L)).thenReturn(Optional.of(targetUser));
+        when(userRepository.lockUser(2L)).thenReturn(Optional.of(targetUser));
         when(userRepository.existsByPhoneAndIdNot("0999888777", 2L)).thenReturn(true);
 
         assertThatThrownBy(() -> userService.updateUser(2L, new UpdateUserRequest("Updated", "0999888777", null)))
@@ -159,7 +158,7 @@ class UserServiceTest {
     @Test
     void updateUserRoleRejectsSelfRoleChange() {
         setCurrentUser(adminUser);
-        when(userRepository.findById(1L)).thenReturn(Optional.of(adminUser));
+        when(userRepository.lockUser(1L)).thenReturn(Optional.of(adminUser));
 
         assertThatThrownBy(() -> userService.updateUserRole(1L, new UpdateUserRoleRequest(Role.MEMBER)))
                 .isInstanceOf(BadRequestException.class);

@@ -1,20 +1,25 @@
 import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymApiService } from '../../../core/services/gym-api.service';
-import { AuthService } from '../../../core/services/auth.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
+  canPayByQr,
+  effectiveQrStatus,
   MembershipDto,
   PaymentDto,
   PaymentMethod,
   PaymentStatus
 } from '../../../core/models/api.models';
-import { Subscription, finalize } from 'rxjs';
+import { Observable, Subscription, finalize, of, switchMap } from 'rxjs';
+import { AuthService } from '../../../core/services/auth.service';
+
+type PaymentAction = 'reconcile' | 'closeReview';
 
 @Component({
   selector: 'app-payment-management',
@@ -25,12 +30,61 @@ import { Subscription, finalize } from 'rxjs';
 })
 export class PaymentManagementComponent implements OnInit, OnDestroy {
   private readonly gymApi = inject(GymApiService);
-  readonly auth = inject(AuthService);
+  readonly sepay = toSignal(this.gymApi.getSepayStatus());
   readonly i18n = inject(I18nService);
   private readonly toast = inject(ToastService);
   private readonly platformId = inject(PLATFORM_ID);
   private qrPollTimer: ReturnType<typeof setInterval> | null = null;
   private qrPollSub: Subscription | null = null;
+  private qrOrderRequest?: Subscription;
+  private listRequest?: Subscription;
+
+  readonly auth = inject(AuthService);
+  readonly action = signal<{ kind: PaymentAction; payment: PaymentDto } | null>(null);
+  detail = '';
+
+  canReconcile(p: PaymentDto): boolean {
+    return !!this.sepay()?.reconciliationEnabled && p.method === 'MB_BANK' && p.provider === 'SEPAY' &&
+      (p.status === 'FAILED' || p.status === 'EXPIRED' || p.status === 'PENDING');
+  }
+
+  canCloseOrder(p: PaymentDto): boolean {
+    return !!p.needsReview && p.membershipStatus === 'PENDING' && p.status !== 'REFUND_PENDING'
+      && !!p.orderExpiresAt && Date.parse(p.orderExpiresAt) <= Date.now();
+  }
+
+  openAction(kind: PaymentAction, payment: PaymentDto): void {
+    if (!this.auth.isAdmin() || this.submitting()) return;
+    this.resetAction();
+    this.action.set({ kind, payment });
+  }
+
+  resetAction(): void {
+    this.action.set(null);
+    this.detail = '';
+  }
+
+  submitAction(): void {
+    const target = this.action();
+    if (!target || !this.auth.isAdmin() || this.submitting()) return;
+    const { kind, payment } = target;
+    const detail = this.detail.trim();
+    if (kind !== 'reconcile' && !detail) return;
+    let request: Observable<unknown>;
+    switch (kind) {
+      case 'reconcile': request = this.gymApi.reconcilePayment(payment.id); break;
+      case 'closeReview': request = this.gymApi.closeReviewedOrder(payment.membershipId, detail); break;
+    }
+    this.submitting.set(true);
+    request.pipe(finalize(() => this.submitting.set(false))).subscribe({
+      next: () => {
+        this.resetAction();
+        this.toast.success(this.i18n.t('payment.actionDone'));
+        this.loadPayments();
+      },
+      error: err => this.toast.error(this.i18n.t('payment.errorFallback'), err?.error?.message)
+    });
+  }
 
   payments = signal<PaymentDto[]>([]);
   pendingMemberships = signal<MembershipDto[]>([]);
@@ -47,44 +101,46 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
   methodFilter: PaymentMethod | '' = '';
   statusFilter: PaymentStatus | '' = '';
 
-  directModalOpen = signal(false);
   qrCreateModalOpen = signal(false);
   activeQrPayment = signal<PaymentDto | null>(null);
-  refundModalOpen = signal(false);
-  refundTarget = signal<PaymentDto | null>(null);
 
   cancelDialogOpen = signal(false);
   cancellingPayment = signal<PaymentDto | null>(null);
 
   formMembershipId: number | null = null;
-  directMethod: 'CASH' | 'BANK_TRANSFER' = 'CASH';
-  bankRef = '';
-  confirmedImmediately = true;
-  directNotes = '';
 
-  refundAmount = 0;
-  refundReason = '';
-  cancelMembershipOnRefund = true;
+  constructor() {
+    watchGymChanges(() => {
+      if (this.listRequest && !this.listRequest.closed) return false;
+      if (this.action() || this.qrCreateModalOpen() || this.activeQrPayment() || this.cancelDialogOpen() || this.submitting()) return false;
+      return this.loadPayments(true);
+    });
+  }
 
   ngOnInit(): void {
     this.loadPayments();
-    this.loadPendingMemberships();
   }
 
   ngOnDestroy(): void {
+    this.listRequest?.unsubscribe();
+    this.qrOrderRequest?.unsubscribe();
     this.stopQrPolling();
   }
 
   loadPendingMemberships(): void {
-    this.gymApi.getMemberships({ status: 'PENDING', page: 0, size: 100 }).subscribe({
-      next: (res) => this.pendingMemberships.set(res.content || [])
+    this.pendingMemberships.set([]);
+    collectPages(page => this.gymApi.getMemberships({ status: 'PENDING', page, size: 100 })).subscribe({
+      next: rows => this.pendingMemberships.set(rows.filter(m => !m.awaitingConfirmation &&
+        (!m.orderExpiresAt || Date.parse(m.orderExpiresAt) > Date.now()))),
+      error: () => this.toast.error(this.i18n.t('payment.errorFallback'))
     });
   }
 
-  loadPayments(): void {
-    this.loading.set(true);
+  loadPayments(quiet = false): void {
+    this.listRequest?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.listRequest = this.gymApi
       .getPaymentHistory({
         keyword: this.keyword.trim() || undefined,
         method: this.methodFilter || undefined,
@@ -113,17 +169,8 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
     this.loadPayments();
   }
 
-  openDirectModal(): void {
-    this.loadPendingMemberships();
-    this.formMembershipId = null;
-    this.directMethod = 'CASH';
-    this.bankRef = '';
-    this.confirmedImmediately = true;
-    this.directNotes = '';
-    this.directModalOpen.set(true);
-  }
-
   openQrCreateModal(): void {
+    if (!this.sepay()?.enabled) return;
     this.loadPendingMemberships();
     this.formMembershipId = null;
     this.qrCreateModalOpen.set(true);
@@ -131,93 +178,48 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
 
   closeModals(): void {
     if (this.submitting()) return;
-    this.directModalOpen.set(false);
     this.qrCreateModalOpen.set(false);
-    this.refundModalOpen.set(false);
-  }
-
-  submitDirectPayment(): void {
-    if (!this.formMembershipId) {
-      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.selectPendingOrder'));
-      return;
-    }
-    this.submitting.set(true);
-    this.gymApi
-      .createDirectPayment({
-        membershipId: this.formMembershipId,
-        method: this.directMethod,
-        confirmedImmediately: this.confirmedImmediately,
-        bankTransactionRef: this.bankRef.trim() || undefined,
-        notes: this.directNotes.trim() || undefined
-      })
-      .pipe(finalize(() => this.submitting.set(false)))
-      .subscribe({
-        next: () => {
-          this.directModalOpen.set(false);
-          this.toast.success(this.i18n.t('payment.toastRecorded'));
-          this.loadPayments();
-          this.loadPendingMemberships();
-        },
-        error: (err) => this.toast.error(this.i18n.t('notification.actionFailed'), err?.error?.message || this.i18n.t('notification.actionFailed'))
-      });
   }
 
   submitQrCreate(): void {
-    if (!this.formMembershipId) {
+    if (!this.sepay()?.enabled || this.submitting()) return;
+    const membershipId = this.formMembershipId;
+    if (!membershipId) {
       this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.selectPendingOrder'));
       return;
     }
-    const existingValidQr = this.payments().find(
-      (p) => p.membershipId === this.formMembershipId && this.canOpenQr(p)
-    );
-    if (existingValidQr) {
-      this.qrCreateModalOpen.set(false);
-      this.viewQrPayment(existingValidQr);
-      return;
-    }
+    // The current page may be filtered or missing an order opened by another role.
     this.submitting.set(true);
-    this.gymApi
-      .createQrPayment({ membershipId: this.formMembershipId })
-      .pipe(finalize(() => this.submitting.set(false)))
+    this.qrOrderRequest = this.gymApi
+      .getPaymentHistory({ membershipId, status: 'PENDING', page: 0, size: 1 })
+      .pipe(
+        switchMap(({ content }) => {
+          const existing = content.find(p => p.membershipId === membershipId && this.canOpenQr(p));
+          return existing ? of(existing) : this.gymApi.createQrPayment({ membershipId });
+        }),
+        finalize(() => this.submitting.set(false))
+      )
       .subscribe({
         next: (p) => {
           this.qrCreateModalOpen.set(false);
-          this.activeQrPayment.set(p);
-          this.startQrPolling();
+          this.viewQrPayment(p);
           this.loadPayments();
         },
         error: (err) => this.toast.error(this.i18n.t('payment.toastCreateQrError'), err?.error?.message || this.i18n.t('payment.toastCreateQrError'))
       });
   }
 
-  isQrMethod(method: PaymentMethod | string | null | undefined): boolean {
-    return method === 'MB_BANK' || method === 'VIETQR';
-  }
-
-  isQrExpired(p: PaymentDto | null | undefined, nowMs: number = Date.now()): boolean {
-    if (!p || !p.expiresAt) return false;
-    return new Date(p.expiresAt).getTime() <= nowMs;
-  }
-
-  canOpenQr(p: PaymentDto): boolean {
-    if (!p || !this.isQrMethod(p.method) || p.status !== 'PENDING') return false;
-    if (p.membershipStatus && p.membershipStatus !== 'PENDING') return false;
-    if (this.isQrExpired(p)) return false;
-    return true;
-  }
+  readonly canOpenQr = canPayByQr;
+  readonly effectiveQrStatus = effectiveQrStatus;
 
   viewQrPayment(p: PaymentDto): void {
-    if (!this.canOpenQr(p)) {
+    if (!this.sepay()?.enabled || !this.canOpenQr(p)) {
       this.toast.warning(this.i18n.t('payment.toastUnavailableTitle'), this.i18n.t('payment.toastUnavailableMsg'));
       return;
     }
     this.activeQrPayment.set(p);
     this.startQrPolling();
-    if (!p.qrImageUrl) {
-      this.gymApi.getPaymentById(p.id).subscribe({
-        next: (fresh) => this.handlePolledQrPayment(fresh, false)
-      });
-    }
+    if (this.sepay()?.mode === 'LIVE' && !p.qrImageUrl) this.refreshQrStatus(false);
   }
 
   closeQrViewModal(): void {
@@ -226,6 +228,7 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
   }
 
   private handlePolledQrPayment(fresh: PaymentDto, manualCheck: boolean): void {
+    if (this.activeQrPayment()?.id !== fresh.id) return;
     const statusStr = String(fresh.status);
     if (statusStr === 'SUCCESS' || statusStr === 'PAID') {
       this.closeQrViewModal();
@@ -234,25 +237,19 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
         this.i18n.t('payment.toastWebhookSuccessMsg')
       );
       this.loadPayments();
-      this.loadPendingMemberships();
       return;
     }
 
     this.activeQrPayment.set(fresh);
-    if (fresh.status !== 'PENDING' || this.isQrExpired(fresh)) {
+    if (!this.canOpenQr(fresh)) {
       this.stopQrPolling();
       this.loadPayments();
-      this.loadPendingMemberships();
-      if (manualCheck) {
-        this.toast.info(
-          this.i18n.t('payment.toastNotReceivedTitle'),
-          this.i18n.t('payment.toastNotReceivedMsg', { status: this.statusLabel(fresh.status) })
-        );
-      }
-    } else if (manualCheck) {
+      return;
+    }
+    if (manualCheck) {
       this.toast.info(
         this.i18n.t('payment.toastNotReceivedTitle'),
-        this.i18n.t('payment.toastNotReceivedMsg', { status: this.statusLabel(fresh.status) })
+        this.i18n.t('payment.toastNotReceivedMsg', { status: this.i18n.paymentStatus(fresh.status, fresh.membershipStatus) })
       );
     }
   }
@@ -262,23 +259,12 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
     if (!isPlatformBrowser(this.platformId)) return;
     this.qrPollTimer = setInterval(() => {
       const cur = this.activeQrPayment();
-      if (!cur || cur.status !== 'PENDING' || this.isQrExpired(cur)) {
+      if (!cur || !this.canOpenQr(cur)) {
         this.stopQrPolling();
-        if (cur && this.isQrExpired(cur)) {
-          this.loadPayments();
-          this.loadPendingMemberships();
-        }
+        if (cur) this.loadPayments();
         return;
       }
-      if (this.qrPollSub) {
-        return;
-      }
-      this.qrPollSub = this.gymApi
-        .getPaymentById(cur.id)
-        .pipe(finalize(() => { this.qrPollSub = null; }))
-        .subscribe({
-          next: (fresh) => this.handlePolledQrPayment(fresh, false)
-        });
+      this.refreshQrStatus(false);
     }, 3000);
   }
 
@@ -293,11 +279,14 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
     }
   }
 
-  refreshQrStatus(): void {
+  refreshQrStatus(manual = true): void {
     const cur = this.activeQrPayment();
-    if (!cur) return;
-    this.gymApi.getPaymentById(cur.id).subscribe({
-      next: (fresh) => this.handlePolledQrPayment(fresh, true)
+    if (!cur || (this.qrPollSub && !this.qrPollSub.closed)) return;
+    this.qrPollSub = this.gymApi.getPaymentById(cur.id).subscribe({
+      next: fresh => this.handlePolledQrPayment(fresh, manual),
+      error: () => {
+        if (manual) this.toast.error(this.i18n.t('payment.errorFallback'));
+      }
     });
   }
 
@@ -323,38 +312,6 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
       });
   }
 
-  openRefundModal(p: PaymentDto): void {
-    this.refundTarget.set(p);
-    this.refundAmount = p.amount;
-    this.refundReason = '';
-    this.cancelMembershipOnRefund = true;
-    this.refundModalOpen.set(true);
-  }
-
-  submitRefund(): void {
-    const target = this.refundTarget();
-    if (!target || !this.refundReason.trim() || this.refundAmount <= 0) {
-      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.refundAmountAndReason'));
-      return;
-    }
-    this.submitting.set(true);
-    this.gymApi
-      .refundPayment(target.id, {
-        refundAmount: Number(this.refundAmount),
-        reason: this.refundReason.trim(),
-        cancelMembership: this.cancelMembershipOnRefund
-      })
-      .pipe(finalize(() => this.submitting.set(false)))
-      .subscribe({
-        next: () => {
-          this.refundModalOpen.set(false);
-          this.toast.success(this.i18n.t('payment.toastRefunded'));
-          this.loadPayments();
-        },
-        error: (err) => this.toast.error(this.i18n.t('payment.toastRefundError'), err?.error?.message || this.i18n.t('payment.toastRefundError'))
-      });
-  }
-
   bankDisplayName(bankCode?: string | null): string {
     if (!bankCode || bankCode.toUpperCase() === 'MBBANK' || bankCode.toUpperCase() === 'MB_BANK' || bankCode === '970422') {
       return this.i18n.t('payment.mbBankDisplay');
@@ -362,33 +319,10 @@ export class PaymentManagementComponent implements OnInit, OnDestroy {
     return bankCode;
   }
 
-  methodLabel(m: PaymentMethod): string {
-    if (m === 'MB_BANK') return this.i18n.t('payment.methodLabelMb');
-    if (m === 'CASH') return this.i18n.t('payment.methodLabelCash');
-    if (m === 'BANK_TRANSFER') return this.i18n.t('payment.methodLabelTransfer');
-    return this.i18n.t('payment.methodLabelVietQr');
-  }
-
-  statusLabel(s: PaymentStatus): string {
-    const map: Record<PaymentStatus, string> = {
-      SUCCESS: this.i18n.t('payment.statusSuccess'),
-      PENDING: this.i18n.t('payment.statusPending'),
-      REVIEW_REQUIRED: this.i18n.t('payment.statusReview'),
-      EXPIRED: this.i18n.t('payment.statusExpired'),
-      FAILED: this.i18n.t('payment.statusFailed'),
-      REFUNDED: this.i18n.t('payment.statusRefunded')
-    };
-    return map[s] || s;
-  }
-
   statusClass(s: PaymentStatus): string {
     if (s === 'SUCCESS') return 'gp-badge-success';
-    if (s === 'PENDING' || s === 'REVIEW_REQUIRED') return 'gp-badge-warning';
+    if (s === 'PENDING' || s === 'REVIEW_REQUIRED' || s === 'REFUND_PENDING') return 'gp-badge-warning';
     if (s === 'REFUNDED' || s === 'EXPIRED') return 'gp-badge-neutral';
     return 'gp-badge-danger';
-  }
-
-  formatDateTime(iso: string): string {
-    return this.i18n.formatDateTime(iso);
   }
 }

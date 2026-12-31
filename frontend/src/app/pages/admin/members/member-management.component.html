@@ -72,7 +72,8 @@
           </tr>
         </thead>
         <tbody>
-          <tr *ngFor="let m of members()">
+          @for (m of members(); track m.id) {
+          <tr>
             <td class="mono" [attr.data-label]="'member.colCode' | t">{{ m.memberCode }}</td>
             <td [attr.data-label]="'member.colMember' | t">
               <div>
@@ -91,11 +92,22 @@
               <span class="gp-badge" [ngClass]="m.hasActiveMembership ? 'gp-badge-success' : 'gp-badge-neutral'">
                 {{ (m.hasActiveMembership ? 'member.hasPackage' : 'member.noPackage') | t }}
               </span>
+              @if (auth.isAdmin()) {
+                <div>
+                  <button type="button" class="btn btn-secondary btn-sm member-details-link"
+                          (click)="openDetails(m)" [attr.aria-label]="('member.details' | t) + ' · ' + m.fullName">
+                    {{ 'member.details' | t }}
+                  </button>
+                </div>
+              }
             </td>
             <td [attr.data-label]="'common.status' | t">
               <span class="gp-badge" [ngClass]="memberStatusBadge(m.status)">
                 {{ memberStatusLabel(m.status) }}
               </span>
+              @if (m.account && m.account.status === 'LOCKED') {
+                <div class="gp-cell-sub">{{ 'user.statusLocked' | t }}</div>
+              }
             </td>
             <td class="text-right" [attr.data-label]="'common.actions' | t">
               <div class="gp-row-actions">
@@ -110,7 +122,8 @@
                   <button type="button" class="btn btn-secondary btn-sm" (click)="actions.hidePopover(); openEditModal(m)">
                     {{ 'common.edit' | t }}
                   </button>
-                  <button type="button" class="btn btn-secondary btn-sm" (click)="actions.hidePopover(); openAssignModal(m)">
+                  <button type="button" class="btn btn-secondary btn-sm" [disabled]="m.eligible === false || m.hasActiveMembership"
+                          (click)="actions.hidePopover(); openAssignModal(m)">
                     {{ 'member.assignPkgBtn' | t }}
                   </button>
                   <button
@@ -126,6 +139,7 @@
               </div>
             </td>
           </tr>
+          }
         </tbody>
       </table>
     </div>
@@ -139,6 +153,97 @@
     ></app-pagination>
   </div>
 
+  @if (detailMember(); as member) {
+    <div class="gp-modal-backdrop" (click)="closeDetails()">
+      <div class="gp-modal gp-modal-lg" role="dialog" aria-modal="true" aria-labelledby="member-details-title"
+           (click)="$event.stopPropagation()" (keydown.escape)="closeDetails()">
+        <div class="gp-modal-header">
+          <div>
+            <h3 id="member-details-title">{{ member.fullName }} · {{ member.memberCode }}</h3>
+            <div class="gp-cell-sub">{{ 'member.details' | t }}</div>
+          </div>
+          <button type="button" class="gp-modal-close" [attr.aria-label]="'common.close' | t" (click)="closeDetails()">✕</button>
+        </div>
+        <div class="gp-modal-body member-details">
+          @if (detailError(); as message) {
+            <div class="gp-state-box" role="alert">
+              <p>{{ message }}</p>
+              <button type="button" class="btn btn-secondary" (click)="loadDetails()">{{ 'common.retry' | t }}</button>
+            </div>
+          } @else if (details(); as data) {
+            <section>
+              <h4>{{ 'member.registeredPackages' | t }} ({{ data.passes.totalElements }})</h4>
+              @for (pass of data.passes.content; track pass.id) {
+                <article>
+                  <div>
+                    <strong>{{ pass.packageName }}</strong> · #{{ pass.id }}
+                    <div class="gp-cell-sub">
+                      @if (pass.startDate && pass.endDate) {
+                        {{ pass.startDate | date:'dd/MM/yyyy' }} – {{ pass.endDate | date:'dd/MM/yyyy' }}
+                      } @else {
+                        {{ 'membership.notActivated' | t }}
+                      }
+                      @if (pass.ptSessionsIncluded) { · PT {{ pass.ptSessionsRemaining }}/{{ pass.ptSessionsIncluded }} }
+                    </div>
+                  </div>
+                  <div>
+                    <span class="gp-badge" [ngClass]="pass.validForUse ? 'gp-badge-success' : 'gp-badge-neutral'">
+                      {{ i18n.membershipStatus(pass) }}
+                    </span>
+                    @if (pass.status === 'ACTIVE' && pass.cancellationRequestedAt) {
+                      <div class="gp-cell-sub">{{ 'memberPay.cancelWaiting' | t }}</div>
+                    }
+                  </div>
+                </article>
+              } @empty {
+                <p class="gp-cell-sub">{{ 'member.noRegistrations' | t }}</p>
+              }
+              @if (data.passes.totalPages > 1) {
+                <app-pagination [page]="data.passes.page" [size]="data.passes.size"
+                  [totalElements]="data.passes.totalElements" [totalPages]="data.passes.totalPages"
+                  (pageChange)="loadDetails('passes', $event)" />
+              }
+            </section>
+            <section>
+              <h4>{{ 'member.trainingSchedule' | t }} ({{ data.bookings.totalElements }})</h4>
+              @for (b of data.bookings.content; track b.id) {
+                <article>
+                  <div>
+                    <strong>{{ b.scheduleTitle }}</strong> · {{ b.startTime | date:'dd/MM/yyyy' }} · {{ i18n.formatTimeRange(b.startTime, b.endTime) }}
+                    <div class="gp-cell-sub">{{ b.roomName }} @if (b.trainerName) { · {{ b.trainerName }} }</div>
+                    @if (b.packageName) {
+                      <div class="gp-cell-sub">{{ 'booking.packageAtBooking' | t }} {{ b.packageName }} · #{{ b.membershipId }}</div>
+                    }
+                    <div class="gp-cell-sub">{{ b.bookingCode }} · {{ 'booking.bookedAt' | t }} {{ b.createdAt | date:'dd/MM/yyyy HH:mm:ss' }}</div>
+                  </div>
+                  <div>
+                    <span class="gp-badge" [ngClass]="b.status === 'COMPLETED' ? 'gp-badge-success' : b.status === 'BOOKED' ? 'gp-badge-info' : 'gp-badge-neutral'">
+                      {{ i18n.bookingStatus(b.status) }}
+                    </span>
+                    @if (b.status === 'BOOKED' && b.ptReport) {
+                      <div class="gp-cell-sub">{{ i18n.ptReportStatus(b.ptReport, b.hasCheckOut) }}</div>
+                    } @else if (b.status === 'BOOKED' && b.hasCheckIn) {
+                      <div class="gp-cell-sub">{{ (b.hasCheckOut ? 'booking.checkedOut' : 'booking.awaitingCheckout') | t }}</div>
+                    }
+                  </div>
+                </article>
+              } @empty {
+                <p class="gp-cell-sub">{{ 'bookHistory.noBookingsYet' | t }}</p>
+              }
+              @if (data.bookings.totalPages > 1) {
+                <app-pagination [page]="data.bookings.page" [size]="data.bookings.size"
+                  [totalElements]="data.bookings.totalElements" [totalPages]="data.bookings.totalPages"
+                  (pageChange)="loadDetails('bookings', $event)" />
+              }
+            </section>
+          } @else {
+            <div class="gp-state-box" role="status"><div class="gp-spinner"></div>{{ 'member.loading' | t }}</div>
+          }
+        </div>
+      </div>
+    </div>
+  }
+
   <!-- Create / Edit Member Modal -->
   <div class="gp-modal-backdrop" *ngIf="formModalOpen()" (click)="closeModals()">
     <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
@@ -146,76 +251,86 @@
         <h3>{{ (editingMember() ? 'member.editModalTitle' : 'member.createModalTitle') | t }}</h3>
         <button type="button" class="gp-modal-close" (click)="closeModals()">✕</button>
       </div>
-      <form (ngSubmit)="saveMember()">
+      <form (ngSubmit)="saveMember(true)">
         <div class="gp-modal-body">
           <div class="gp-modal-form-grid">
-          <div class="gp-field">
-            <label class="gp-label">{{ 'member.fullNameLabel' | t }}</label>
-            <input type="text" class="gp-input" [(ngModel)]="memberForm.fullName" name="fullName" required />
+            <div class="gp-field">
+              <label class="gp-label">{{ 'member.fullNameLabel' | t }}</label>
+              <input type="text" class="gp-input" [(ngModel)]="memberForm.fullName" name="fullName" required />
+            </div>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'member.emailLabel' | t }}</label>
+              <input
+                type="email"
+                class="gp-input"
+                [(ngModel)]="memberForm.email"
+                name="email"
+                [disabled]="!!editingMember()"
+                required
+              />
+            </div>
+
+            <div class="gp-field" *ngIf="!editingMember()">
+              <label class="gp-label">{{ 'member.initPasswordLabel' | t }}</label>
+              <input type="password" class="gp-input" [(ngModel)]="memberForm.password" name="password" [placeholder]="'auth.passwordMinPlaceholder' | t" minlength="6" required />
+            </div>
+
+            <div class="gp-field">
+              <label class="gp-label">{{ 'member.phoneLabel' | t }}</label>
+              <input type="tel" class="gp-input" [(ngModel)]="memberForm.phone" name="phone" />
+            </div>
           </div>
 
-          <div class="gp-field">
-            <label class="gp-label">{{ 'member.emailLabel' | t }}</label>
-            <input
-              type="email"
-              class="gp-input"
-              [(ngModel)]="memberForm.email"
-              name="email"
-              [disabled]="!!editingMember()"
-              required
-            />
-          </div>
+          <details class="optional-profile" [open]="!!editingMember()">
+            <summary>{{ 'member.optionalProfile' | t }}</summary>
+            <div class="gp-modal-form-grid">
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.genderLabel' | t }}</label>
+                <select class="gp-select" [(ngModel)]="memberForm.gender" name="gender">
+                  <option value="">{{ 'common.selectOption' | t }}</option>
+                  <option value="MALE">{{ 'common.gender.MALE' | t }}</option>
+                  <option value="FEMALE">{{ 'common.gender.FEMALE' | t }}</option>
+                  <option value="OTHER">{{ 'common.gender.OTHER' | t }}</option>
+                </select>
+              </div>
 
-          <div class="gp-field" *ngIf="!editingMember()">
-            <label class="gp-label">{{ 'member.initPasswordLabel' | t }}</label>
-            <input type="password" class="gp-input" [(ngModel)]="memberForm.password" name="password" [placeholder]="'auth.passwordMinPlaceholder' | t" minlength="6" required />
-          </div>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.dobLabel' | t }}</label>
+                <input type="date" class="gp-input" [(ngModel)]="memberForm.dateOfBirth" name="dateOfBirth" />
+              </div>
 
-          <div class="gp-field">
-            <label class="gp-label">{{ 'member.phoneLabel' | t }}</label>
-            <input type="tel" class="gp-input" [(ngModel)]="memberForm.phone" name="phone" />
-          </div>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.heightLabel' | t }}</label>
+                <input type="number" class="gp-input" [(ngModel)]="memberForm.heightCm" name="heightCm" />
+              </div>
 
-          <div class="gp-field">
-            <label class="gp-label">{{ 'member.genderLabel' | t }}</label>
-            <select class="gp-select" [(ngModel)]="memberForm.gender" name="gender">
-              <option value="">{{ 'common.selectOption' | t }}</option>
-              <option value="MALE">{{ 'common.gender.MALE' | t }}</option>
-              <option value="FEMALE">{{ 'common.gender.FEMALE' | t }}</option>
-              <option value="OTHER">{{ 'common.gender.OTHER' | t }}</option>
-            </select>
-          </div>
+              <div class="gp-field">
+                <label class="gp-label">{{ 'member.weightLabel' | t }}</label>
+                <input type="number" step="0.1" class="gp-input" [(ngModel)]="memberForm.weightKg" name="weightKg" />
+              </div>
 
-          <div class="gp-field">
-            <label class="gp-label">{{ 'member.dobLabel' | t }}</label>
-            <input type="date" class="gp-input" [(ngModel)]="memberForm.dateOfBirth" name="dateOfBirth" />
-          </div>
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'member.addressLabel' | t }}</label>
+                <input type="text" class="gp-input" [(ngModel)]="memberForm.address" name="address" />
+              </div>
 
-          <div class="gp-field">
-            <label class="gp-label">{{ 'member.heightLabel' | t }}</label>
-            <input type="number" class="gp-input" [(ngModel)]="memberForm.heightCm" name="heightCm" />
-          </div>
-
-          <div class="gp-field">
-            <label class="gp-label">{{ 'member.weightLabel' | t }}</label>
-            <input type="number" step="0.1" class="gp-input" [(ngModel)]="memberForm.weightKg" name="weightKg" />
-          </div>
-
-          <div class="gp-field gp-col-span-2">
-            <label class="gp-label">{{ 'member.addressLabel' | t }}</label>
-            <input type="text" class="gp-input" [(ngModel)]="memberForm.address" name="address" />
-          </div>
-
-          <div class="gp-field gp-col-span-2">
-            <label class="gp-label">{{ 'common.notes' | t }}</label>
-            <textarea class="gp-textarea" rows="2" [(ngModel)]="memberForm.notes" name="notes"></textarea>
-          </div>
-          </div>
+              <div class="gp-field gp-col-span-2">
+                <label class="gp-label">{{ 'common.notes' | t }}</label>
+                <textarea class="gp-textarea" rows="2" [(ngModel)]="memberForm.notes" name="notes"></textarea>
+              </div>
+            </div>
+          </details>
         </div>
         <div class="gp-modal-footer">
           <button type="button" class="btn btn-secondary" (click)="closeModals()" [disabled]="submitting()">{{ 'common.cancel' | t }}</button>
+          @if (!editingMember()) {
+            <button type="button" class="btn btn-secondary" (click)="saveMember()" [disabled]="submitting()">
+              {{ 'member.createSubmit' | t }}
+            </button>
+          }
           <button type="submit" class="btn btn-primary" [disabled]="submitting()">
-            {{ (submitting() ? 'common.saving' : (editingMember() ? 'common.saveUpdate' : 'member.createSubmit')) | t }}
+            {{ (submitting() ? 'common.saving' : (editingMember() ? 'common.saveUpdate' : 'member.createAndChoose')) | t }}
           </button>
         </div>
       </form>
@@ -231,13 +346,19 @@
       </div>
       <div class="gp-modal-body" style="display:flex;flex-direction:column;gap:14px;">
         <div class="gp-field">
-          <label class="gp-label">{{ 'member.selectPackageLabel' | t }}</label>
-          <select class="gp-select" [(ngModel)]="assignPackageId" name="assignPackageId">
-            <option [ngValue]="null">{{ 'member.selectPackageOpt' | t }}</option>
+          <p class="gp-cell-sub">{{ 'membership.toastCreatedMsg' | t }}</p>
+          <label class="gp-label" for="assign-package">{{ 'member.selectPackageLabel' | t }}</label>
+          <select class="gp-select" id="assign-package" [(ngModel)]="assignPackageId" name="assignPackageId" [disabled]="!activePackages().length || submitting()">
+            <option [ngValue]="null">{{ (loadingPackages() ? 'package.loading' : 'member.selectPackageOpt') | t }}</option>
             <option *ngFor="let p of activePackages()" [ngValue]="p.id">
               {{ p.name }} — {{ p.price | number:'1.0-0' }} {{ 'common.currencySymbol' | t }} ({{ p.durationDays }} {{ 'common.days' | t }})
             </option>
           </select>
+          @if (packageLoadFailed()) {
+            <button type="button" class="btn btn-secondary btn-sm" (click)="loadPackages()">{{ 'common.retry' | t }}</button>
+          } @else if (!loadingPackages() && !activePackages().length) {
+            <p class="gp-cell-sub">{{ 'member.noActivePackages' | t }}</p>
+          }
         </div>
         <div class="gp-field">
           <label class="gp-label">{{ 'common.notes' | t }}</label>
@@ -246,7 +367,7 @@
       </div>
       <div class="gp-modal-footer">
         <button type="button" class="btn btn-secondary" (click)="closeModals()">{{ 'common.close' | t }}</button>
-        <button type="button" class="btn btn-primary" (click)="submitAssignPackage()" [disabled]="submitting()">
+        <button type="button" class="btn btn-primary" (click)="submitAssignPackage()" [disabled]="submitting() || !assignPackageId">
           {{ (submitting() ? 'common.creating' : 'member.createMembershipBtn') | t }}
         </button>
       </div>
@@ -312,8 +433,6 @@
               class="gp-qr-img"
             />
           </div>
-
-          <div class="gp-qr-payload mono">{{ qr.qrPayload }}</div>
         </ng-container>
       </div>
       <div class="gp-modal-footer" style="justify-content:center;gap:10px;">

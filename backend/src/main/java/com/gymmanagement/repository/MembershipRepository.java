@@ -18,15 +18,21 @@ import java.util.Optional;
 
 public interface MembershipRepository extends JpaRepository<Membership, Long> {
 
+        boolean existsByRenewedFromIdAndUpgradeCreditIsNotNullAndStatus(Long sourceId, MembershipStatus status);
+
         @Lock(LockModeType.PESSIMISTIC_WRITE)
         @Query("SELECT m FROM Membership m WHERE m.id = :id")
         Optional<Membership> findByIdForUpdate(@Param("id") Long id);
 
-        @Query("""
+        String SELECT_WITH_MEMBER_AND_PACKAGE = """
                         SELECT m FROM Membership m
                         JOIN FETCH m.member mb
                         JOIN FETCH mb.user u
                         JOIN FETCH m.gymPackage p
+                        """;
+
+        @Query(SELECT_WITH_MEMBER_AND_PACKAGE + """
+                        LEFT JOIN FETCH m.createdBy
                         WHERE m.id = :id
                         """)
         Optional<Membership> findByIdWithDetails(@Param("id") Long id);
@@ -34,10 +40,23 @@ public interface MembershipRepository extends JpaRepository<Membership, Long> {
         boolean existsByMemberIdAndStatus(Long memberId, MembershipStatus status);
 
         @Query("""
-                        SELECT m FROM Membership m
-                        JOIN FETCH m.member mb
-                        JOIN FETCH mb.user u
-                        JOIN FETCH m.gymPackage p
+                SELECT COUNT(m) > 0 FROM Membership m
+                WHERE m.member.id = :memberId AND m.endDate < :today AND m.startDate IS NOT NULL
+                  AND m.status IN (com.gymmanagement.enums.MembershipStatus.ACTIVE,
+                                   com.gymmanagement.enums.MembershipStatus.EXPIRED)
+                """)
+        boolean hasExpiredPass(@Param("memberId") Long memberId, @Param("today") LocalDate today);
+
+        @Query("""
+                SELECT m.id FROM Membership m
+                WHERE m.status = com.gymmanagement.enums.MembershipStatus.PENDING
+                  AND m.orderExpiresAt <= :now
+                  AND (:memberId IS NULL OR m.member.id = :memberId)
+                ORDER BY m.id
+                """)
+        List<Long> findOverdueOrderIds(@Param("now") LocalDateTime now, @Param("memberId") Long memberId);
+
+        @Query(SELECT_WITH_MEMBER_AND_PACKAGE + """
                         WHERE m.member.id = :memberId
                           AND m.status = com.gymmanagement.enums.MembershipStatus.ACTIVE
                           AND m.startDate IS NOT NULL
@@ -48,11 +67,7 @@ public interface MembershipRepository extends JpaRepository<Membership, Long> {
                         """)
         List<Membership> findActiveByMemberId(@Param("memberId") Long memberId, @Param("today") LocalDate today);
 
-        @Query("""
-                        SELECT m FROM Membership m
-                        JOIN FETCH m.member mb
-                        JOIN FETCH mb.user u
-                        JOIN FETCH m.gymPackage p
+        @Query(SELECT_WITH_MEMBER_AND_PACKAGE + """
                         WHERE m.member.id = :memberId
                           AND m.status = com.gymmanagement.enums.MembershipStatus.ACTIVE
                           AND m.endDate IS NOT NULL
@@ -62,32 +77,32 @@ public interface MembershipRepository extends JpaRepository<Membership, Long> {
         List<Membership> findUnexpiredActiveByMemberId(@Param("memberId") Long memberId,
                         @Param("today") LocalDate today);
 
-        @Query(value = """
-                        SELECT m FROM Membership m
-                        JOIN FETCH m.member mb
-                        JOIN FETCH mb.user u
-                        JOIN FETCH m.gymPackage p
+        String SEARCH_FILTERS = """
                         WHERE (:memberId IS NULL OR mb.id = :memberId)
+                          AND (:packageId IS NULL OR m.gymPackage.id = :packageId)
                           AND (:status IS NULL OR m.status = :status)
+                          AND (:cancellationRequested = false OR (m.cancellationRequestedAt IS NOT NULL
+                               AND m.status = com.gymmanagement.enums.MembershipStatus.ACTIVE))
                           AND (:keyword IS NULL
-                               OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                               OR LOWER(mb.memberCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                               OR LOWER(m.packageName) LIKE LOWER(CONCAT('%', :keyword, '%')))
-                        """, countQuery = """
+                               OR LOCATE(LOWER(:keyword), COLLATE(u.fullName AS Latin1_General_100_CI_AI)) > 0
+                               OR LOCATE(LOWER(:keyword), LOWER(mb.memberCode)) > 0
+                               OR LOCATE(LOWER(:keyword), COLLATE(m.packageName AS Latin1_General_100_CI_AI)) > 0)
+                        """;
+
+        @Query(value = SELECT_WITH_MEMBER_AND_PACKAGE + """
+                        LEFT JOIN FETCH m.createdBy
+                        """ + SEARCH_FILTERS,
+                countQuery = """
                         SELECT COUNT(m) FROM Membership m
                         JOIN m.member mb
                         JOIN mb.user u
-                        WHERE (:memberId IS NULL OR mb.id = :memberId)
-                          AND (:status IS NULL OR m.status = :status)
-                          AND (:keyword IS NULL
-                               OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                               OR LOWER(mb.memberCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                               OR LOWER(m.packageName) LIKE LOWER(CONCAT('%', :keyword, '%')))
-                        """)
+                        """ + SEARCH_FILTERS)
         Page<Membership> searchMemberships(
                         @Param("keyword") String keyword,
                         @Param("memberId") Long memberId,
+                        @Param("packageId") Long packageId,
                         @Param("status") MembershipStatus status,
+                        @Param("cancellationRequested") boolean cancellationRequested,
                         Pageable pageable);
 
         @Modifying

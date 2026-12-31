@@ -1,20 +1,48 @@
-import { Component, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
+  BookingDto,
   GenderType,
   MemberDto,
   MemberQrDto,
+  MembershipDto,
   MemberStatus,
-  PackageDto
+  PackageDto,
+  PageResponse
 } from '../../../core/models/api.models';
-import { finalize } from 'rxjs';
+import { finalize, forkJoin, of, Subscription } from 'rxjs';
+
+const DEFAULT_MEMBER_FORM: {
+  fullName: string;
+  email: string;
+  password: string;
+  phone: string;
+  gender: GenderType | '';
+  dateOfBirth: string;
+  address: string;
+  heightCm: number | null;
+  weightKg: number | null;
+  notes: string;
+} = {
+  fullName: '',
+  email: '',
+  password: '',
+  phone: '',
+  gender: '',
+  dateOfBirth: '',
+  address: '',
+  heightCm: null,
+  weightKg: null,
+  notes: ''
+};
 
 @Component({
   selector: 'app-member-management',
@@ -29,9 +57,13 @@ export class MemberManagementComponent implements OnInit {
   readonly i18n = inject(I18nService);
   private readonly toast = inject(ToastService);
   private readonly platformId = inject(PLATFORM_ID);
+  private readonly destroy = inject(DestroyRef);
 
   members = signal<MemberDto[]>([]);
   activePackages = signal<PackageDto[]>([]);
+  readonly loadingPackages = signal(false);
+  readonly packageLoadFailed = signal(false);
+  private packageRequest?: Subscription;
   loading = signal(true);
   error = signal<string | null>(null);
   submitting = signal(false);
@@ -50,34 +82,16 @@ export class MemberManagementComponent implements OnInit {
   assignModalOpen = signal(false);
   statusModalOpen = signal(false);
   selectedMember = signal<MemberDto | null>(null);
+  readonly detailMember = signal<MemberDto | null>(null);
+  readonly details = signal<{ passes: PageResponse<MembershipDto>; bookings: PageResponse<BookingDto> } | null>(null);
+  readonly detailError = signal<string | null>(null);
+  private detailRequest?: Subscription;
 
   qrModalOpen = signal(false);
   qrLoading = signal(false);
   activeMemberQr = signal<MemberQrDto | null>(null);
 
-  memberForm: {
-    fullName: string;
-    email: string;
-    password: string;
-    phone: string;
-    gender: GenderType | '';
-    dateOfBirth: string;
-    address: string;
-    heightCm: number | null;
-    weightKg: number | null;
-    notes: string;
-  } = {
-    fullName: '',
-    email: '',
-    password: '',
-    phone: '',
-    gender: '',
-    dateOfBirth: '',
-    address: '',
-    heightCm: null,
-    weightKg: null,
-    notes: ''
-  };
+  memberForm = { ...DEFAULT_MEMBER_FORM };
 
   assignPackageId: number | null = null;
   assignNotes = '';
@@ -85,17 +99,29 @@ export class MemberManagementComponent implements OnInit {
   nextStatus: MemberStatus = 'ACTIVE';
   lockUserAccount = false;
 
-  ngOnInit(): void {
-    this.loadMembers();
-    this.gymApi.getPackages({ status: 'ACTIVE', page: 0, size: 100 }).subscribe({
-      next: (res) => this.activePackages.set(res.content || [])
+  constructor() {
+    watchGymChanges(() => {
+      if (this.detailMember()) {
+        if (this.detailRequest && !this.detailRequest.closed) return false;
+        return this.loadDetails();
+      }
+      if (this.listRequest && !this.listRequest.closed) return false;
+      if (this.submitting() || this.formModalOpen() || this.assignModalOpen() || this.statusModalOpen() || this.qrModalOpen()) return false;
+      return this.loadMembers(true);
     });
   }
 
-  loadMembers(): void {
-    this.loading.set(true);
+  ngOnInit(): void {
+    this.loadMembers();
+  }
+
+  private listRequest?: Subscription;
+
+  loadMembers(quiet = false): void {
+    this.listRequest?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.listRequest = this.gymApi
       .getMembers({
         keyword: this.keyword.trim() || undefined,
         status: this.statusFilter || undefined,
@@ -103,7 +129,7 @@ export class MemberManagementComponent implements OnInit {
         page: this.page(),
         size: this.size
       })
-      .pipe(finalize(() => this.loading.set(false)))
+      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.loading.set(false)))
       .subscribe({
         next: (res) => {
           this.members.set(res.content || []);
@@ -124,20 +150,40 @@ export class MemberManagementComponent implements OnInit {
     this.loadMembers();
   }
 
+  openDetails(member: MemberDto): void {
+    if (!this.auth.isAdmin()) return;
+    this.details.set(null);
+    this.detailMember.set(member);
+    this.loadDetails();
+  }
+
+  loadDetails(section?: 'passes' | 'bookings', page = 0): void {
+    const memberId = this.detailMember()?.id;
+    if (!memberId || !this.auth.isAdmin()) return;
+    this.detailRequest?.unsubscribe();
+    const current = this.details();
+    this.detailError.set(null);
+    this.detailRequest = forkJoin({
+      passes: section === 'bookings' && current ? of(current.passes)
+        : this.gymApi.getMemberships({ memberId, page: section === 'passes' ? page : current?.passes.page ?? 0, size: 4 }),
+      bookings: section === 'passes' && current ? of(current.bookings)
+        : this.gymApi.getBookings({ memberId, page: section === 'bookings' ? page : current?.bookings.page ?? 0, size: 5 })
+    }).pipe(takeUntilDestroyed(this.destroy)).subscribe({
+      next: data => this.details.set(data),
+      error: err => this.detailError.set(err?.error?.message || this.i18n.t('member.detailsError'))
+    });
+  }
+
+  closeDetails(): void {
+    this.detailRequest?.unsubscribe();
+    this.detailMember.set(null);
+    this.details.set(null);
+    this.detailError.set(null);
+  }
+
   openCreateModal(): void {
     this.editingMember.set(null);
-    this.memberForm = {
-      fullName: '',
-      email: '',
-      password: '',
-      phone: '',
-      gender: '',
-      dateOfBirth: '',
-      address: '',
-      heightCm: null,
-      weightKg: null,
-      notes: ''
-    };
+    this.memberForm = { ...DEFAULT_MEMBER_FORM };
     this.formModalOpen.set(true);
   }
 
@@ -159,10 +205,28 @@ export class MemberManagementComponent implements OnInit {
   }
 
   openAssignModal(m: MemberDto): void {
+    if (m.eligible === false || m.hasActiveMembership) return;
     this.selectedMember.set(m);
-    this.assignPackageId = null;
     this.assignNotes = '';
     this.assignModalOpen.set(true);
+    this.loadPackages();
+  }
+
+  loadPackages(): void {
+    this.packageRequest?.unsubscribe();
+    this.activePackages.set([]);
+    this.assignPackageId = null;
+    this.loadingPackages.set(true);
+    this.packageLoadFailed.set(false);
+    this.packageRequest = collectPages(page => this.gymApi.getPackages({ status: 'ACTIVE', page, size: 100 }))
+      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.loadingPackages.set(false)))
+      .subscribe({
+        next: rows => this.activePackages.set(rows),
+        error: () => {
+          this.packageLoadFailed.set(true);
+          this.toast.error(this.i18n.t('member.errorFallback'));
+        }
+      });
   }
 
   openStatusModal(m: MemberDto): void {
@@ -174,12 +238,14 @@ export class MemberManagementComponent implements OnInit {
 
   closeModals(): void {
     if (this.submitting()) return;
+    this.packageRequest?.unsubscribe();
     this.formModalOpen.set(false);
     this.assignModalOpen.set(false);
     this.statusModalOpen.set(false);
   }
 
-  saveMember(): void {
+  saveMember(choosePackage = false): void {
+    if (this.submitting()) return;
     if (!this.memberForm.fullName.trim() || !this.memberForm.email.trim()) {
       this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.nameAndEmailRequired'));
       return;
@@ -192,58 +258,46 @@ export class MemberManagementComponent implements OnInit {
     }
 
     this.submitting.set(true);
-    if (editing) {
-      this.gymApi
-        .updateMember(editing.id, {
-          fullName: this.memberForm.fullName.trim(),
-          phone: this.memberForm.phone.trim() || null,
-          gender: (this.memberForm.gender || null) as GenderType | null,
-          dateOfBirth: this.memberForm.dateOfBirth || null,
-          address: this.memberForm.address.trim() || null,
-          heightCm: this.memberForm.heightCm || null,
-          weightKg: this.memberForm.weightKg || null,
-          notes: this.memberForm.notes.trim() || null
-        })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: () => {
-            this.formModalOpen.set(false);
-            this.toast.success(this.i18n.t('member.toastUpdated'));
-            this.loadMembers();
-          },
-          error: (err) => this.toast.error(this.i18n.t('member.toastUpdateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
-        });
-    } else {
-      this.gymApi
-        .createMember({
-          fullName: this.memberForm.fullName.trim(),
+    const request = editing
+      ? this.gymApi.updateMember(editing.id, this.memberDetails(null))
+      : this.gymApi.createMember({
+          ...this.memberDetails(undefined),
           email: this.memberForm.email.trim(),
-          password: this.memberForm.password.trim() || undefined,
-          phone: this.memberForm.phone.trim() || undefined,
-          gender: (this.memberForm.gender || undefined) as GenderType | undefined,
-          dateOfBirth: this.memberForm.dateOfBirth || undefined,
-          address: this.memberForm.address.trim() || undefined,
-          heightCm: this.memberForm.heightCm || undefined,
-          weightKg: this.memberForm.weightKg || undefined,
-          notes: this.memberForm.notes.trim() || undefined
-        })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: (created) => {
-            this.formModalOpen.set(false);
-            this.toast.success(this.i18n.t('member.toastCreated'));
-            this.loadMembers();
-            if (created?.id) {
-              this.openQrModal(created);
-            }
-          },
-          error: (err) => this.toast.error(this.i18n.t('member.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
+          password: this.memberForm.password.trim()
         });
-    }
+
+    request.pipe(finalize(() => this.submitting.set(false))).subscribe({
+      next: member => {
+        this.formModalOpen.set(false);
+        this.toast.success(this.i18n.t(editing ? 'member.toastUpdated' : 'member.toastCreated'));
+        this.loadMembers();
+        if (!editing && choosePackage && member?.id) this.openAssignModal(member);
+      },
+      error: err => this.toast.error(
+        this.i18n.t(editing ? 'member.toastUpdateError' : 'member.toastCreateError'),
+        err?.error?.message || this.i18n.t('notification.checkDataRetry')
+      )
+    });
+  }
+
+  // Omit blank fields on creation and send null to clear them on update.
+  private memberDetails<TEmpty>(empty: TEmpty) {
+    const form = this.memberForm;
+    return {
+      fullName: form.fullName.trim(),
+      phone: form.phone.trim() || empty,
+      gender: form.gender || empty,
+      dateOfBirth: form.dateOfBirth || empty,
+      address: form.address.trim() || empty,
+      heightCm: form.heightCm || empty,
+      weightKg: form.weightKg || empty,
+      notes: form.notes.trim() || empty
+    };
   }
 
   submitAssignPackage(): void {
     const member = this.selectedMember();
+    if (this.submitting() || member?.eligible === false || member?.hasActiveMembership) return;
     if (!member || !this.assignPackageId) {
       this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.selectPackageRequired'));
       return;
@@ -260,7 +314,7 @@ export class MemberManagementComponent implements OnInit {
       .subscribe({
         next: () => {
           this.assignModalOpen.set(false);
-          this.toast.success(this.i18n.t('member.toastAssignedTitle'), this.i18n.t('member.toastAssignedMsg'));
+          this.toast.success(this.i18n.t('membership.toastCreatedTitle'), this.i18n.t('membership.toastCreatedMsg'));
           this.loadMembers();
         },
         error: (err) => this.toast.error(this.i18n.t('member.toastAssignError'), err?.error?.message || this.i18n.t('notification.actionFailed'))

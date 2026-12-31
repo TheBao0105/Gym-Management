@@ -76,7 +76,8 @@
           </tr>
         </thead>
         <tbody>
-          <tr *ngFor="let r of rooms()">
+          @for (r of rooms(); track r.id) {
+          <tr>
             <td class="mono">{{ r.code }}</td>
             <td>
               <div class="gp-cell-title">{{ r.name }}</div>
@@ -110,6 +111,7 @@
               </div>
             </td>
           </tr>
+          }
         </tbody>
       </table>
     </div>
@@ -159,6 +161,7 @@
           <div class="gp-field">
             <label class="gp-label">{{ 'room.maxCapacityLabel' | t }}</label>
             <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.capacity" name="capacity" min="1" required />
+            <small class="gp-cell-sub" *ngIf="editingRoom()">{{ 'room.capacityHint' | t }}</small>
           </div>
 
           <div class="gp-field">

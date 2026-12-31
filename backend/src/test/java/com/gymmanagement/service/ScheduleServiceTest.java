@@ -21,11 +21,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.mockito.Spy;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +35,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -49,6 +52,9 @@ class ScheduleServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock private ActivityService activity;
+    @Mock private TrainerHoursService hours;
+    @Spy private Clock clock = Clock.system(MembershipService.DEFAULT_APP_ZONE);
     @InjectMocks
     private ScheduleService scheduleService;
 
@@ -91,12 +97,23 @@ class ScheduleServiceTest {
     }
 
     @Test
+    void onlySameDayLessonsFromSixToTwentyTwoAreAllowed() {
+        var start = LocalDateTime.now().plusDays(1).withHour(6).withMinute(0).withSecond(0).withNano(0);
+        var end = start.withHour(22);
+        assertThat(Schedule.withinHours(start, start.plusHours(1))).isTrue();
+        assertThat(Schedule.withinHours(end.minusHours(1), end)).isTrue();
+        assertThat(Schedule.withinHours(start.minusSeconds(1), start.plusHours(1))).isFalse();
+        assertThat(Schedule.withinHours(end.minusHours(1), end.plusSeconds(1))).isFalse();
+        assertThat(Schedule.withinHours(end.minusHours(1), start.plusDays(1))).isFalse();
+    }
+
+    @Test
     void createScheduleSuccess() {
         LocalDateTime start = LocalDateTime.now().plusDays(1).withHour(18).withMinute(0);
         LocalDateTime end = start.plusHours(1);
 
-        when(roomRepository.findByIdAndDeletedFalse(10L)).thenReturn(Optional.of(room));
-        when(trainerRepository.findByIdAndDeletedFalse(20L)).thenReturn(Optional.of(trainer));
+        when(roomRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(room));
+        when(trainerRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(trainer));
         when(scheduleRepository.existsOverlappingRoomSchedule(10L, start, end, null)).thenReturn(false);
         when(scheduleRepository.existsOverlappingTrainerSchedule(20L, start, end, null)).thenReturn(false);
         when(userRepository.findById(1L)).thenReturn(Optional.of(adminUser));
@@ -127,9 +144,9 @@ class ScheduleServiceTest {
 
     @Test
     void createScheduleRejectsCapacityExceedingRoomCapacity() {
-        LocalDateTime start = LocalDateTime.now().plusDays(1);
+        LocalDateTime start = LocalDateTime.now().plusDays(1).withHour(10);
         LocalDateTime end = start.plusHours(1);
-        when(roomRepository.findByIdAndDeletedFalse(10L)).thenReturn(Optional.of(room));
+        when(roomRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(room));
 
         assertThatThrownBy(() -> scheduleService.createSchedule(new ScheduleRequest(
                 "Too Big", "YOGA", null, null, 10L, 20L, start, end, 30
@@ -138,10 +155,10 @@ class ScheduleServiceTest {
 
     @Test
     void createScheduleRejectsOverlappingRoom() {
-        LocalDateTime start = LocalDateTime.now().plusDays(1);
+        LocalDateTime start = LocalDateTime.now().plusDays(1).withHour(10);
         LocalDateTime end = start.plusHours(1);
-        when(roomRepository.findByIdAndDeletedFalse(10L)).thenReturn(Optional.of(room));
-        when(trainerRepository.findByIdAndDeletedFalse(20L)).thenReturn(Optional.of(trainer));
+        when(roomRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(room));
+        when(trainerRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(trainer));
         when(scheduleRepository.existsOverlappingRoomSchedule(10L, start, end, null)).thenReturn(true);
 
         assertThatThrownBy(() -> scheduleService.createSchedule(new ScheduleRequest(
@@ -151,10 +168,10 @@ class ScheduleServiceTest {
 
     @Test
     void createScheduleRejectsOverlappingTrainer() {
-        LocalDateTime start = LocalDateTime.now().plusDays(1);
+        LocalDateTime start = LocalDateTime.now().plusDays(1).withHour(10);
         LocalDateTime end = start.plusHours(1);
-        when(roomRepository.findByIdAndDeletedFalse(10L)).thenReturn(Optional.of(room));
-        when(trainerRepository.findByIdAndDeletedFalse(20L)).thenReturn(Optional.of(trainer));
+        when(roomRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(room));
+        when(trainerRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(trainer));
         when(scheduleRepository.existsOverlappingRoomSchedule(10L, start, end, null)).thenReturn(false);
         when(scheduleRepository.existsOverlappingTrainerSchedule(20L, start, end, null)).thenReturn(true);
 
@@ -165,17 +182,18 @@ class ScheduleServiceTest {
 
     @Test
     void updateScheduleRejectsCapacityBelowBookedCount() {
-        LocalDateTime start = LocalDateTime.now().plusDays(1);
+        LocalDateTime start = LocalDateTime.now().plusDays(1).withHour(10);
         LocalDateTime end = start.plusHours(1);
         Schedule existing = new Schedule();
         existing.setId(5L);
+        existing.setStartTime(LocalDateTime.now().plusDays(1));
         existing.setRoom(room);
         existing.setTrainer(trainer);
         existing.setBookedCount(10);
         existing.setStatus(ScheduleStatus.SCHEDULED);
 
-        when(scheduleRepository.findByIdWithDetails(5L)).thenReturn(Optional.of(existing));
-        when(roomRepository.findByIdAndDeletedFalse(10L)).thenReturn(Optional.of(room));
+        when(scheduleRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(existing));
+        when(roomRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(room));
 
         assertThatThrownBy(() -> scheduleService.updateSchedule(5L, new ScheduleRequest(
                 "Shrink", "YOGA", null, null, 10L, 20L, start, end, 5
@@ -183,21 +201,34 @@ class ScheduleServiceTest {
     }
 
     @Test
+    void workingHoursConstrainConfiguredDayAndLeaveOverridesShift() {
+        var start = LocalDateTime.now().plusDays(1).withHour(9);
+        var shift = new TrainerHoursService.Window(1L, start.getDayOfWeek().getValue(), start, start.plusHours(4));
+        var leave = new TrainerHoursService.Window(2L, null, start.plusHours(2), start.plusHours(3));
+        var windows = List.of(shift, leave);
+        assertThat(TrainerHoursService.unavailable(windows,start,start.plusHours(2))).isFalse();
+        assertThat(TrainerHoursService.unavailable(windows,start,start.plusHours(3))).isTrue();
+        assertThat(TrainerHoursService.unavailable(windows,start.minusHours(1),start)).isTrue();
+    }
+
+    @Test
     void cancelScheduleSuccess() {
         Schedule existing = new Schedule();
         existing.setId(5L);
+        existing.setStartTime(LocalDateTime.now().plusDays(1));
         existing.setRoom(room);
         existing.setTrainer(trainer);
         existing.setCapacity(20);
         existing.setBookedCount(0);
         existing.setStatus(ScheduleStatus.SCHEDULED);
 
-        when(scheduleRepository.findByIdWithDetails(5L)).thenReturn(Optional.of(existing));
+        when(scheduleRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(existing));
         when(bookingRepository.findByScheduleIdAndStatus(5L, BookingStatus.BOOKED)).thenReturn(List.of());
         when(scheduleRepository.save(any(Schedule.class))).thenAnswer(inv -> inv.getArgument(0));
 
         ScheduleResponse res = scheduleService.cancelSchedule(5L, new CancelRequest("HLV bận"));
         assertThat(res.status()).isEqualTo(ScheduleStatus.CANCELLED);
         assertThat(res.cancelReason()).isEqualTo("HLV bận");
+        verify(bookingRepository).findByScheduleIdAndStatus(5L, BookingStatus.BOOKED);
     }
 }

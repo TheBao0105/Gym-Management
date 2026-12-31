@@ -6,6 +6,7 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.Formula;
 
 import java.time.LocalDateTime;
 
@@ -79,6 +80,30 @@ public class Payment {
     @Column(name = "received_amount")
     private Long receivedAmount;
 
+    @Column(name = "review_refund", nullable = false)
+    private boolean reviewRefund;
+
+    @Formula("(select count(*) from payment_webhook_logs wl where wl.payment_id = id and wl.authenticated = 1 and wl.result = 'REVIEW_REQUIRED')")
+    private int reviewLogCount;
+
+    // Preserve the original amounts and evidence on historical receipts.
+    @Column(name = "adjustment_amount", insertable = false, updatable = false)
+    private Long adjustmentAmount;
+    @Column(name = "adjustment_note", insertable = false, updatable = false)
+    private String adjustmentNote;
+    @Column(name = "adjusted_at", insertable = false, updatable = false)
+    private LocalDateTime adjustedAt;
+    @Column(name = "adjusted_by", insertable = false, updatable = false)
+    private Long adjustedBy;
+
+    public boolean needsReview() {
+        return status == PaymentStatus.REVIEW_REQUIRED || status == PaymentStatus.REFUND_PENDING
+                || reviewLogCount > 0;
+    }
+
+    @Column(name = "simulated_refund", nullable = false)
+    private boolean simulatedRefund;
+
     @Column(name = "refund_amount")
     private Long refundAmount;
 
@@ -87,6 +112,36 @@ public class Payment {
 
     @Column(name = "refund_reason", length = 500)
     private String refundReason;
+
+    @Column(name = "refund_request_id", length = 36)
+    private String refundRequestId;
+
+    @Column(name = "refund_cancel_membership")
+    private Boolean refundCancelMembership;
+
+    @Column(name = "refund_reference", length = 100)
+    private String refundReference;
+
+    @Column(name = "refund_confirmed_by")
+    private Long refundConfirmedBy;
+
+    @Column(name = "refund_bank_bin", length = 6)
+    private String refundBankBin;
+
+    @Column(name = "refund_account_no", length = 19)
+    private String refundAccountNo;
+
+    @Column(name = "refund_transfer_code", length = 20)
+    private String refundTransferCode;
+
+    @Column(name = "refund_requested_at")
+    private LocalDateTime refundRequestedAt;
+
+    @Column(name = "refund_requested_by")
+    private Long refundRequestedBy;
+
+    @Column(name = "refund_transaction_id", length = 100)
+    private String refundTransactionId;
 
     @Column(name = "failure_reason", length = 500)
     private String failureReason;

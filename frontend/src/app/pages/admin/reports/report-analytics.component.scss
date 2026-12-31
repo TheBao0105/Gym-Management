@@ -79,3 +79,9 @@
 @media (max-width: 900px) {
   .gp-two-col { grid-template-columns: 1fr; }
 }
+
+.ops { margin-top:20px; }
+.metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:12px; }
+.metrics article { padding:16px; display:grid; gap:8px; background:#f1f7ff; border-radius:12px; overflow-wrap:anywhere; }
+.metrics strong { font-size:1.15rem; color:#164a81; }
+.ops p { color:#58708b; margin:12px 0; }

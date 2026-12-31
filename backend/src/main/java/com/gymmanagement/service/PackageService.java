@@ -6,6 +6,10 @@ import com.gymmanagement.dto.request.UpdatePackageStatusRequest;
 import com.gymmanagement.dto.response.PackageResponse;
 import com.gymmanagement.dto.response.PageResponse;
 import com.gymmanagement.entity.GymPackage;
+import com.gymmanagement.repository.RoomRepository;
+import com.gymmanagement.repository.TrainerRepository;
+import com.gymmanagement.enums.RoomStatus;
+import com.gymmanagement.enums.TrainerStatus;
 import com.gymmanagement.enums.PackageCategory;
 import com.gymmanagement.enums.PackageStatus;
 import com.gymmanagement.enums.Role;
@@ -26,9 +30,10 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
+
+import static com.gymmanagement.service.TextNormalizer.joinLines;
+import static com.gymmanagement.service.TextNormalizer.trimOrNull;
 
 @Service
 @RequiredArgsConstructor
@@ -38,6 +43,15 @@ public class PackageService {
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("id", "name", "price", "durationDays", "durationMonths", "status", "createdAt");
 
     private final PackageRepository packageRepository;
+    private final RoomRepository roomRepository;
+    private final TrainerRepository trainerRepository;
+
+    @Transactional(readOnly = true)
+    public PageResponse<PackageResponse.Offer> getPublicPackages(int page) {
+        Pageable pageable = PageRequest.of(Math.max(page, 0), 100, Sort.by("durationDays", "price", "id"));
+        return PageResponse.from(packageRepository.searchPackages(null, PackageStatus.ACTIVE, null, pageable)
+                .map(PackageResponse.Offer::from));
+    }
 
     @Transactional(readOnly = true)
     public PageResponse<PackageResponse> getPackages(
@@ -57,19 +71,25 @@ public class PackageService {
         Sort.Direction direction = "asc".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
         Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100), Sort.by(direction, sortField));
 
-        String normalizedKeyword = StringUtils.hasText(keyword) ? keyword.trim() : null;
+        String normalizedKeyword = TextNormalizer.searchTerm(keyword);
+        var rooms = roomRepository.findByStatusAndDeletedFalseOrderByNameAsc(RoomStatus.ACTIVE);
+        var coaches = trainerRepository.findByStatusAndDeletedFalseOrderByFullNameAsc(TrainerStatus.ACTIVE);
         Page<PackageResponse> result = packageRepository.searchPackages(normalizedKeyword, effectiveStatus, category, pageable)
-                .map(PackageResponse::from);
+                .map(pkg -> PackageResponse.from(pkg, rooms, coaches));
         return PageResponse.from(result);
     }
 
     @Transactional(readOnly = true)
     public PackageResponse getPackageById(Long id) {
         GymPackage pkg = findPackageOrThrow(id);
-        if (SecurityUtils.getCurrentUserRole() == Role.MEMBER && pkg.getStatus() != PackageStatus.ACTIVE) {
+        if (SecurityUtils.getCurrentUserRole() == Role.MEMBER
+                && (pkg.getStatus() != PackageStatus.ACTIVE || pkg.getCategory() == null
+                    || !PackageCategory.CATALOG.contains(pkg.getCategory()))) {
             throw new ResourceNotFoundException("Gói tập không tồn tại hoặc đã ngừng kinh doanh");
         }
-        return PackageResponse.from(pkg);
+        return PackageResponse.from(pkg,
+                roomRepository.findByStatusAndDeletedFalseOrderByNameAsc(RoomStatus.ACTIVE),
+                trainerRepository.findByStatusAndDeletedFalseOrderByFullNameAsc(TrainerStatus.ACTIVE));
     }
 
     @Transactional
@@ -87,24 +107,25 @@ public class PackageService {
         pkg.setCode(code);
         pkg.setName(normalizedName);
         pkg.setDescription(trimOrNull(request.description()));
-        pkg.setBenefits(joinBenefits(request.benefits()));
+        pkg.setBenefits(joinLines(request.benefits()));
         pkg.setPrice(request.price());
         pkg.setOriginalPrice(request.originalPrice());
         pkg.setDurationDays(duration.days());
         pkg.setDurationMonths(duration.months());
-        pkg.setCategory(request.category());
+        pkg.setCategory(request.category() != null ? request.category() : PackageCategory.SELF);
         pkg.setPtSessionsIncluded(request.ptSessionsIncluded() != null ? request.ptSessionsIncluded() : 0);
-        pkg.setAllowSauna(Boolean.TRUE.equals(request.allowSauna()));
-        pkg.setAllowGuests(Boolean.TRUE.equals(request.allowGuests()));
         pkg.setPopular(Boolean.TRUE.equals(request.popular()));
-        pkg.setStatus(PackageStatus.ACTIVE);
 
+        applyAccessPolicy(pkg);
         return PackageResponse.from(packageRepository.save(pkg));
     }
 
     @Transactional
     public PackageResponse updatePackage(Long id, UpdatePackageRequest request) {
         GymPackage pkg = findPackageOrThrow(id);
+        if (pkg.getCategory() == null || !PackageCategory.CATALOG.contains(pkg.getCategory())) {
+            throw new ConflictException("Không thể đổi quyền lợi gói cũ sang danh mục mới");
+        }
         String normalizedName = request.name().trim();
 
         if (packageRepository.existsByNameIgnoreCaseAndDeletedFalseAndIdNot(normalizedName, id)) {
@@ -116,25 +137,20 @@ public class PackageService {
 
         pkg.setName(normalizedName);
         pkg.setDescription(trimOrNull(request.description()));
-        pkg.setBenefits(joinBenefits(request.benefits()));
+        pkg.setBenefits(joinLines(request.benefits()));
         pkg.setPrice(request.price());
         pkg.setOriginalPrice(request.originalPrice());
         pkg.setDurationDays(duration.days());
         pkg.setDurationMonths(duration.months());
-        pkg.setCategory(request.category());
+        if (request.category() != null) pkg.setCategory(request.category());
         if (request.ptSessionsIncluded() != null) {
             pkg.setPtSessionsIncluded(request.ptSessionsIncluded());
-        }
-        if (request.allowSauna() != null) {
-            pkg.setAllowSauna(request.allowSauna());
-        }
-        if (request.allowGuests() != null) {
-            pkg.setAllowGuests(request.allowGuests());
         }
         if (request.popular() != null) {
             pkg.setPopular(request.popular());
         }
 
+        applyAccessPolicy(pkg);
         return PackageResponse.from(packageRepository.save(pkg));
     }
 
@@ -207,19 +223,19 @@ public class PackageService {
         return "PKG-" + (System.currentTimeMillis() % 1_000_000);
     }
 
-    private static String joinBenefits(List<String> benefits) {
-        if (benefits == null || benefits.isEmpty()) {
-            return null;
+    private void applyAccessPolicy(GymPackage pkg) {
+        var category = pkg.getCategory();
+        if (!PackageCategory.CATALOG.contains(category)) {
+            throw new BadRequestException("Hạng gói tập không còn mở bán");
         }
-        String joined = benefits.stream()
-                .filter(StringUtils::hasText)
-                .map(String::trim)
-                .collect(Collectors.joining("\n"));
-        return joined.isEmpty() ? null : joined;
-    }
-
-    private static String trimOrNull(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
+        boolean includesPt = category == PackageCategory.PREMIUM || category == PackageCategory.PT_ONLY;
+        if (includesPt && pkg.getPtSessionsIncluded() <= 0) {
+            throw new BadRequestException("Gói VIP và PT 1-1 cần có ít nhất một buổi PT");
+        }
+        if (!includesPt && pkg.getPtSessionsIncluded() != 0) {
+            throw new BadRequestException("Chỉ gói VIP và PT 1-1 được kèm lượt PT");
+        }
+        pkg.setAllowSauna(false);
     }
 
     private record DurationPair(int days, int months) {

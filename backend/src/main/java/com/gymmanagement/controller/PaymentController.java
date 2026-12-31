@@ -1,9 +1,10 @@
 package com.gymmanagement.controller;
 
+import com.gymmanagement.config.SepayProperties;
+import com.gymmanagement.config.SepayReconciliationProperties;
 import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateDirectPaymentRequest;
 import com.gymmanagement.dto.request.CreateQrPaymentRequest;
-import com.gymmanagement.dto.request.RefundPaymentRequest;
 import com.gymmanagement.dto.response.ApiResponse;
 import com.gymmanagement.dto.response.PageResponse;
 import com.gymmanagement.dto.response.PaymentResponse;
@@ -26,6 +27,16 @@ import org.springframework.web.bind.annotation.*;
 public class PaymentController {
 
     private final PaymentService paymentService;
+    private final SepayProperties sepay;
+    private final SepayReconciliationProperties reconciliation;
+
+    public record SepayStatus(boolean enabled, SepayProperties.Mode mode, boolean reconciliationEnabled) {}
+
+    @GetMapping("/sepay")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE', 'MEMBER')")
+    public ApiResponse<SepayStatus> sepayStatus() {
+        return ApiResponse.ok(new SepayStatus(sepay.enabled(), sepay.mode(), reconciliation.enabled()));
+    }
 
     @PostMapping("/create-qr")
     @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE', 'MEMBER')")
@@ -33,7 +44,7 @@ public class PaymentController {
     public ResponseEntity<ApiResponse<PaymentResponse>> createQrPayment(
             @Valid @RequestBody CreateQrPaymentRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok("Tạo mã thanh toán MB Bank QR thành công",
+                .body(ApiResponse.ok("Tạo mã thanh toán SePay thành công",
                         paymentService.createQrPayment(request)));
     }
 
@@ -71,6 +82,12 @@ public class PaymentController {
                         sortDir)));
     }
 
+    @PostMapping("/{id}/reconcile")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<PaymentResponse> reconcile(@PathVariable Long id) {
+        return ApiResponse.ok(paymentService.reconcile(id));
+    }
+
     @PostMapping("/{id}/cancel")
     @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE', 'MEMBER')")
     @Operation(summary = "Hủy giao dịch thanh toán đang PENDING")
@@ -78,15 +95,5 @@ public class PaymentController {
             @PathVariable Long id,
             @Valid @RequestBody(required = false) CancelRequest request) {
         return ResponseEntity.ok(ApiResponse.ok("Hủy giao dịch thành công", paymentService.cancelPayment(id, request)));
-    }
-
-    @PostMapping("/{id}/refund")
-    @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Hoàn tiền giao dịch (ADMIN)")
-    public ResponseEntity<ApiResponse<PaymentResponse>> refundPayment(
-            @PathVariable Long id,
-            @Valid @RequestBody RefundPaymentRequest request) {
-        return ResponseEntity
-                .ok(ApiResponse.ok("Hoàn tiền giao dịch thành công", paymentService.refundPayment(id, request)));
     }
 }

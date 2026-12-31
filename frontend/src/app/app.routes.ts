@@ -5,6 +5,16 @@ import { guestGuard } from './core/guards/guest.guard';
 import { MainLayoutComponent } from './shared/components/layout/main-layout.component';
 
 export const routes: Routes = [
+  {
+    path: '',
+    pathMatch: 'full',
+    loadComponent: () => import('./pages/public/catalog.component').then(m => m.CatalogComponent)
+  },
+  {
+    path: 'packages',
+    loadComponent: () => import('./pages/public/catalog.component').then(m => m.CatalogComponent)
+  },
+
   // Public Auth Routes
   {
     path: 'login',
@@ -23,13 +33,19 @@ export const routes: Routes = [
     component: MainLayoutComponent,
     canActivate: [authGuard],
     children: [
-      {
-        path: '',
-        pathMatch: 'full',
-        redirectTo: 'admin/dashboard'
-      },
-
       // Admin & Employee Operations
+      {
+        path: 'admin/pt',
+        loadComponent: () => import('./pages/trainer/trainer-portal.component').then(m => m.TrainerPortalComponent),
+        canActivate: [roleGuard],
+        data: { roles: ['ADMIN'] }
+      },
+      {
+        path: 'trainer/dashboard',
+        loadComponent: () => import('./pages/trainer/trainer-portal.component').then(m => m.TrainerPortalComponent),
+        canActivate: [roleGuard],
+        data: { roles: ['TRAINER'] }
+      },
       {
         path: 'admin/dashboard',
         loadComponent: () => import('./pages/admin/dashboard/admin-dashboard.component').then(m => m.AdminDashboardComponent),
@@ -91,6 +107,13 @@ export const routes: Routes = [
         data: { roles: ['ADMIN', 'EMPLOYEE'] }
       },
 
+      {
+        path: 'admin/profile',
+        loadComponent: () => import('./pages/admin/accounts/account-management.component').then(m => m.AccountManagementComponent),
+        canActivate: [roleGuard],
+        data: { roles: ['EMPLOYEE'] }
+      },
+
       // Admin Only
       {
         path: 'admin/accounts',
@@ -116,25 +139,25 @@ export const routes: Routes = [
         path: 'portal/dashboard',
         loadComponent: () => import('./pages/member/portal-dashboard/member-portal-dashboard.component').then(m => m.MemberPortalDashboardComponent),
         canActivate: [roleGuard],
-        data: { roles: ['MEMBER', 'ADMIN'] }
+        data: { roles: ['MEMBER'] }
       },
       {
         path: 'portal/my-qr',
         loadComponent: () => import('./pages/member/my-qr/member-my-qr.component').then(m => m.MemberMyQrComponent),
         canActivate: [roleGuard],
-        data: { roles: ['MEMBER', 'ADMIN'] }
+        data: { roles: ['MEMBER'] }
       },
       {
         path: 'portal/booking',
         loadComponent: () => import('./pages/member/booking/member-booking.component').then(m => m.MemberBookingComponent),
         canActivate: [roleGuard],
-        data: { roles: ['MEMBER', 'ADMIN'] }
+        data: { roles: ['MEMBER'] }
       },
       {
         path: 'portal/history',
         loadComponent: () => import('./pages/member/history/member-history.component').then(m => m.MemberHistoryComponent),
         canActivate: [roleGuard],
-        data: { roles: ['MEMBER', 'ADMIN'] }
+        data: { roles: ['MEMBER'] }
       },
       {
         path: 'portal/workout-history',
@@ -146,13 +169,13 @@ export const routes: Routes = [
         path: 'portal/payment',
         loadComponent: () => import('./pages/member/payment/member-payment.component').then(m => m.MemberPaymentComponent),
         canActivate: [roleGuard],
-        data: { roles: ['MEMBER', 'ADMIN'] }
+        data: { roles: ['MEMBER'] }
       },
       {
         path: 'portal/profile',
         loadComponent: () => import('./pages/member/profile/member-profile.component').then(m => m.MemberProfileComponent),
         canActivate: [roleGuard],
-        data: { roles: ['MEMBER', 'ADMIN'] }
+        data: { roles: ['MEMBER'] }
       },
 
       // Common AI Assistant

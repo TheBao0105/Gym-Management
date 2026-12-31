@@ -1,4 +1,10 @@
 <div class="gp-page">
+  @if (!choosing() && tier && !selected) {
+    <div class="gp-alert gp-alert-info">
+      <span>{{ 'access.preview' | t }} <strong>{{ ('package.tier.' + tier) | t }}</strong> · {{ ('access.description' + tier) | t }}</span>
+      <button type="button" class="btn btn-secondary btn-sm" (click)="navigateSchedule('all')">{{ 'access.clear' | t }}</button>
+    </div>
+  }
   <div class="gp-page-header">
     <div>
       <h1 class="gp-page-title">{{ 'schedule.title' | t }}</h1>
@@ -7,6 +13,59 @@
     <button type="button" class="btn btn-primary" (click)="openCreateModal()">
       {{ 'schedule.addBtn' | t }}
     </button>
+  </div>
+
+  <div class="package-nav">
+    @if (choosing()) {
+      <strong>{{ 'schedule.choosePackage' | t }}</strong>
+      <button class="btn btn-secondary" (click)="navigateSchedule('all')">{{ 'schedule.allSchedules' | t }}</button>
+    } @else {
+      <button class="btn btn-secondary" (click)="navigateSchedule()">‹ {{ 'schedule.choosePackage' | t }}</button>
+      @if (selected; as pkg) {
+        <button type="button" class="btn btn-secondary" (click)="openRoster(pkg)">{{ 'schedule.packageMembers' | t }}</button>
+      }
+      <strong>{{ selected?.name || (tier ? (('package.tier.' + tier) | t) : ('schedule.allSchedules' | t)) }}</strong>
+    }
+  </div>
+  @if (choosing()) {
+    @if (loading()) {
+      <div class="gp-state-box">{{ 'schedule.loading' | t }}</div>
+    } @else if (error()) {
+      <div class="gp-alert">{{ error() }} <button class="btn btn-secondary" (click)="loadPackages()">{{ 'common.retry' | t }}</button></div>
+    } @else {
+      <div class="package-grid">
+        @for (p of packages(); track p.id) {
+          <article class="gp-card package-card">
+            <button class="package-choice" (click)="navigateSchedule(p.id)"
+              [disabled]="!p.groupClasses && !p.ptSessionsIncluded">
+              <small>{{ ('package.tier.' + p.category) | t }}</small>
+              <strong>{{ p.name }}</strong>
+              <span>
+                @if (p.groupClasses) { {{ 'schedule.group' | t }} }
+                @if (p.ptSessionsIncluded) { {{ p.groupClasses ? ' · ' : '' }}{{ p.ptSessionsIncluded }} {{ 'schedule.pt' | t }} }
+                @if (!p.groupClasses && !p.ptSessionsIncluded) { {{ 'schedule.noBooking' | t }} }
+              </span>
+              @if (p.groupClasses || p.ptSessionsIncluded) { <b aria-hidden="true">›</b> }
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm package-members" (click)="openRoster(p)">
+              {{ 'schedule.packageMembers' | t }}
+            </button>
+          </article>
+        } @empty { <p>{{ 'schedule.noPackages' | t }}</p> }
+      </div>
+    }
+  } @else {
+  <div class="calendar-nav">
+    <div class="gp-tabs">
+      @for (v of views; track v) {
+        <button type="button" class="gp-tab" [class.active]="view() === v" (click)="view.set(v); search()">{{ ('schedule.' + v) | t }}</button>
+      }
+    </div>
+    @if (view() !== 'list') {
+      <button type="button" class="btn btn-secondary" (click)="move(-1)">‹</button>
+      <input class="gp-input" type="date" [ngModel]="cursor()" (ngModelChange)="cursor.set($event || today); search()" [attr.aria-label]="'schedule.date' | t">
+      <button type="button" class="btn btn-secondary" (click)="move(1)">›</button>
+    }
   </div>
 
   <!-- Filter -->
@@ -29,13 +88,26 @@
         <option [ngValue]="null">{{ 'schedule.allTrainers' | t }}</option>
         <option *ngFor="let t of trainers()" [ngValue]="t.id">{{ t.fullName }}</option>
       </select>
-      <select class="gp-select" style="width: 165px;" [(ngModel)]="statusFilter" (change)="search()">
+      <select class="gp-select" style="width: 165px;" [(ngModel)]="statusFilter" [disabled]="availableOnly" (change)="search()">
         <option value="">{{ 'common.allStatuses' | t }}</option>
         <option value="SCHEDULED">{{ 'schedule.statusScheduled' | t }}</option>
         <option value="COMPLETED">{{ 'schedule.statusCompleted' | t }}</option>
         <option value="CANCELLED">{{ 'schedule.statusCancelled' | t }}</option>
       </select>
       <button type="button" class="btn btn-secondary" (click)="search()">{{ 'common.filter' | t }}</button>
+    </div>
+    <div class="slot-filters">
+      <div class="gp-tabs" role="group" [attr.aria-label]="'schedule.title' | t">
+        @for (type of types; track type) {
+          <button type="button" class="gp-tab" [class.active]="typeFilter === type"
+            [attr.aria-pressed]="typeFilter === type" (click)="typeFilter = type; search()">
+            @if (type !== 'all') { <span class="type-dot" [class.pt]="type === 'pt'"></span> }
+            {{ (type === 'all' ? 'common.all' : 'schedule.' + type) | t }}
+          </button>
+        }
+      </div>
+      <label><input type="checkbox" [ngModel]="availableOnly" (ngModelChange)="availableOnly = $event; statusFilter = ''; search()">
+        {{ 'schedule.availableOnly' | t }}</label>
     </div>
   </div>
 
@@ -52,14 +124,34 @@
     <button type="button" class="btn btn-primary" (click)="loadSchedules()">{{ 'common.retry' | t }}</button>
   </div>
 
+  @if (view() !== 'list' && !loading() && !error()) {
+    <section class="calendar" [class.single]="view() === 'day'">
+      @for (cell of calendar(); track cell.day; let first = $first) {
+        <article class="gp-card" [class.current]="cell.day === today" [style.gridColumnStart]="first && view() === 'month' ? cell.column : null">
+          <strong>{{ cell.day | date:'dd/MM' }} · {{ i18n.shortWeekday(cell.column % 7) }}</strong>
+          @for (s of cell.items; track s.id) {
+            <button class="slot" [class.pt]="s.personalTraining" [class.cancelled]="s.status === 'CANCELLED'" [disabled]="!editable(s)" (click)="openEditModal(s)">
+              <b>{{ s.startTime | date:'HH:mm' }}–{{ s.endTime | date:'HH:mm' }}</b>
+              <span>{{ s.title }} · {{ s.bookedCount }}/{{ s.capacity }}</span>
+              <small>{{ s.roomName }} · {{ s.trainerName || '—' }}</small>
+              <small>{{ s.personalTraining ? 'PT 1-1' : ('schedule.group' | t) }} · {{ statusLabel(s.status) }}</small>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm slot-members" (click)="openRoster(s)">
+              {{ 'schedule.slotMembers' | t }}
+            </button>
+          } @empty { <p>—</p> }
+        </article>
+      }
+    </section>
+  }
   <!-- Empty -->
-  <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && schedules().length === 0">
+  <div class="gp-card gp-state-box" *ngIf="view() === 'list' && !loading() && !error() && schedules().length === 0">
     <h3>{{ 'schedule.emptyTitle' | t }}</h3>
     <p>{{ 'schedule.emptyDesc' | t }}</p>
   </div>
 
   <!-- Table -->
-  <div class="gp-card" *ngIf="!loading() && !error() && schedules().length > 0">
+  <div class="gp-card" *ngIf="view() === 'list' && !loading() && !error() && schedules().length > 0">
     <div class="gp-table-wrap">
       <table class="gp-table">
         <thead>
@@ -74,18 +166,22 @@
           </tr>
         </thead>
         <tbody>
-          <tr *ngFor="let s of schedules()">
+          @for (s of schedules(); track s.id) {
+          <tr>
             <td>
               <div class="gp-cell-title">{{ s.title }}</div>
-              <div class="gp-cell-sub">{{ s.category || 'Group-X' }}</div>
+              <span class="gp-badge" [ngClass]="s.personalTraining ? 'gp-badge-success' : 'gp-badge-info'">
+                {{ s.personalTraining ? 'PT 1-1' : ('schedule.group' | t) }}
+              </span>
+              @if (!s.personalTraining && s.category) { <small> {{ s.category }}</small> }
             </td>
             <td>
               <div>{{ s.roomName }}</div>
               <div class="gp-cell-sub">{{ s.trainerName || ('common.unknownTrainer' | t) }}</div>
             </td>
             <td class="tabular-nums">
-              <div>{{ formatDate(s.startTime) }}</div>
-              <div class="gp-cell-sub">{{ formatTime(s.startTime) }} – {{ formatTime(s.endTime) }}</div>
+              <div>{{ i18n.formatDate(s.startTime) }}</div>
+              <div class="gp-cell-sub">{{ i18n.formatTimeRange(s.startTime, s.endTime) }}</div>
             </td>
             <td class="tabular-nums">
               <strong>{{ s.bookedCount }}/{{ s.capacity }}</strong>
@@ -101,10 +197,13 @@
             </td>
             <td class="text-right">
               <div class="gp-row-actions">
+                <button type="button" class="btn btn-secondary btn-sm slot-members" (click)="openRoster(s)">
+                  {{ 'schedule.slotMembers' | t }}
+                </button>
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm"
-                  *ngIf="s.status === 'SCHEDULED'"
+                  *ngIf="editable(s)"
                   (click)="openEditModal(s)"
                 >
                   {{ 'common.edit' | t }}
@@ -112,7 +211,7 @@
                 <button
                   type="button"
                   class="btn btn-danger btn-sm"
-                  *ngIf="s.status === 'SCHEDULED'"
+                  *ngIf="editable(s)"
                   (click)="askCancel(s)"
                 >
                   {{ 'schedule.cancelClassBtn' | t }}
@@ -120,6 +219,7 @@
               </div>
             </td>
           </tr>
+          }
         </tbody>
       </table>
     </div>
@@ -133,6 +233,72 @@
     ></app-pagination>
   </div>
 
+  }
+  @if (roster(); as target) {
+    <div class="gp-modal-backdrop" (click)="closeRoster()" (keydown.escape)="closeRoster()">
+      <section class="gp-modal gp-modal-lg" role="dialog" aria-modal="true" aria-labelledby="roster-title"
+        (click)="$event.stopPropagation()">
+        <div class="gp-modal-header">
+          <h3 id="roster-title">{{ ('startTime' in target ? 'schedule.slotMembers' : 'schedule.packageMembers') | t }}</h3>
+          <button type="button" class="gp-modal-close" [attr.aria-label]="'common.close' | t" (click)="closeRoster()">✕</button>
+        </div>
+        <div class="gp-modal-body">
+          @if ('startTime' in target) {
+            <strong>{{ target.title }} · {{ i18n.formatDate(target.startTime) }} · {{ i18n.formatTimeRange(target.startTime, target.endTime) }}</strong>
+            @if (packageId) {
+              <div class="gp-tabs roster-tabs">
+                <button class="gp-tab" [class.active]="!allPackages()" (click)="allPackages.set(false); rosterPage.set(0)">
+                  {{ selected?.name || ('schedule.thisPackage' | t) }}
+                </button>
+                <button class="gp-tab" [class.active]="allPackages()" (click)="allPackages.set(true); rosterPage.set(0)">
+                  {{ 'schedule.allPackages' | t }}
+                </button>
+              </div>
+            }
+          } @else {
+            <strong>{{ target.name }} · {{ 'schedule.activeOnly' | t }}</strong>
+          }
+          @if (rosterLoading()) {
+            <div class="gp-state-box"><div class="gp-spinner"></div></div>
+          } @else if (rosterFailed()) {
+            <div class="gp-alert gp-alert-danger" role="alert">{{ 'schedule.rosterError' | t }}
+              <button class="btn btn-secondary btn-sm" (click)="openRoster(target)">{{ 'common.retry' | t }}</button>
+            </div>
+          } @else if (!members().length) {
+            <p class="gp-state-box">{{ 'schedule.noMembers' | t }}</p>
+          } @else {
+            <div class="gp-table-wrap">
+              <table class="gp-table">
+                <thead><tr>
+                  <th>{{ 'booking.colMember' | t }} ({{ members().length }})</th>
+                  @if ('startTime' in target) {
+                    <th>{{ 'booking.packageAtBooking' | t }}</th><th>{{ 'common.status' | t }}</th>
+                  } @else {
+                    <th>{{ 'schedule.validity' | t }}</th>
+                  }
+                </tr></thead>
+                <tbody>
+                  @for (m of visibleMembers(); track m.memberId) {
+                    <tr>
+                      <td><strong>{{ m.memberName }}</strong><div class="gp-cell-sub">{{ m.memberCode }}</div></td>
+                      @if ('bookingCode' in m) {
+                        <td>{{ m.packageName || '—' }}</td>
+                        <td>{{ m.hasCheckIn && m.status === 'BOOKED' ? i18n.attendanceStatus(m) : i18n.bookingStatus(m.status) }}</td>
+                      } @else {
+                        <td>{{ m.startDate | date:'dd/MM/yyyy' }} – {{ m.endDate | date:'dd/MM/yyyy' }}</td>
+                      }
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <app-pagination [page]="rosterPage()" [size]="size" [totalElements]="members().length"
+              [totalPages]="rosterPages()" (pageChange)="rosterPage.set($event)"></app-pagination>
+          }
+        </div>
+      </section>
+    </div>
+  }
   <!-- Create / Edit Modal -->
   <div class="gp-modal-backdrop" *ngIf="modalOpen()" (click)="closeModal()">
     <div class="gp-modal gp-modal-lg" (click)="$event.stopPropagation()">
@@ -142,10 +308,19 @@
       </div>
       <form (ngSubmit)="saveSchedule()">
         <div class="gp-modal-body">
-          <div class="gp-alert gp-alert-danger" *ngIf="displayModalError()" style="margin-bottom:14px;">
+          <div class="gp-alert gp-alert-danger schedule-error" role="alert" *ngIf="displayModalError()">
             {{ displayModalError() }}
           </div>
+          <div class="gp-alert gp-alert-info" *ngIf="editingSchedule()?.bookedCount">
+            {{ 'schedule.rescheduleHint' | t }}
+          </div>
           <div class="gp-modal-form-grid">
+            <div class="type-options gp-col-span-2">
+              <button type="button" [attr.aria-pressed]="!form.personalTraining" [disabled]="!!editingSchedule()?.bookedCount"
+                      (click)="chooseType(false)">{{ 'schedule.group' | t }}</button>
+              <button type="button" [attr.aria-pressed]="form.personalTraining" [disabled]="!!editingSchedule()?.bookedCount"
+                      (click)="chooseType(true)">{{ 'schedule.pt' | t }}</button>
+            </div>
             <div class="gp-field gp-col-span-2">
               <label class="gp-label">{{ 'schedule.classNameLabel' | t }}</label>
               <input type="text" class="gp-input" [(ngModel)]="form.title" name="title" [placeholder]="'schedule.classNamePlaceholder' | t" required />
@@ -170,34 +345,83 @@
               <label class="gp-label">{{ 'schedule.roomLabel' | t }}</label>
               <select class="gp-select" [(ngModel)]="form.roomId" name="roomId" required>
                 <option [ngValue]="null">{{ 'schedule.selectRoomOpt' | t }}</option>
-                <option *ngFor="let r of rooms()" [ngValue]="r.id">
+                <option *ngFor="let r of rooms()" [ngValue]="r.id" [disabled]="r.roomType === 'SAUNA'">
                   {{ r.name }} ({{ 'schedule.roomMaxCapacity' | t: { cap: r.capacity } }})
                 </option>
               </select>
             </div>
 
             <div class="gp-field">
-              <label class="gp-label">{{ 'schedule.trainerLabel' | t }}</label>
-              <select class="gp-select" [(ngModel)]="form.trainerId" name="trainerId">
-                <option [ngValue]="null">{{ 'schedule.notRequiredOpt' | t }}</option>
-                <option *ngFor="let t of trainers()" [ngValue]="t.id">{{ t.fullName }}</option>
+              <label class="gp-label">{{ 'schedule.trainerLabel' | t }}{{ form.personalTraining ? ' *' : '' }}</label>
+              <select class="gp-select" [(ngModel)]="form.trainerId" name="trainerId" [required]="form.personalTraining">
+                <option [ngValue]="null">{{ (form.personalTraining ? 'schedule.ptTrainer' : 'schedule.notRequiredOpt') | t }}</option>
+                <option *ngFor="let t of trainers()" [ngValue]="t.id" [disabled]="form.personalTraining && t.ptBookingReady === false">
+                  {{ t.fullName }} · {{ ('access.' + (t.trainerLevel || 'STANDARD')) | t }}
+                  {{ form.personalTraining && t.ptBookingReady === false ? ('schedule.ptNotReady' | t) : '' }}
+                </option>
               </select>
             </div>
 
-            <div class="gp-field">
-              <label class="gp-label">{{ 'schedule.startTimeLabel' | t }}</label>
-              <input type="datetime-local" class="gp-input" [(ngModel)]="form.startTime" name="startTime" required />
-            </div>
-
-            <div class="gp-field">
-              <label class="gp-label">{{ 'schedule.endTimeLabel' | t }}</label>
-              <input type="datetime-local" class="gp-input" [(ngModel)]="form.endTime" name="endTime" required />
-            </div>
-
-            <div class="gp-field">
-              <label class="gp-label">{{ 'schedule.maxSpotsLabel' | t }}</label>
-              <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.capacity" name="capacity" min="1" required />
-            </div>
+            <label class="gp-field">
+              @if (editingSchedule()?.seriesId) {
+                <select class="gp-select" name="scope" [(ngModel)]="scope" (ngModelChange)="form.date = editingSchedule()!.startTime.slice(0,10)">
+                  <option value="ONE">{{ 'schedule.one' | t }}</option>
+                  <option value="FOLLOWING">{{ 'schedule.following' | t }}</option>
+                  <option value="ALL">{{ 'schedule.allSeries' | t }}</option>
+                </select>
+              }
+              <span class="gp-label">{{ 'schedule.date' | t }}</span>
+              <input type="date" class="gp-input" [(ngModel)]="form.date" name="date" [readonly]="!!editingSchedule() && scope !== 'ONE'" [min]="today" required />
+            </label>
+            <label class="gp-field">
+              <span class="gp-label">{{ 'schedule.maxSpotsLabel' | t }}</span>
+              <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.capacity" name="capacity"
+                     [readonly]="form.personalTraining" min="1" required />
+            </label>
+            <label class="gp-field">
+              <span class="gp-label">{{ 'schedule.startTimeLabel' | t }}</span>
+              <input type="time" class="gp-input" [(ngModel)]="form.startTime" name="startTime" min="06:00" max="21:59" required />
+            </label>
+            <label class="gp-field">
+              <span class="gp-label">{{ 'schedule.endTimeLabel' | t }}</span>
+              <input type="time" class="gp-input" [(ngModel)]="form.endTime" name="endTime" min="06:01" max="22:00" required />
+            </label>
+            @if (legacyEndDate) {
+              <div class="gp-alert gp-alert-warning gp-col-span-2">{{ 'schedule.multiDayHint' | t }} {{ legacyEndDate }}</div>
+            }
+            @if (!editingSchedule()) {
+              <div class="repeat-panel gp-col-span-2">
+                <label class="repeat-switch">
+                  <input type="checkbox" name="repeat" [ngModel]="repeat" (ngModelChange)="toggleRepeat($event)" />
+                  {{ 'schedule.repeat' | t }}
+                </label>
+                @if (repeat) {
+                  <div class="weekdays">
+                    @for (day of weekdays; track day; let i = $index) {
+                      <button type="button" [attr.aria-pressed]="daysOfWeek.includes(day)"
+                              (click)="toggleDay(day)">{{ i18n.shortWeekday((i + 1) % 7) }}</button>
+                    }
+                  </div>
+                  <div class="repeat-summary">
+                    <label class="gp-field">
+                      <span class="gp-label">{{ 'schedule.repeatUntil' | t }}</span>
+                      <input type="date" class="gp-input" [(ngModel)]="repeatUntil" [min]="form.date"
+                             [max]="maxRepeatDate" name="repeatUntil" required />
+                    </label>
+                    @let dates = occurrenceDates;
+                    <div aria-live="polite">
+                      @if (dates.length) {
+                        <strong>{{ 'schedule.preview' | t: { count: dates.length } }}</strong>
+                        {{ i18n.formatDate(dates[0]) }} – {{ i18n.formatDate(dates[dates.length - 1]) }}
+                        <div>{{ 'schedule.conflicts' | t }}</div>
+                      } @else {
+                        {{ 'schedule.repeatError' | t }}
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            }
 
             <div class="gp-field gp-col-span-2">
               <label class="gp-label">{{ 'schedule.classDescLabel' | t }}</label>

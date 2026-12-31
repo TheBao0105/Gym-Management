@@ -32,6 +32,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Map;
 
+import static com.gymmanagement.service.TextNormalizer.trimOrNull;
+
 @Service
 @RequiredArgsConstructor
 public class EmployeeService {
@@ -65,8 +67,8 @@ public class EmployeeService {
         Sort.Direction direction = "asc".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
         Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100), Sort.by(direction, sortField));
 
-        String normalizedKeyword = StringUtils.hasText(keyword) ? keyword.trim() : null;
-        String normalizedPosition = StringUtils.hasText(position) ? position.trim() : null;
+        String normalizedKeyword = TextNormalizer.searchTerm(keyword);
+        String normalizedPosition = TextNormalizer.searchTerm(position);
 
         Page<EmployeeResponse> result = employeeRepository.searchEmployees(normalizedKeyword, normalizedPosition, status, pageable)
                 .map(EmployeeResponse::from);
@@ -75,8 +77,7 @@ public class EmployeeService {
 
     @Transactional(readOnly = true)
     public EmployeeResponse getEmployeeById(Long id) {
-        Employee employee = findEmployeeOrThrow(id);
-        return EmployeeResponse.from(employee);
+        return EmployeeResponse.from(findEmployeeOrThrow(id));
     }
 
     @Transactional
@@ -94,7 +95,6 @@ public class EmployeeService {
         employee.setShift(request.shift());
         employee.setSalary(request.salary());
         employee.setHireDate(request.hireDate() != null ? request.hireDate() : LocalDate.now());
-        employee.setStatus(EmployeeStatus.ACTIVE);
         employee.setNotes(trimOrNull(request.notes()));
 
         return EmployeeResponse.from(employeeRepository.save(employee));
@@ -103,7 +103,7 @@ public class EmployeeService {
     @Transactional
     public EmployeeResponse updateEmployee(Long id, UpdateEmployeeRequest request) {
         Employee employee = findEmployeeOrThrow(id);
-        User user = employee.getUser();
+        User user = requireEmployeeAccount(employee);
 
         String normalizedPhone = trimOrNull(request.phone());
         if (normalizedPhone != null && userRepository.existsByPhoneAndIdNot(normalizedPhone, user.getId())) {
@@ -131,7 +131,7 @@ public class EmployeeService {
     @Transactional
     public EmployeeResponse updateEmployeeStatus(Long id, UpdateEmployeeStatusRequest request) {
         Employee employee = findEmployeeOrThrow(id);
-        User user = employee.getUser();
+        User user = requireEmployeeAccount(employee);
 
         employee.setStatus(request.status());
         Employee saved = employeeRepository.save(employee);
@@ -155,9 +155,17 @@ public class EmployeeService {
         return EmployeeResponse.from(saved);
     }
 
+    private User requireEmployeeAccount(Employee employee) {
+        User user = employee.getUser();
+        if (user.getRole() != Role.EMPLOYEE) {
+            throw new ConflictException("Tài khoản đã đổi vai trò. Không thể cập nhật qua hồ sơ nhân viên cũ.");
+        }
+        return user;
+    }
+
     private User resolveOrCreateEmployeeUser(CreateEmployeeRequest request) {
         if (request.userId() != null) {
-            User existing = userRepository.findById(request.userId())
+            User existing = userRepository.lockUser(request.userId())
                     .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản với id: " + request.userId()));
             if (existing.getRole() != Role.EMPLOYEE) {
                 throw new BadRequestException("Chỉ được liên kết tài khoản có vai trò EMPLOYEE");
@@ -182,13 +190,8 @@ public class EmployeeService {
             throw new ConflictException("Số điện thoại này đã tồn tại trong hệ thống");
         }
 
-        User newUser = new User();
-        newUser.setFullName(request.fullName().trim());
-        newUser.setEmail(normalizedEmail);
-        newUser.setPhone(normalizedPhone);
-        newUser.setPasswordHash(passwordEncoder.encode(request.password()));
-        newUser.setRole(Role.EMPLOYEE);
-        newUser.setStatus(UserStatus.ACTIVE);
+        User newUser = new User(request.fullName().trim(), normalizedEmail, normalizedPhone,
+                passwordEncoder.encode(request.password()), Role.EMPLOYEE);
         return userRepository.save(newUser);
     }
 
@@ -212,9 +215,5 @@ public class EmployeeService {
     private Employee findEmployeeOrThrow(Long id) {
         return employeeRepository.findByIdWithUser(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân viên với id: " + id));
-    }
-
-    private static String trimOrNull(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
     }
 }

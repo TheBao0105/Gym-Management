@@ -70,6 +70,16 @@ describe('MemberWorkoutHistoryComponent', () => {
     expect(view.querySelector('tbody')?.textContent).toContain('Gói cũ');
   });
 
+  it('distinguishes a missed exit from a completed workout even after staff confirmation', () => {
+    expectVisits(0).flush({ data: {
+      content: [{ id: 9, status: 'AUTO_CLOSED', checkInTime: '2026-12-01T08:00:00', checkOutTime: null,
+        workoutConfirmedAt: '2026-12-01T09:00:00', packageName: 'Gym' }],
+      page: 0, size: 10, totalElements: 1, totalPages: 1
+    } });
+    fixture.detectChanges();
+    expect(view.querySelector('.gp-badge-warning')?.textContent).toContain('Tự đóng do thiếu check-out');
+  });
+
   it('shows the QR link when no gym visits exist', () => {
     expectVisits(0).flush({ data: { content: [], page: 0, size: 10, totalElements: 0, totalPages: 0 } });
     fixture.detectChanges();

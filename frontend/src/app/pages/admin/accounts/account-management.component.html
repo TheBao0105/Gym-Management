@@ -1,19 +1,19 @@
 <div class="gp-page">
   <div class="gp-page-header">
     <div>
-      <h1 class="gp-page-title">{{ 'user.title' | t }}</h1>
-      <p class="gp-page-subtitle">{{ 'user.subtitle' | t }}</p>
+      <h1 class="gp-page-title">{{ (auth.isAdmin() ? 'user.title' : 'user.tabSecurity') | t }}</h1>
+      <p *ngIf="auth.isAdmin()" class="gp-page-subtitle">{{ 'user.subtitle' | t }}</p>
     </div>
     <button type="button" class="btn btn-primary" *ngIf="activeTab() === 'users'" (click)="openCreateModal()">
       {{ 'user.addBtn' | t }}
     </button>
   </div>
 
-  <div class="gp-tabs" style="margin-bottom: 18px;">
-    <button type="button" class="gp-tab" [class.active]="activeTab() === 'users'" (click)="activeTab.set('users')">
+  <div *ngIf="auth.isAdmin() && !passwordTarget()" class="gp-tabs" style="margin-bottom: 18px;">
+    <button type="button" class="gp-tab" [class.active]="activeTab() === 'users'" [disabled]="savingPwd()" (click)="switchTab('users')">
       {{ 'user.tabUsers' | t }}
     </button>
-    <button type="button" class="gp-tab" [class.active]="activeTab() === 'security'" (click)="activeTab.set('security')">
+    <button type="button" class="gp-tab" [class.active]="activeTab() === 'security'" [disabled]="savingPwd()" (click)="switchTab('security')">
       {{ 'user.tabSecurity' | t }}
     </button>
   </div>
@@ -36,6 +36,7 @@
           <option value="ADMIN">ADMIN</option>
           <option value="EMPLOYEE">EMPLOYEE</option>
           <option value="MEMBER">MEMBER</option>
+          <option value="TRAINER">TRAINER</option>
         </select>
         <select class="gp-select" style="width: 160px;" [(ngModel)]="statusFilter" (change)="search()">
           <option value="">{{ 'common.allStatuses' | t }}</option>
@@ -75,7 +76,8 @@
             </tr>
           </thead>
           <tbody>
-            <tr *ngFor="let u of users()">
+            @for (u of users(); track u.id) {
+            <tr>
               <td>
                 <div class="gp-cell-title">{{ u.fullName }}</div>
                 <div class="gp-cell-sub">{{ u.email }}</div>
@@ -83,15 +85,24 @@
               <td class="tabular-nums">{{ u.phone || '—' }}</td>
               <td>
                 <span class="gp-badge" [ngClass]="roleBadge(u.role)">{{ u.role }}</span>
+                @if (u.profileLinked === false) {
+                  <div class="gp-cell-sub">{{ (u.role === 'TRAINER' ? 'user.linkTrainer' : 'user.linkEmployee') | t }}</div>
+                }
               </td>
               <td>
                 <span class="gp-badge" [ngClass]="u.status === 'ACTIVE' ? 'gp-badge-success' : 'gp-badge-danger'">
                   {{ (u.status === 'ACTIVE' ? 'user.statusActive' : 'user.statusLocked') | t }}
                 </span>
               </td>
-              <td class="tabular-nums">{{ u.lastLoginAt ? formatDateTime(u.lastLoginAt) : ('user.neverLoggedIn' | t) }}</td>
+              <td class="tabular-nums">{{ u.lastLoginAt ? i18n.formatDateTime(u.lastLoginAt) : ('user.neverLoggedIn' | t) }}</td>
               <td class="text-right">
                 <div class="gp-row-actions">
+                  @if (u.status === 'ACTIVE' && u.email !== auth.currentUser()?.email) {
+                    @if (u.role !== 'ADMIN') {
+                      <button type="button" class="btn btn-secondary btn-sm" (click)="switchTab('security', u)">{{ 'user.setPassword' | t }}</button>
+                    }
+                    <button type="button" class="btn btn-secondary btn-sm" [disabled]="resetBusy()" (click)="issueCode(u)">{{ 'auth.issueCode' | t }}</button>
+                  }
                   <button type="button" class="btn btn-secondary btn-sm" (click)="openEditModal(u)">{{ 'common.edit' | t }}</button>
                   <button
                     type="button"
@@ -104,6 +115,7 @@
                 </div>
               </td>
             </tr>
+            }
           </tbody>
         </table>
       </div>
@@ -121,10 +133,14 @@
   <!-- TAB 2: PROFILE & CHANGE PASSWORD -->
   <div class="gp-card gp-card-pad" style="max-width:520px;" *ngIf="activeTab() === 'security'">
     <h3 style="font-size:1.05rem;font-weight:700;color:var(--gp-heading);margin-bottom:6px;">
-      {{ 'settings.adminAccountInfo' | t }}
+      {{ (passwordTarget() ? 'user.setPassword' : 'settings.changePasswordBtn') | t }}
     </h3>
     <p style="font-size:0.875rem;color:var(--gp-muted);margin-bottom:16px;">
-      {{ auth.currentUser()?.fullName }} · {{ auth.currentUser()?.email }}
+      @if (passwordTarget(); as target) {
+        <strong>{{ target.fullName }}</strong> · {{ target.email }} · {{ ('common.roles.' + target.role) | t }}
+      } @else {
+        {{ auth.currentUser()?.fullName }} · {{ auth.currentUser()?.email }}
+      }
     </p>
 
     <div class="gp-alert gp-alert-danger" *ngIf="displayPwdError()" style="margin-bottom:14px;">
@@ -132,21 +148,27 @@
     </div>
 
     <form (ngSubmit)="submitChangePassword()" style="display:flex;flex-direction:column;gap:14px;">
-      <div class="gp-field">
-        <label class="gp-label">{{ 'settings.currentPasswordLabel' | t }}</label>
-        <input type="password" class="gp-input" [(ngModel)]="pwdForm.currentPassword" name="currentPassword" required />
+      <div class="gp-field" *ngIf="!passwordTarget()">
+        <label for="currentPassword" class="gp-label">{{ 'settings.currentPasswordLabel' | t }}</label>
+        <input id="currentPassword" autocomplete="current-password" type="password" class="gp-input" [(ngModel)]="pwdForm.currentPassword" name="currentPassword" required />
       </div>
       <div class="gp-field">
-        <label class="gp-label">{{ 'settings.newPasswordLabel' | t }}</label>
-        <input type="password" class="gp-input" [(ngModel)]="pwdForm.newPassword" name="newPassword" required />
+        <label for="newPassword" class="gp-label">{{ 'settings.newPasswordLabel' | t }}</label>
+        <input id="newPassword" autocomplete="new-password" [attr.maxlength]="passwordTarget() ? 72 : 100"
+               [placeholder]="'auth.passwordMinPlaceholder' | t" type="password" class="gp-input" [(ngModel)]="pwdForm.newPassword" name="newPassword" required />
       </div>
       <div class="gp-field">
-        <label class="gp-label">{{ 'settings.confirmPasswordLabel' | t }}</label>
-        <input type="password" class="gp-input" [(ngModel)]="pwdForm.confirmPassword" name="confirmPassword" required />
+        <label for="confirmPassword" class="gp-label">{{ 'settings.confirmPasswordLabel' | t }}</label>
+        <input id="confirmPassword" autocomplete="new-password" type="password" class="gp-input" [(ngModel)]="pwdForm.confirmPassword" name="confirmPassword" required />
       </div>
-      <div style="display:flex;justify-content:flex-end;">
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        @if (passwordTarget()) {
+          <button type="button" class="btn btn-secondary" [disabled]="savingPwd()" (click)="switchTab('users')">
+            {{ 'common.cancel' | t }}
+          </button>
+        }
         <button type="submit" class="btn btn-primary" [disabled]="savingPwd()">
-          {{ (savingPwd() ? 'common.updating' : 'settings.changePasswordBtn') | t }}
+          {{ (savingPwd() ? 'common.updating' : passwordTarget() ? 'user.setPassword' : 'settings.changePasswordBtn') | t }}
         </button>
       </div>
     </form>
@@ -171,19 +193,29 @@
           </div>
           <div class="gp-field" *ngIf="!editingUser()">
             <label class="gp-label">{{ 'user.passwordLabel' | t }}</label>
-            <input type="password" class="gp-input" [(ngModel)]="userForm.password" name="password" required />
+            <input type="password" autocomplete="new-password" class="gp-input" [(ngModel)]="userForm.password" name="password" required />
           </div>
           <div class="gp-field">
             <label class="gp-label">{{ 'member.phoneLabel' | t }}</label>
             <input type="tel" class="gp-input" [(ngModel)]="userForm.phone" name="phone" />
           </div>
+          @if (editingUser()?.role === 'MEMBER') {
+            <div class="gp-field">
+              <label class="gp-label" for="member-photo">{{ 'user.memberPhotoUrl' | t }}</label>
+              <input id="member-photo" type="text" class="gp-input" [(ngModel)]="userForm.avatarUrl"
+                name="avatarUrl" maxlength="500" placeholder="https://…" />
+            </div>
+          }
           <div class="gp-field">
             <label class="gp-label">{{ 'user.roleLabel' | t }}</label>
             <select class="gp-select" [(ngModel)]="userForm.role" name="role">
               <option value="ADMIN">{{ 'user.roleAdminOpt' | t }}</option>
               <option value="EMPLOYEE">{{ 'user.roleEmployeeOpt' | t }}</option>
               <option value="MEMBER">{{ 'user.roleMemberOpt' | t }}</option>
+              <option value="TRAINER">{{ 'common.roles.TRAINER' | t }}</option>
             </select>
+            <small class="gp-cell-sub" *ngIf="userForm.role === 'MEMBER'">{{ 'user.memberProfileHint' | t }}</small>
+            <small class="gp-cell-sub" *ngIf="userForm.role === 'TRAINER'">{{ 'auth.linkTrainer' | t }}</small>
           </div>
         </div>
         <div class="gp-modal-footer">
@@ -196,3 +228,12 @@
     </div>
   </div>
 </div>
+
+@if (codeFor()) {
+  <div class="gp-modal-backdrop">
+    <section class="gp-modal" role="dialog" aria-modal="true">
+      <div class="gp-modal-body"><p>{{ 'auth.codeExpiry' | t }}</p><strong>{{ codeFor() }}</strong></div>
+      <div class="gp-modal-footer"><button class="btn btn-primary" (click)="codeFor.set('')">{{ 'common.close' | t }}</button></div>
+    </section>
+  </div>
+}

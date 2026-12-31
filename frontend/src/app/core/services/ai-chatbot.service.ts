@@ -1,6 +1,5 @@
-import { Injectable, effect, inject, signal, untracked } from '@angular/core';
-import { Router } from '@angular/router';
-import { catchError, finalize, of } from 'rxjs';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { EMPTY, Subject, catchError, finalize, takeUntil } from 'rxjs';
 import { ChatMessageDto } from '../models/api.models';
 import { AuthService } from './auth.service';
 import { GymApiService } from './gym-api.service';
@@ -10,7 +9,9 @@ export interface UiChatMessage {
   id: string;
   sender: 'user' | 'bot';
   text: string;
+  html: string;
   timestamp: string;
+  sources?: string[];
   suggestions?: string[];
   isError?: boolean;
 }
@@ -22,14 +23,14 @@ export class AiChatbotService {
   private readonly gymApi = inject(GymApiService);
   private readonly i18n = inject(I18nService);
   private readonly auth = inject(AuthService);
-  private readonly router = inject(Router);
 
   readonly messages = signal<UiChatMessage[]>([this.buildWelcomeMessage()]);
   readonly isTyping = signal(false);
   readonly isLoadingHistory = signal(false);
+  readonly busy = computed(() => this.isTyping() || this.isLoadingHistory());
   readonly historyLoaded = signal(false);
-  readonly errorMessage = signal<string | null>(null);
   readonly scrollTrigger = signal(0);
+  private readonly accountChanged = new Subject<void>();
   private lastWelcomeLang = this.i18n.lang();
   private activeUserId: string | null = this.auth.currentUser()?.id ?? null;
 
@@ -48,33 +49,31 @@ export class AiChatbotService {
     effect(() => {
       const nextUserId = this.auth.currentUser()?.id ?? null;
       if (nextUserId !== this.activeUserId) {
+        this.accountChanged.next();
         this.activeUserId = nextUserId;
         this.historyLoaded.set(false);
-        this.errorMessage.set(null);
         this.messages.set([untracked(() => this.buildWelcomeMessage())]);
       }
     });
   }
 
   loadHistory(force = false): void {
-    if ((this.historyLoaded() && !force) || this.isLoadingHistory()) return;
+    if ((this.historyLoaded() && !force) || this.busy()) return;
     this.isLoadingHistory.set(true);
-    this.errorMessage.set(null);
 
     this.gymApi
       .getAiCoachHistory(0, 50)
       .pipe(
-        catchError((err) => {
-          this.errorMessage.set(err?.error?.message || this.i18n.t('aiCoach.errLoadHistory'));
-          return of(null);
+        takeUntil(this.accountChanged),
+        catchError(() => {
+          this.historyLoaded.set(false);
+          return EMPTY;
         }),
-        finalize(() => {
-          this.isLoadingHistory.set(false);
-          this.historyLoaded.set(true);
-        })
+        finalize(() => this.isLoadingHistory.set(false))
       )
       .subscribe((page) => {
         if (!page) return;
+        this.historyLoaded.set(true);
         const items = [...(page.content || [])].sort((a, b) => {
           const timeDiff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
           if (timeDiff !== 0) return timeDiff;
@@ -89,16 +88,16 @@ export class AiChatbotService {
       });
   }
 
-  sendMessage(userText: string): void {
+  sendMessage(userText: string): boolean {
     const trimmed = userText.trim();
-    if (!trimmed || this.isTyping()) return;
+    if (!trimmed || this.busy()) return false;
 
-    this.errorMessage.set(null);
     const nowTime = this.i18n.formatTime(new Date().toISOString());
     const optimisticUser: UiChatMessage = {
       id: 'tmp-usr-' + Date.now(),
       sender: 'user',
       text: trimmed,
+      html: this.formatText(trimmed, false),
       timestamp: nowTime
     };
 
@@ -106,15 +105,9 @@ export class AiChatbotService {
     this.isTyping.set(true);
     this.bumpScroll();
 
-    const currentUser = this.auth.currentUser();
-    const parsedMemberId = currentUser?.memberId ? Number(currentUser.memberId) : null;
-
     this.gymApi
-      .chatAiCoach(trimmed, {
-        memberId: Number.isFinite(parsedMemberId) ? parsedMemberId : null,
-        currentRoute: this.router.url
-      })
-      .pipe(finalize(() => this.isTyping.set(false)))
+      .chatAiCoach(trimmed)
+      .pipe(takeUntil(this.accountChanged), finalize(() => this.isTyping.set(false)))
       .subscribe({
         next: (res) => {
           this.messages.update((prev) => {
@@ -125,13 +118,13 @@ export class AiChatbotService {
         },
         error: (err) => {
           const msg = err?.error?.message || this.i18n.t('aiCoach.errNoResponse');
-          this.errorMessage.set(msg);
           this.messages.update((prev) => [
             ...prev,
             {
               id: 'err-' + Date.now(),
               sender: 'bot',
               text: msg,
+              html: this.formatText(msg, false),
               timestamp: this.i18n.formatTime(new Date().toISOString()),
               isError: true
             }
@@ -139,33 +132,48 @@ export class AiChatbotService {
           this.bumpScroll();
         }
       });
+    return true;
   }
 
   clearHistory(): void {
-    if (this.isLoadingHistory()) return;
+    if (this.busy()) return;
     this.isLoadingHistory.set(true);
     this.gymApi
       .clearAiCoachHistory()
-      .pipe(finalize(() => this.isLoadingHistory.set(false)))
-      .subscribe({
-        next: () => {
-          this.messages.set([this.buildWelcomeMessage()]);
-          this.errorMessage.set(null);
-          this.bumpScroll();
-        },
-        error: (err) => {
-          this.errorMessage.set(err?.error?.message || this.i18n.t('aiCoach.errClearHistory'));
-        }
+      .pipe(
+        takeUntil(this.accountChanged),
+        catchError(() => EMPTY),
+        finalize(() => this.isLoadingHistory.set(false))
+      )
+      .subscribe(() => {
+        this.historyLoaded.set(true);
+        this.messages.set([this.buildWelcomeMessage()]);
+        this.bumpScroll();
       });
   }
 
+  private formatText(text: string, isAnswer: boolean): string {
+    let html = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    if (isAnswer) {
+      html = html
+        .replace(/^[ \t]*[-*][ \t]+/gm, '• ')
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*(.+?)\*/g, '<em>$1</em>');
+    }
+    return html.replace(/\r?\n/g, '<br>');
+  }
+
   private buildWelcomeMessage(): UiChatMessage {
+    const text = this.i18n.t('aiCoach.welcomeText');
     return {
       id: 'welcome-0',
       sender: 'bot',
-      text: this.i18n.t('aiCoach.welcomeText'),
+      text,
+      html: this.formatText(text, true),
       timestamp: this.i18n.formatTime(new Date().toISOString()),
       suggestions: [
+        this.i18n.t('aiCoach.choosePlan'),
+        this.i18n.t('aiCoach.checkIn'),
         this.i18n.t('aiCoach.sug1'),
         this.i18n.t('aiCoach.sug2'),
         this.i18n.t('aiCoach.sug3'),
@@ -183,6 +191,8 @@ export class AiChatbotService {
       id: String(dto.id),
       sender: dto.sender === 'USER' ? 'user' : 'bot',
       text: dto.content,
+      html: this.formatText(dto.content, dto.sender === 'AI'),
+      sources: dto.sender === 'AI' ? dto.sources : undefined,
       timestamp: this.i18n.formatTime(dto.createdAt)
     };
   }

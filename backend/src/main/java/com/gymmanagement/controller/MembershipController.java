@@ -31,14 +31,16 @@ public class MembershipController {
     public ResponseEntity<ApiResponse<PageResponse<MembershipResponse>>> getMemberships(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Long memberId,
+            @RequestParam(required = false) Long packageId,
             @RequestParam(required = false) MembershipStatus status,
+            @RequestParam(defaultValue = "false") boolean cancellationRequested,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "createdAt") String sortBy,
             @RequestParam(defaultValue = "desc") String sortDir
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
-                membershipService.getMemberships(keyword, memberId, status, page, size, sortBy, sortDir)
+                membershipService.getMemberships(keyword, memberId, packageId, status, cancellationRequested, page, size, sortBy, sortDir)
         ));
     }
 
@@ -71,7 +73,7 @@ public class MembershipController {
             @Valid @RequestBody CreateMembershipRequest request
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok("Đăng ký gói tập thành công (chờ thanh toán)", membershipService.createMembership(request)));
+                .body(ApiResponse.ok("Đã tạo đơn đăng ký gói tập", membershipService.createMembership(request)));
     }
 
     @PutMapping("/{id}/renew")
@@ -82,7 +84,47 @@ public class MembershipController {
             @Valid @RequestBody(required = false) RenewMembershipRequest request
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok("Tạo yêu cầu gia hạn thành công (chờ thanh toán)", membershipService.renewMembership(id, request)));
+                .body(ApiResponse.ok("Đã tạo đơn gia hạn", membershipService.renewMembership(id, request)));
+    }
+
+    @PutMapping("/{id}/upgrade")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE', 'MEMBER')")
+    public ResponseEntity<ApiResponse<MembershipResponse>> upgradeMembership(
+            @PathVariable Long id, @Valid @RequestBody RenewMembershipRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Đã tạo đơn nâng cấp", membershipService.upgradeMembership(id, request)));
+    }
+
+    @PatchMapping("/{id}/confirm")
+    @PreAuthorize("hasRole('MEMBER')")
+    @Operation(summary = "Hội viên xác nhận đơn do nhân viên hoặc quản trị viên lập hộ")
+    public ApiResponse<MembershipResponse> confirmOrder(@PathVariable Long id) {
+        return ApiResponse.ok(membershipService.confirmOrder(id));
+    }
+
+    @PatchMapping("/{id}/close-review")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<MembershipResponse> closeReviewedOrder(@PathVariable Long id,
+            @Valid @RequestBody CancelRequest request) {
+        return ApiResponse.ok(membershipService.closeReviewedOrder(id, request));
+    }
+
+    @PatchMapping("/{id}/request-cancellation")
+    @PreAuthorize("hasRole('MEMBER')")
+    public ApiResponse<MembershipResponse> requestCancellation(@PathVariable Long id, @Valid @RequestBody CancelRequest request) {
+        return ApiResponse.ok(membershipService.requestCancellation(id, request));
+    }
+
+    @PatchMapping("/{id}/reject-cancellation")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<MembershipResponse> rejectCancellation(@PathVariable Long id, @Valid @RequestBody CancelRequest request) {
+        return ApiResponse.ok(membershipService.rejectCancellation(id, request));
+    }
+
+    @PatchMapping("/{id}/freeze")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<MembershipResponse> freeze(@PathVariable Long id, @RequestParam int days) {
+        return ApiResponse.ok(membershipService.freeze(id, days));
     }
 
     @PatchMapping("/{id}/cancel")

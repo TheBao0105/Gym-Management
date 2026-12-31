@@ -1,6 +1,6 @@
-import { formatDate } from '@angular/common';
-import { Injectable, inject } from '@angular/core';
-import { Observable, map } from 'rxjs';
+import { DOCUMENT, formatDate } from '@angular/common';
+import { DestroyRef, Injectable, inject } from '@angular/core';
+import { EMPTY, Observable, catchError, expand, map, of, reduce } from 'rxjs';
 import { ApiService } from './api.service';
 import {
   AccountStatus,
@@ -9,6 +9,8 @@ import {
   BookingStatus,
   ChatMessageDto,
   CheckInDto,
+  CheckInMember,
+  WorkoutSession,
   CheckInMethod,
   CheckInStatisticsDto,
   CheckInStatus,
@@ -26,9 +28,11 @@ import {
   MyQrDto,
   PackageCategory,
   PackageDto,
+  PublicPackage,
   PackageStatus,
   PageResponse,
   PaymentDto,
+  SepayStatus,
   PaymentMethod,
   PaymentStatus,
   RevenueStatisticsDto,
@@ -36,18 +40,87 @@ import {
   RoomStatus,
   RoomType,
   ScheduleDto,
-  ScheduleIntensity,
+  ScheduleInput,
   ScheduleStatus,
   TrainerDto,
+  PtOverview,
+  PtSettings,
   TrainerScheduleItemDto,
   TrainerStatus,
+  TrainerLevel,
   UserDto,
   UserRole
 } from '../models/api.models';
 
+interface MemberProfileUpdate {
+  fullName: string;
+  phone?: string | null;
+  gender?: GenderType | null;
+  dateOfBirth?: string | null;
+  address?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  heightCm?: number | null;
+  weightKg?: number | null;
+  notes?: string | null;
+}
+
+export interface WorkWindow { id?: number; weekday: number | null; start: string; end: string }
+export interface InboxNotice { id: number; message: string; createdAt: string; unread: boolean }
+export interface AuditEntry { id: number; actor: string; action: string; occurredAt: string }
+export interface GymOperations {
+  from: string; through: string; expired: number; renewed: number; eligibleForReturn: number; returned: number; seats: number; reserved: number;
+  attended: number; absent: number; sessionPay: number;
+  trainers: { id: number; name: string; lessons: number; attended: number; absent: number; sessionPay: number }[];
+}
+
 // Spring LocalDateTime expects the local clock time without a UTC offset.
 export function toLocalIsoDateTime(date: Date): string {
   return formatDate(date, "yyyy-MM-dd'T'HH:mm:ss", 'en-US');
+}
+
+export function hasBookingConfiguration(slot: ScheduleDto): boolean {
+  return !slot.personalTraining || (slot.ptBookingReady !== false && slot.ptPackageIds?.length !== 0);
+}
+
+export function slotChanged(selected: ScheduleDto, latest: ScheduleDto): boolean {
+  return (selected.availableSpots > 0 && latest.availableSpots <= 0) ||
+    latest.startTime !== selected.startTime || latest.endTime !== selected.endTime ||
+    latest.trainerId !== selected.trainerId || latest.roomId !== selected.roomId ||
+    latest.personalTraining !== selected.personalTraining;
+}
+
+export function collectPages<T>(fetch: (page: number) => Observable<PageResponse<T>>): Observable<T[]> {
+  return fetch(0).pipe(
+    expand(res => res.page + 1 < res.totalPages ? fetch(res.page + 1) : EMPTY),
+    reduce((items, res) => {
+      items.push(...res.content);
+      return items;
+    }, [] as T[])
+  );
+}
+
+// Return false while a dialog or request prevents a safe refresh. Keep one pending refresh per view.
+export function watchGymChanges(refresh: () => void | false, listenFocus = true): void {
+  const doc = inject(DOCUMENT);
+  const win = doc.defaultView;
+  if (!win?.setInterval) return;
+  let pending: number | undefined;
+  const check = () => {
+    win.clearTimeout(pending);
+    if (!doc.hidden && refresh() === false) pending = win.setTimeout(check, 500);
+  };
+  const timer = win.setInterval(check, 15000);
+  win.addEventListener('gym-change', check);
+  doc.addEventListener('visibilitychange', check);
+  if (listenFocus) win.addEventListener('focus', check);
+  inject(DestroyRef).onDestroy(() => {
+    win.clearInterval(timer);
+    win.clearTimeout(pending);
+    doc.removeEventListener('visibilitychange', check);
+    win.removeEventListener('gym-change', check);
+    win.removeEventListener('focus', check);
+  });
 }
 
 @Injectable({
@@ -56,6 +129,29 @@ export function toLocalIsoDateTime(date: Date): string {
 export class GymApiService {
   private readonly api = inject(ApiService);
 
+  operations(months: number) {
+    return this.api.get<GymOperations>('/statistics/operations', { months }).pipe(map(r => r.data));
+  }
+
+  workHours(id: number, change?: WorkWindow | number) {
+    const path = '/pt/trainers/' + id + '/hours';
+    const result = typeof change === 'number' ? this.api.delete<WorkWindow[]>(path + '/' + change)
+      : change ? this.api.post<WorkWindow[]>(path, change) : this.api.get<WorkWindow[]>(path);
+    return result.pipe(map(r => r.data));
+  }
+
+  inbox() {
+    return this.api.get<InboxNotice[]>('/activity/inbox').pipe(map(r => r.data));
+  }
+
+  markRead(id: number) {
+    return this.api.post<boolean>('/activity/read/' + id);
+  }
+
+  audit(before?: number) {
+    return this.api.get<AuditEntry[]>('/activity/history', { before }).pipe(map(r => r.data));
+  }
+
   // ===== USERS (ADMIN) =====
   getUsers(params?: { keyword?: string; role?: UserRole; status?: AccountStatus; page?: number; size?: number }): Observable<PageResponse<UserDto>> {
     return this.api.get<PageResponse<UserDto>>('/users', params).pipe(map(r => r.data));
@@ -63,14 +159,11 @@ export class GymApiService {
   createUser(body: { fullName: string; email: string; phone?: string; password: string; role: UserRole }): Observable<UserDto> {
     return this.api.post<UserDto>('/users', body).pipe(map(r => r.data));
   }
-  updateUser(id: number, body: { fullName: string; phone?: string | null; avatarUrl?: string | null }): Observable<UserDto> {
+  updateUser(id: number, body: { fullName: string; phone?: string | null; avatarUrl?: string | null; role?: UserRole }): Observable<UserDto> {
     return this.api.put<UserDto>(`/users/${id}`, body).pipe(map(r => r.data));
   }
   updateUserStatus(id: number, status: AccountStatus): Observable<UserDto> {
     return this.api.patch<UserDto>(`/users/${id}/status`, { status }).pipe(map(r => r.data));
-  }
-  updateUserRole(id: number, role: UserRole): Observable<UserDto> {
-    return this.api.patch<UserDto>(`/users/${id}/role`, { role }).pipe(map(r => r.data));
   }
 
   // ===== EMPLOYEES (ADMIN) =====
@@ -120,18 +213,7 @@ export class GymApiService {
   getMyMemberProfile(): Observable<MemberDto> {
     return this.api.get<MemberDto>('/members/me').pipe(map(r => r.data));
   }
-  updateMyMemberProfile(body: {
-    fullName: string;
-    phone?: string | null;
-    gender?: GenderType | null;
-    dateOfBirth?: string | null;
-    address?: string | null;
-    emergencyContactName?: string | null;
-    emergencyContactPhone?: string | null;
-    heightCm?: number | null;
-    weightKg?: number | null;
-    notes?: string | null;
-  }): Observable<MemberDto> {
+  updateMyMemberProfile(body: MemberProfileUpdate): Observable<MemberDto> {
     return this.api.put<MemberDto>('/members/me', body).pipe(map(r => r.data));
   }
   createMember(body: {
@@ -153,18 +235,7 @@ export class GymApiService {
   }): Observable<MemberDto> {
     return this.api.post<MemberDto>('/members', body).pipe(map(r => r.data));
   }
-  updateMember(id: number, body: {
-    fullName: string;
-    phone?: string | null;
-    gender?: GenderType | null;
-    dateOfBirth?: string | null;
-    address?: string | null;
-    emergencyContactName?: string | null;
-    emergencyContactPhone?: string | null;
-    heightCm?: number | null;
-    weightKg?: number | null;
-    notes?: string | null;
-  }): Observable<MemberDto> {
+  updateMember(id: number, body: MemberProfileUpdate): Observable<MemberDto> {
     return this.api.put<MemberDto>(`/members/${id}`, body).pipe(map(r => r.data));
   }
   updateMemberStatus(id: number, status: MemberStatus, lockUserAccount?: boolean): Observable<MemberDto> {
@@ -178,8 +249,15 @@ export class GymApiService {
   }
 
   // ===== PACKAGES =====
+  getPublicPackages(): Observable<PublicPackage[]> {
+    return collectPages(page => this.api.get<PageResponse<PublicPackage>>('/public/packages', { page }).pipe(map(r => r.data)));
+  }
+
   getPackages(params?: { keyword?: string; status?: PackageStatus; category?: PackageCategory; page?: number; size?: number }): Observable<PageResponse<PackageDto>> {
     return this.api.get<PageResponse<PackageDto>>('/packages', params).pipe(map(r => r.data));
+  }
+  getPackageById(id: number): Observable<PackageDto> {
+    return this.api.get<PackageDto>(`/packages/${id}`).pipe(map(r => r.data));
   }
   createPackage(body: {
     code?: string;
@@ -192,8 +270,6 @@ export class GymApiService {
     durationMonths?: number;
     category?: PackageCategory;
     ptSessionsIncluded?: number;
-    allowSauna?: boolean;
-    allowGuests?: boolean;
     popular?: boolean;
   }): Observable<PackageDto> {
     return this.api.post<PackageDto>('/packages', body).pipe(map(r => r.data));
@@ -208,8 +284,6 @@ export class GymApiService {
     durationMonths?: number | null;
     category?: PackageCategory | null;
     ptSessionsIncluded?: number | null;
-    allowSauna?: boolean;
-    allowGuests?: boolean;
     popular?: boolean;
   }): Observable<PackageDto> {
     return this.api.put<PackageDto>(`/packages/${id}`, body).pipe(map(r => r.data));
@@ -222,20 +296,35 @@ export class GymApiService {
   }
 
   // ===== MEMBERSHIPS =====
-  getMemberships(params?: { keyword?: string; memberId?: number; status?: MembershipStatus; page?: number; size?: number }): Observable<PageResponse<MembershipDto>> {
+  getMemberships(params?: { packageId?: number; cancellationRequested?: boolean; keyword?: string; memberId?: number; status?: MembershipStatus; page?: number; size?: number }): Observable<PageResponse<MembershipDto>> {
     return this.api.get<PageResponse<MembershipDto>>('/memberships', params).pipe(map(r => r.data));
   }
   getMyMemberships(params?: { status?: MembershipStatus; page?: number; size?: number }): Observable<PageResponse<MembershipDto>> {
     return this.api.get<PageResponse<MembershipDto>>('/memberships/my', params).pipe(map(r => r.data));
   }
-  createMembership(body: { memberId?: number; packageId: number; notes?: string }): Observable<MembershipDto> {
+  createMembership(body: { memberId?: number; packageId: number; notes?: string; expectedPrice?: number }): Observable<MembershipDto> {
     return this.api.post<MembershipDto>('/memberships', body).pipe(map(r => r.data));
   }
-  renewMembership(id: number, body?: { packageId?: number; notes?: string }): Observable<MembershipDto> {
+  renewMembership(id: number, body?: { packageId?: number; notes?: string; expectedPrice?: number }): Observable<MembershipDto> {
     return this.api.put<MembershipDto>(`/memberships/${id}/renew`, body ?? {}).pipe(map(r => r.data));
+  }
+  requestCancellation(id: number, reason: string): Observable<MembershipDto> {
+    return this.api.patch<MembershipDto>('/memberships/' + id + '/request-cancellation', { reason }).pipe(map(r => r.data));
+  }
+  rejectCancellation(id: number, reason: string): Observable<MembershipDto> {
+    return this.api.patch<MembershipDto>('/memberships/' + id + '/reject-cancellation', { reason }).pipe(map(r => r.data));
+  }
+  freezeMembership(id: number, days: number): Observable<MembershipDto> {
+    return this.api.patch<MembershipDto>('/memberships/' + id + '/freeze?days=' + days, {}).pipe(map(r => r.data));
+  }
+  confirmMembership(id: number): Observable<MembershipDto> {
+    return this.api.patch<MembershipDto>(`/memberships/${id}/confirm`, {}).pipe(map(r => r.data));
   }
   cancelMembership(id: number, reason?: string): Observable<MembershipDto> {
     return this.api.patch<MembershipDto>(`/memberships/${id}/cancel`, { reason }).pipe(map(r => r.data));
+  }
+  closeReviewedOrder(id: number, reason: string): Observable<MembershipDto> {
+    return this.api.patch<MembershipDto>(`/memberships/${id}/close-review`, { reason }).pipe(map(r => r.data));
   }
 
   // ===== ROOMS =====
@@ -286,8 +375,8 @@ export class GymApiService {
     specialties?: string[];
     certifications?: string[];
     bio?: string;
+    trainerLevel?: TrainerLevel;
     experienceYears?: number;
-    hourlyRate?: number;
   }): Observable<TrainerDto> {
     return this.api.post<TrainerDto>('/trainers', body).pipe(map(r => r.data));
   }
@@ -299,8 +388,8 @@ export class GymApiService {
     specialties?: string[];
     certifications?: string[];
     bio?: string | null;
+    trainerLevel?: TrainerLevel;
     experienceYears?: number | null;
-    hourlyRate?: number | null;
   }): Observable<TrainerDto> {
     return this.api.put<TrainerDto>(`/trainers/${id}`, body).pipe(map(r => r.data));
   }
@@ -311,12 +400,35 @@ export class GymApiService {
     return this.api.delete<void>(`/trainers/${id}`).pipe(map(() => undefined));
   }
 
+  getPtOverview(month: string, trainerId?: number): Observable<PtOverview> {
+    return this.api.get<PtOverview>(trainerId ? `/pt/trainers/${trainerId}` : '/pt/my', { month }).pipe(map(r => r.data));
+  }
+  setPtSettings(id: number, body: PtSettings) {
+    return this.api.put<void>(`/pt/trainers/${id}`, body);
+  }
+  setPtPackages(id: number, allPackages: boolean, packageIds: number[]) {
+    return this.api.put<void>('/pt/trainers/' + id + '/packages', { allPackages, packageIds });
+  }
+  ptAttendance(id: number, action: 'report' | 'verify', status: 'COMPLETED' | 'NO_SHOW', reason?: string) {
+    return this.api.post<void>(`/pt/bookings/${id}/${action}`, { status, reason });
+  }
+  confirmPt(id: number) {
+    return this.api.post<void>(`/pt/bookings/${id}/confirm`);
+  }
+  trainerAbsent(id: number, reason: string) {
+    return this.api.post<void>('/pt/bookings/' + id + '/trainer-absent', { reason });
+  }
+
   // ===== SCHEDULES =====
   getSchedules(params?: {
     keyword?: string;
     roomId?: number;
     trainerId?: number;
     status?: ScheduleStatus;
+    personalTraining?: boolean;
+    tier?: string;
+    packageId?: number;
+    availableOnly?: boolean;
     fromTime?: string;
     toTime?: string;
     page?: number;
@@ -326,44 +438,39 @@ export class GymApiService {
   }): Observable<PageResponse<ScheduleDto>> {
     return this.api.get<PageResponse<ScheduleDto>>('/schedules', params).pipe(map(r => r.data));
   }
-  createSchedule(body: {
-    title: string;
-    category?: string;
-    intensity?: ScheduleIntensity;
-    description?: string;
-    roomId: number;
-    trainerId?: number | null;
-    startTime: string;
-    endTime: string;
-    capacity: number;
-  }): Observable<ScheduleDto> {
+  createSchedule(body: ScheduleInput): Observable<ScheduleDto> {
     return this.api.post<ScheduleDto>('/schedules', body).pipe(map(r => r.data));
   }
-  updateSchedule(id: number, body: {
-    title: string;
-    category?: string;
-    intensity?: ScheduleIntensity;
-    description?: string;
-    roomId: number;
-    trainerId?: number | null;
-    startTime: string;
-    endTime: string;
-    capacity: number;
-  }): Observable<ScheduleDto> {
-    return this.api.put<ScheduleDto>(`/schedules/${id}`, body).pipe(map(r => r.data));
+  createWeeklySchedules(schedule: ScheduleInput, daysOfWeek: string[], repeatUntil: string): Observable<ScheduleDto[]> {
+    return this.api.post<ScheduleDto[]>('/schedules/weekly', { schedule, daysOfWeek, repeatUntil }).pipe(map(r => r.data));
   }
-  cancelSchedule(id: number, reason?: string): Observable<ScheduleDto> {
+  updateSchedule(id: number, body: ScheduleInput, scope = "ONE"): Observable<ScheduleDto> {
+    return this.api.put<ScheduleDto>(`/schedules/${id}?scope=${scope}`, body).pipe(map(r => r.data));
+  }
+  cancelSchedule(id: number): Observable<ScheduleDto> {
     return this.api.delete<ScheduleDto>(`/schedules/${id}`).pipe(map(r => r.data));
   }
 
   // ===== BOOKINGS =====
-  getBookings(params?: { keyword?: string; memberId?: number; scheduleId?: number; status?: BookingStatus; page?: number; size?: number }): Observable<PageResponse<BookingDto>> {
+  getBookings(params?: { awaitingAttendance?: boolean; keyword?: string; memberId?: number; scheduleId?: number; status?: BookingStatus; page?: number; size?: number }): Observable<PageResponse<BookingDto>> {
     return this.api.get<PageResponse<BookingDto>>('/bookings', params).pipe(map(r => r.data));
   }
   getMyBookings(params?: { status?: BookingStatus; page?: number; size?: number }): Observable<PageResponse<BookingDto>> {
     return this.api.get<PageResponse<BookingDto>>('/bookings/my', params).pipe(map(r => r.data));
   }
-  createBooking(body: { memberId?: number; scheduleId: number; notes?: string }): Observable<BookingDto> {
+  myWaitlist(): Observable<number[]> {
+    return this.api.get<number[]>('/bookings/waitlist').pipe(map(r => r.data));
+  }
+
+  joinWaitlist(scheduleId: number, membershipId: number) {
+    return this.api.post<void>('/bookings/waitlist', { scheduleId, membershipId });
+  }
+
+  leaveWaitlist(scheduleId: number) {
+    return this.api.delete<void>('/bookings/waitlist/' + scheduleId);
+  }
+
+  createBooking(body: { memberId?: number; membershipId?: number; scheduleId: number; notes?: string }): Observable<BookingDto> {
     return this.api.post<BookingDto>('/bookings', body).pipe(map(r => r.data));
   }
   cancelBooking(id: number, reason?: string): Observable<BookingDto> {
@@ -374,17 +481,14 @@ export class GymApiService {
   }
 
   // ===== PAYMENTS =====
+  getSepayStatus(): Observable<SepayStatus | null> {
+    return this.api.get<SepayStatus>('/payments/sepay').pipe(
+      map(response => response.data),
+      catchError(() => of(null))
+    );
+  }
   createQrPayment(body: { membershipId: number; notes?: string }): Observable<PaymentDto> {
     return this.api.post<PaymentDto>('/payments/create-qr', body).pipe(map(r => r.data));
-  }
-  createDirectPayment(body: {
-    membershipId: number;
-    method: PaymentMethod;
-    confirmedImmediately?: boolean;
-    bankTransactionRef?: string;
-    notes?: string;
-  }): Observable<PaymentDto> {
-    return this.api.post<PaymentDto>('/payments/direct', body).pipe(map(r => r.data));
   }
   getPaymentById(id: number): Observable<PaymentDto> {
     return this.api.get<PaymentDto>(`/payments/${id}`).pipe(map(r => r.data));
@@ -395,8 +499,8 @@ export class GymApiService {
   cancelPayment(id: number, reason?: string): Observable<PaymentDto> {
     return this.api.post<PaymentDto>(`/payments/${id}/cancel`, { reason }).pipe(map(r => r.data));
   }
-  refundPayment(id: number, body: { refundAmount: number; reason: string; cancelMembership?: boolean }): Observable<PaymentDto> {
-    return this.api.post<PaymentDto>(`/payments/${id}/refund`, body).pipe(map(r => r.data));
+  reconcilePayment(id: number): Observable<PaymentDto> {
+    return this.api.post<PaymentDto>(`/payments/${id}/reconcile`, {}).pipe(map(r => r.data));
   }
 
   // ===== CHECK-IN =====
@@ -406,28 +510,28 @@ export class GymApiService {
   rotateMyQr(): Observable<MyQrDto> {
     return this.api.post<MyQrDto>('/checkin/my-qr/rotate', {}).pipe(map(r => r.data));
   }
-  scanCheckIn(body: { code: string; method?: CheckInMethod; bookingId?: number }): Observable<CheckInDto> {
+  previewManualCheckIn(code: string): Observable<CheckInMember> {
+    return this.api.get<CheckInMember>('/checkin/manual-preview', { code }).pipe(map(r => r.data));
+  }
+  scanCheckIn(body: { code: string; method?: CheckInMethod; bookingId?: number; verifiedMemberId?: number }): Observable<CheckInDto> {
     return this.api.post<CheckInDto>('/checkin/scan', body).pipe(map(r => r.data));
   }
-  checkOut(id: number): Observable<CheckInDto> {
-    return this.api.patch<CheckInDto>(`/checkin/${id}/checkout`, {}).pipe(map(r => r.data));
+  workoutSessions(id: number): Observable<WorkoutSession[]> {
+    return this.api.get<WorkoutSession[]>(`/checkin/${id}/sessions`).pipe(map(r => r.data));
+  }
+  confirmWorkout(id: number, bookingIds: number[]): Observable<CheckInDto> {
+    return this.api.patch<CheckInDto>(`/checkin/${id}/finish`, bookingIds).pipe(map(r => r.data));
+  }
+  checkOut(id: number, missedExitTime?: string, exitOnly = false): Observable<CheckInDto> {
+    return this.api.patch<CheckInDto>(`/checkin/${id}/checkout`, { missedExitTime, exitOnly }).pipe(map(r => r.data));
   }
   getCheckInHistory(params?: { keyword?: string; memberId?: number; status?: CheckInStatus; successfulOnly?: boolean; page?: number; size?: number }): Observable<PageResponse<CheckInDto>> {
     return this.api.get<PageResponse<CheckInDto>>('/checkin/history', params).pipe(map(r => r.data));
   }
 
   // ===== AI COACH =====
-  chatAiCoach(
-    message: string,
-    context?: { memberId?: number | null; currentRoute?: string | null }
-  ): Observable<AiCoachChatResponseDto> {
-    return this.api
-      .post<AiCoachChatResponseDto>('/ai-coach/chat', {
-        message,
-        memberId: context?.memberId ?? undefined,
-        currentRoute: context?.currentRoute ?? undefined
-      })
-      .pipe(map(r => r.data));
+  chatAiCoach(message: string): Observable<AiCoachChatResponseDto> {
+    return this.api.post<AiCoachChatResponseDto>('/ai-coach/chat', { message }).pipe(map(r => r.data));
   }
   getAiCoachHistory(page = 0, size = 30): Observable<PageResponse<ChatMessageDto>> {
     return this.api.get<PageResponse<ChatMessageDto>>('/ai-coach/history', { page, size }).pipe(map(r => r.data));

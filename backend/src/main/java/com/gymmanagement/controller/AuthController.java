@@ -11,6 +11,9 @@ import com.gymmanagement.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import org.springframework.security.access.prepost.PreAuthorize;
+import com.gymmanagement.exception.BadRequestException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +26,34 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
+
+    public record Reset(@NotBlank @Email @Size(max=150) String email,
+                        @NotBlank @Size(max=64) String code,
+                        @NotBlank @Size(min=6,max=72) String password) {}
+
+    public record SetPassword(@NotBlank @Size(min = 6, max = 72) String newPassword) {}
+
+    @PutMapping("/users/{id}/password")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Đặt mật khẩu cho nhân viên, PT hoặc hội viên")
+    public ApiResponse<Void> setPassword(@PathVariable long id, @Valid @RequestBody SetPassword request) {
+        authService.setUserPassword(id, request.newPassword());
+        return ApiResponse.ok("Đã đặt mật khẩu");
+    }
+
+    @PostMapping("/reset-code/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<String>> issue(@PathVariable long id) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.ok("Mã có hiệu lực 10 phút", authService.issueResetCode(id)));
+    }
+
+    @PostMapping("/reset-password")
+    public ApiResponse<Boolean> redeem(@Valid @RequestBody Reset data) {
+        if (!authService.redeem(data.email(), data.code(), data.password()))
+            throw new BadRequestException("Email hoặc mã đặt lại không hợp lệ, đã sử dụng hoặc hết hạn");
+        return ApiResponse.ok(true);
+    }
 
     @PostMapping("/login")
     @Operation(summary = "Đăng nhập bằng email và mật khẩu")

@@ -1,8 +1,8 @@
 import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterModule } from '@angular/router';
-import { AuthService } from '../../core/services/auth.service';
+import { ActivatedRoute, RouterModule } from '@angular/router';
+import { AuthService, authTarget } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { ToastService } from '../../core/services/toast.service';
 import { LangSwitcherComponent } from '../../shared/components/lang-switcher/lang-switcher.component';
@@ -18,6 +18,7 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 })
 export class RegisterComponent {
   readonly auth = inject(AuthService);
+  readonly target = authTarget(inject(ActivatedRoute).snapshot.queryParamMap);
   readonly toast = inject(ToastService);
   readonly i18n = inject(I18nService);
 
@@ -55,7 +56,7 @@ export class RegisterComponent {
         email: this.email.trim(),
         phone: this.phone.trim(),
         password: this.password
-      })
+      }, this.target)
       .subscribe({
         next: (user) => {
           this.isSubmitting.set(false);

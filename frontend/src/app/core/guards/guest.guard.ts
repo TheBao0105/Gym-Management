@@ -1,13 +1,13 @@
 import { inject } from '@angular/core';
 import { CanActivateFn } from '@angular/router';
-import { AuthService } from '../services/auth.service';
+import { AuthService, authTarget } from '../services/auth.service';
 
-export const guestGuard: CanActivateFn = () => {
+export const guestGuard: CanActivateFn = route => {
   const auth = inject(AuthService);
   const currentUser = auth.currentUser();
 
   if (auth.isLoggedIn() && currentUser) {
-    auth.redirectByRole(currentUser.role);
+    auth.redirectByRole(currentUser.role, authTarget(route.queryParamMap));
     return false;
   }
 

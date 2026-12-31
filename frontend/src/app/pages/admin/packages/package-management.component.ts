@@ -1,7 +1,8 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { RouterLink } from '@angular/router';
+import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
@@ -9,16 +10,39 @@ import { PaginationComponent } from '../../../shared/components/pagination/pagin
 import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
+  PACKAGE_CATALOG,
   PackageCategory,
   PackageDto,
   PackageStatus
 } from '../../../core/models/api.models';
-import { finalize } from 'rxjs';
+import { finalize, Subscription } from 'rxjs';
+
+const DEFAULT_PACKAGE_FORM: {
+  code: string;
+  name: string;
+  description: string;
+  category: PackageCategory;
+  price: number;
+  originalPrice: number | null;
+  durationDays: number;
+  ptSessionsIncluded: number;
+  popular: boolean;
+} = {
+  code: '',
+  name: '',
+  description: '',
+  category: 'SELF',
+  price: 1200000,
+  originalPrice: null,
+  durationDays: 30,
+  ptSessionsIncluded: 0,
+  popular: false
+};
 
 @Component({
   selector: 'app-package-management',
   standalone: true,
-  imports: [CommonModule, FormsModule, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
+  imports: [CommonModule, FormsModule, RouterLink, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   templateUrl: './package-management.component.html',
   styleUrl: './package-management.component.scss'
 })
@@ -28,6 +52,7 @@ export class PackageManagementComponent implements OnInit {
   readonly i18n = inject(I18nService);
   private readonly toast = inject(ToastService);
 
+  readonly categories = PACKAGE_CATALOG;
   packages = signal<PackageDto[]>([]);
   loading = signal(true);
   error = signal<string | null>(null);
@@ -47,43 +72,28 @@ export class PackageManagementComponent implements OnInit {
   deleteDialogOpen = signal(false);
   deletingPkg = signal<PackageDto | null>(null);
 
-  form: {
-    code: string;
-    name: string;
-    description: string;
-    category: PackageCategory;
-    price: number;
-    originalPrice: number | null;
-    durationDays: number;
-    durationMonths: number;
-    ptSessionsIncluded: number;
-    allowSauna: boolean;
-    allowGuests: boolean;
-    popular: boolean;
-  } = {
-    code: '',
-    name: '',
-    description: '',
-    category: 'GOLD',
-    price: 1200000,
-    originalPrice: null,
-    durationDays: 30,
-    durationMonths: 1,
-    ptSessionsIncluded: 0,
-    allowSauna: false,
-    allowGuests: false,
-    popular: false
-  };
+  form = { ...DEFAULT_PACKAGE_FORM };
   benefitsText = '';
+
+  constructor() {
+    watchGymChanges(() => {
+      if (this.listRequest && !this.listRequest.closed) return false;
+      if (this.submitting() || this.modalOpen() || this.deleteDialogOpen()) return false;
+      return this.loadPackages(true);
+    });
+  }
 
   ngOnInit(): void {
     this.loadPackages();
   }
 
-  loadPackages(): void {
-    this.loading.set(true);
+  private listRequest?: Subscription;
+
+  loadPackages(quiet = false): void {
+    this.listRequest?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.listRequest = this.gymApi
       .getPackages({
         keyword: this.keyword.trim() || undefined,
         category: this.categoryFilter || undefined,
@@ -114,20 +124,7 @@ export class PackageManagementComponent implements OnInit {
 
   openCreateModal(): void {
     this.editingPkg.set(null);
-    this.form = {
-      code: '',
-      name: '',
-      description: '',
-      category: 'GOLD',
-      price: 1200000,
-      originalPrice: null,
-      durationDays: 30,
-      durationMonths: 1,
-      ptSessionsIncluded: 0,
-      allowSauna: false,
-      allowGuests: false,
-      popular: false
-    };
+    this.form = { ...DEFAULT_PACKAGE_FORM };
     this.benefitsText = '';
     this.modalOpen.set(true);
   }
@@ -138,14 +135,11 @@ export class PackageManagementComponent implements OnInit {
       code: p.code,
       name: p.name,
       description: p.description || '',
-      category: p.category || 'GOLD',
+      category: p.category || 'SELF',
       price: p.price,
       originalPrice: p.originalPrice,
       durationDays: p.durationDays,
-      durationMonths: p.durationMonths,
       ptSessionsIncluded: p.ptSessionsIncluded || 0,
-      allowSauna: p.allowSauna,
-      allowGuests: p.allowGuests,
       popular: p.popular
     };
     this.benefitsText = (p.benefits || []).join('\n');
@@ -156,71 +150,60 @@ export class PackageManagementComponent implements OnInit {
     if (!this.submitting()) this.modalOpen.set(false);
   }
 
+  get includesPt(): boolean {
+    return this.form.category === 'PREMIUM' || this.form.category === 'PT_ONLY';
+  }
+
+  changeTier(): void {
+    if (!this.includesPt) this.form.ptSessionsIncluded = 0;
+  }
+
   savePackage(): void {
-    if (!this.form.name.trim() || (!this.editingPkg() && !this.form.code.trim())) {
+    if (this.includesPt && (!Number.isInteger(this.form.ptSessionsIncluded) || this.form.ptSessionsIncluded < 1)) {
+      this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('schedule.ptMinimum'));
+      return;
+    }
+    const editing = this.editingPkg();
+    const form = this.form;
+    if (!form.name.trim() || (!editing && !form.code.trim())) {
       this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.packageCodeAndNameRequired'));
       return;
     }
 
-    const benefits = this.benefitsText
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const details = {
+      name: form.name.trim(),
+      benefits: this.benefitsText.split('\n').map(line => line.trim()).filter(Boolean),
+      price: Number(form.price),
+      durationDays: Number(form.durationDays),
+      category: form.category,
+      ptSessionsIncluded: Number(form.ptSessionsIncluded || 0),
+      popular: form.popular
+    };
+    const description = form.description.trim() || undefined;
+    const originalPrice = form.originalPrice ? Number(form.originalPrice) : undefined;
 
     this.submitting.set(true);
-    const editing = this.editingPkg();
-    if (editing) {
-      this.gymApi
-        .updatePackage(editing.id, {
-          name: this.form.name.trim(),
-          description: this.form.description.trim() || null,
-          benefits,
-          price: Number(this.form.price),
-          originalPrice: this.form.originalPrice ? Number(this.form.originalPrice) : null,
-          durationDays: Number(this.form.durationDays),
-          durationMonths: Number(this.form.durationMonths),
-          category: this.form.category,
-          ptSessionsIncluded: Number(this.form.ptSessionsIncluded || 0),
-          allowSauna: this.form.allowSauna,
-          allowGuests: this.form.allowGuests,
-          popular: this.form.popular
+    const request = editing
+      ? this.gymApi.updatePackage(editing.id, {
+          ...details,
+          description: description ?? null,
+          originalPrice: originalPrice ?? null,
+          // Keep the existing month value for edits unrelated to duration.
+          durationMonths: editing.durationDays === form.durationDays ? editing.durationMonths : undefined
         })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: () => {
-            this.modalOpen.set(false);
-            this.toast.success(this.i18n.t('package.toastUpdated'));
-            this.loadPackages();
-          },
-          error: (err) => this.toast.error(this.i18n.t('member.toastUpdateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
-        });
-    } else {
-      this.gymApi
-        .createPackage({
-          code: this.form.code.trim(),
-          name: this.form.name.trim(),
-          description: this.form.description.trim() || undefined,
-          benefits,
-          price: Number(this.form.price),
-          originalPrice: this.form.originalPrice ? Number(this.form.originalPrice) : undefined,
-          durationDays: Number(this.form.durationDays),
-          durationMonths: Number(this.form.durationMonths),
-          category: this.form.category,
-          ptSessionsIncluded: Number(this.form.ptSessionsIncluded || 0),
-          allowSauna: this.form.allowSauna,
-          allowGuests: this.form.allowGuests,
-          popular: this.form.popular
-        })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: () => {
-            this.modalOpen.set(false);
-            this.toast.success(this.i18n.t('package.toastCreated'));
-            this.loadPackages();
-          },
-          error: (err) => this.toast.error(this.i18n.t('package.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
-        });
-    }
+      : this.gymApi.createPackage({ ...details, code: form.code.trim(), description, originalPrice });
+
+    request.pipe(finalize(() => this.submitting.set(false))).subscribe({
+      next: () => {
+        this.modalOpen.set(false);
+        this.toast.success(this.i18n.t(editing ? 'package.toastUpdated' : 'package.toastCreated'));
+        this.loadPackages();
+      },
+      error: err => this.toast.error(
+        this.i18n.t(editing ? 'member.toastUpdateError' : 'package.toastCreateError'),
+        err?.error?.message || this.i18n.t('notification.checkDataRetry')
+      )
+    });
   }
 
   toggleStatus(p: PackageDto): void {

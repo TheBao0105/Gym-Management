@@ -1,5 +1,6 @@
 import {
   Component,
+  DestroyRef,
   ElementRef,
   OnDestroy,
   OnInit,
@@ -9,30 +10,23 @@ import {
   inject,
   signal
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
   CheckInDto,
+  CheckInMember,
+  WorkoutSession,
   CheckInMethod,
   CheckInStatus
 } from '../../../core/models/api.models';
-import { finalize } from 'rxjs';
+import { finalize, Subscription } from 'rxjs';
 import jsQR from 'jsqr';
-
-export interface DetectedBarcodeItem {
-  rawValue?: string;
-}
-
-export interface NativeBarcodeDetector {
-  detect(source: ImageBitmapSource): Promise<DetectedBarcodeItem[]>;
-}
-
-export type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => NativeBarcodeDetector;
 
 export interface CameraDeviceOption {
   deviceId: string;
@@ -49,6 +43,7 @@ export interface CameraDeviceOption {
 export class QrCheckinComponent implements OnInit, OnDestroy {
   static readonly SCAN_COOLDOWN_MS = 4000;
 
+  private readonly destroyRef = inject(DestroyRef);
   private readonly gymApi = inject(GymApiService);
   readonly i18n = inject(I18nService);
   private readonly toast = inject(ToastService);
@@ -58,9 +53,13 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
   @ViewChild('manualScanInput') private manualInputRef?: ElementRef<HTMLInputElement>;
 
   scanCode = '';
-  scanMethod: CheckInMethod = 'QR';
+  scanMethod: CheckInMethod = 'MANUAL';
   scanning = signal(false);
   decodingImage = signal(false);
+  readonly manualPreview = signal<CheckInMember | null>(null);
+  readonly scanBusy = computed(() => this.scanning() || this.decodingImage() || !!this.manualPreview());
+  readonly failedPhoto = signal<string | null>(null);
+  identityChecked = false;
   lastResult = signal<CheckInDto | null>(null);
   scanErrorBanner = signal<string | null>(null);
 
@@ -80,11 +79,13 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
   availableCameras = signal<CameraDeviceOption[]>([]);
   selectedDeviceId = '';
 
-  private mediaStream: MediaStream | null = null;
+  protected mediaStream: MediaStream | null = null;
+  private cameraRun = 0;
   private scanCanvas: HTMLCanvasElement | null = null;
   private scanCanvasCtx: CanvasRenderingContext2D | null = null;
   private detectTimer: ReturnType<typeof setInterval> | null = null;
   private detectingFrame = false;
+  private visibleQr = '';
   private lastDetectedValue = '';
   private lastDetectedAtMs = 0;
 
@@ -99,18 +100,22 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
 
   keyword = '';
   statusFilter: CheckInStatus | '' = '';
+  private listRequest?: Subscription;
+
+  constructor() {
+    watchGymChanges(() => {
+      if ((this.listRequest && !this.listRequest.closed) || this.scanBusy() || this.visitBusy()) return false;
+      return this.loadHistory(true);
+    });
+  }
 
   ngOnInit(): void {
     this.loadHistory();
   }
 
   ngOnDestroy(): void {
+    this.listRequest?.unsubscribe();
     this.stopCamera();
-  }
-
-  isBarcodeDetectorSupported(): boolean {
-    if (!isPlatformBrowser(this.platformId)) return false;
-    return typeof (globalThis as { BarcodeDetector?: unknown }).BarcodeDetector === 'function';
   }
 
   isMediaDevicesSupported(): boolean {
@@ -135,6 +140,8 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
       return;
     }
 
+    this.stopCamera();
+    const run = this.cameraRun;
     this.startingCamera.set(true);
     try {
       const videoConstraints: MediaTrackConstraints = this.selectedDeviceId
@@ -146,28 +153,40 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
         audio: false
       });
 
-      this.stopStreamTracks();
+      // Permission can resolve after navigation, stop, or a camera switch.
+      if (run !== this.cameraRun) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       this.mediaStream = stream;
       this.ensureScanCanvas();
+      if (!this.scanCanvasCtx) {
+        this.stopCamera(true);
+        this.cameraErrorKey.set('checkin.errCameraGeneric');
+        return;
+      }
       this.cameraActive.set(true);
 
-      await this.refreshCameraDevices();
-      this.attachStreamToVideo();
       this.startDetectionLoop();
+      await this.refreshCameraDevices(run);
     } catch (err: unknown) {
-      this.stopCamera(false);
+      if (run !== this.cameraRun) return;
+      this.stopCamera();
       this.cameraErrorKey.set(this.resolveCameraErrorKey(err));
     } finally {
-      this.startingCamera.set(false);
+      if (run === this.cameraRun) this.startingCamera.set(false);
     }
   }
 
   stopCamera(focusManualInput = false): void {
+    this.cameraRun++;
+    this.startingCamera.set(false);
     if (this.detectTimer) {
       clearInterval(this.detectTimer);
       this.detectTimer = null;
     }
     this.detectingFrame = false;
+    this.visibleQr = '';
     this.stopStreamTracks();
     if (this.cameraVideoRef?.nativeElement) {
       this.cameraVideoRef.nativeElement.srcObject = null;
@@ -195,7 +214,7 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
 
   shouldProcessScannedCode(rawValue: string, nowMs: number = Date.now()): boolean {
     const trimmed = rawValue.trim();
-    if (!trimmed || this.scanning()) {
+    if (!trimmed || this.scanBusy()) {
       return false;
     }
     if (
@@ -210,18 +229,48 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
   }
 
   handleDetectedQrValue(rawValue: string, nowMs: number = Date.now()): boolean {
-    if (!this.shouldProcessScannedCode(rawValue, nowMs)) {
+    const code = rawValue.trim();
+    if (!code) {
+      this.visibleQr = '';
       return false;
     }
-    this.executeScan(rawValue.trim(), 'QR');
+    // A card held in view is still one presentation, even after the cooldown.
+    if (code === this.visibleQr || !this.shouldProcessScannedCode(code, nowMs)) return false;
+    this.visibleQr = code;
+    this.executeScan(code);
     return true;
   }
 
   submitScan(): void {
     const code = this.scanCode.trim();
-    if (!code) return;
-    const effectiveMethod: CheckInMethod = code.startsWith('GYM_QR:') ? 'QR' : this.scanMethod;
-    this.executeScan(code, effectiveMethod);
+    if (!code || this.scanBusy()) return;
+    if (this.scanMethod === 'QR' || /^GYM_QR:/i.test(code)) {
+      this.executeScan(code);
+      return;
+    }
+    this.scanning.set(true);
+    this.lastResult.set(null);
+    this.scanErrorBanner.set(null);
+    this.failedPhoto.set(null);
+    this.gymApi.previewManualCheckIn(code)
+      .pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.scanning.set(false)))
+      .subscribe({
+        next: member => this.manualPreview.set(member),
+        error: err => this.showScanError(err?.error?.message || this.i18n.t('checkin.errInvalidScanCode'))
+      });
+  }
+
+  cancelManual(): void {
+    this.manualPreview.set(null);
+    this.identityChecked = false;
+    this.scanCode = '';
+  }
+
+  confirmManual(): void {
+    const member = this.manualPreview();
+    if (!member || !this.identityChecked || this.scanning()) return;
+    this.cancelManual();
+    this.executeScan(member.memberCode, member.memberId);
   }
 
   onQrImageSelected(event: Event): void {
@@ -231,38 +280,43 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
     if (input) {
       input.value = '';
     }
-    if (!file) return;
+    if (!file || this.scanBusy()) return;
 
     this.decodingImage.set(true);
+    this.lastResult.set(null);
     this.scanErrorBanner.set(null);
 
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(objectUrl);
+      if (this.destroyRef.destroyed) return;
+      let decoded: string | null = null;
       try {
-        const decoded = this.decodeQrFromImageElement(img);
-        if (decoded) {
-          this.executeScan(decoded, 'QR');
-        } else {
-          const msg = this.i18n.t('checkin.errNoQrInImage');
-          this.lastResult.set(null);
-          this.scanErrorBanner.set(msg);
-          this.toast.error(this.i18n.t('checkin.toastScanError'), msg);
-        }
-      } finally {
-        this.decodingImage.set(false);
+        decoded = this.decodeQrFromImageElement(img);
+      } catch {
+        // Decoding may fail even for a file the browser could open.
+      }
+      this.decodingImage.set(false);
+      if (decoded) {
+        this.executeScan(decoded);
+      } else {
+        this.showScanError(this.i18n.t('checkin.errNoQrInImage'));
       }
     };
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
+      if (this.destroyRef.destroyed) return;
       this.decodingImage.set(false);
-      const msg = this.i18n.t('checkin.errNoQrInImage');
-      this.lastResult.set(null);
-      this.scanErrorBanner.set(msg);
-      this.toast.error(this.i18n.t('checkin.toastScanError'), msg);
+      this.showScanError(this.i18n.t('checkin.errNoQrInImage'));
     };
     img.src = objectUrl;
+  }
+
+  private showScanError(msg: string): void {
+    this.lastResult.set(null);
+    this.scanErrorBanner.set(msg);
+    this.toast.error(this.i18n.t('checkin.toastScanError'), msg);
   }
 
   private decodeQrFromImageElement(img: HTMLImageElement): string | null {
@@ -299,13 +353,16 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
     return null;
   }
 
-  private executeScan(code: string, method: CheckInMethod): void {
+  private executeScan(code: string, verifiedMemberId?: number): void {
+    if (this.scanning() || this.destroyRef.destroyed) return;
     this.scanning.set(true);
+    this.lastResult.set(null);
+    this.failedPhoto.set(null);
     this.scanErrorBanner.set(null);
 
     this.gymApi
-      .scanCheckIn({ code, method })
-      .pipe(finalize(() => this.scanning.set(false)))
+      .scanCheckIn(verifiedMemberId === undefined ? { code, method: 'QR' } : { code, method: 'MANUAL', verifiedMemberId })
+      .pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.scanning.set(false)))
       .subscribe({
         next: (res) => {
           this.lastResult.set(res);
@@ -318,19 +375,15 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
           }
           this.loadHistory();
         },
-        error: (err) => {
-          const msg = err?.error?.message || this.i18n.t('checkin.errInvalidScanCode');
-          this.lastResult.set(null);
-          this.scanErrorBanner.set(msg);
-          this.toast.error(this.i18n.t('checkin.toastScanError'), msg);
-        }
+        error: err => this.showScanError(err?.error?.message || this.i18n.t('checkin.errInvalidScanCode'))
       });
   }
 
-  private async refreshCameraDevices(): Promise<void> {
+  private async refreshCameraDevices(run: number): Promise<void> {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
+      if (run !== this.cameraRun) return;
       const videoInputs = devices
         .filter((d) => d.kind === 'videoinput')
         .map((d, idx) => ({
@@ -339,25 +392,15 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
         }));
       this.availableCameras.set(videoInputs);
     } catch {
-      this.availableCameras.set([]);
+      if (run === this.cameraRun) this.availableCameras.set([]);
     }
-  }
-
-  private attachStreamToVideo(): void {
-    setTimeout(() => {
-      const videoEl = this.cameraVideoRef?.nativeElement;
-      if (videoEl && this.mediaStream) {
-        videoEl.srcObject = this.mediaStream;
-        videoEl.play?.().catch(() => {});
-      }
-    }, 0);
   }
 
   private ensureScanCanvas(): void {
     if (!isPlatformBrowser(this.platformId) || typeof document === 'undefined') {
       return;
     }
-    if (!this.scanCanvas) {
+    if (!this.scanCanvasCtx) {
       this.scanCanvas = document.createElement('canvas');
       this.scanCanvasCtx = this.scanCanvas.getContext('2d', { willReadFrequently: true });
     }
@@ -368,14 +411,13 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
       clearInterval(this.detectTimer);
     }
     this.detectTimer = setInterval(() => {
-      if (!this.cameraActive() || this.detectingFrame || this.scanning()) {
+      if (!this.cameraActive() || this.detectingFrame || this.scanBusy()) {
         return;
       }
       const videoEl = this.cameraVideoRef?.nativeElement;
       if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
         return;
       }
-      this.ensureScanCanvas();
       if (!this.scanCanvas || !this.scanCanvasCtx) {
         return;
       }
@@ -400,9 +442,7 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
           inversionAttempts: 'attemptBoth'
         });
 
-        if (qrResult?.data?.trim()) {
-          this.handleDetectedQrValue(qrResult.data);
-        }
+        this.handleDetectedQrValue(qrResult?.data ?? '');
       } catch {
         // Bỏ qua frame lỗi tạm thời, không ngắt camera
       } finally {
@@ -434,10 +474,11 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
     return 'checkin.errCameraGeneric';
   }
 
-  loadHistory(): void {
-    this.loading.set(true);
+  loadHistory(quiet = false): void {
+    this.listRequest?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.listRequest = this.gymApi
       .getCheckInHistory({
         keyword: this.keyword.trim() || undefined,
         status: this.statusFilter || undefined,
@@ -448,6 +489,9 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (res) => {
           this.history.set(res.content || []);
+          const latest = this.lastResult();
+          const current = latest && res.content?.find(row => row.id === latest.id);
+          if (current) this.lastResult.set(current.status === 'AUTO_CLOSED' ? null : current);
           this.totalElements.set(res.totalElements || 0);
           this.totalPages.set(res.totalPages || 0);
         },
@@ -465,36 +509,107 @@ export class QrCheckinComponent implements OnInit, OnDestroy {
     this.loadHistory();
   }
 
-  doCheckOut(c: CheckInDto): void {
-    this.gymApi.checkOut(c.id).subscribe({
+  readonly visit = signal<CheckInDto | null>(null);
+  readonly sessions = signal<WorkoutSession[]>([]);
+  readonly visitBusy = signal(false);
+  readonly selectedIds = new Set<number>();
+  exitOnly = false;
+  missedExitTime = '';
+
+  openVisit(c: CheckInDto, exitOnly = false): void {
+    if (this.visitBusy()) return;
+    this.exitOnly = exitOnly;
+    this.missedExitTime = '';
+    this.selectedIds.clear();
+    this.sessions.set([]);
+    this.visit.set(c);
+    if (exitOnly || c.status === 'AUTO_CLOSED') return;
+    this.visitBusy.set(true);
+    this.gymApi.workoutSessions(c.id).pipe(takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.visitBusy.set(false))).subscribe({
+      next: rows => this.sessions.set(rows),
+      error: err => {
+        this.visit.set(null);
+        this.toast.error(err.error?.message || this.i18n.t('notification.actionFailed'));
+      }
+    });
+  }
+
+  confirmVisit(c: CheckInDto): void {
+    if (this.visitBusy()) return;
+    this.visitBusy.set(true);
+    this.gymApi.confirmWorkout(c.id, [...this.selectedIds]).pipe(takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.visitBusy.set(false))).subscribe({
+      next: updated => {
+        this.visit.set(null);
+        this.toast.success(this.i18n.t('checkin.waitCheckout'));
+        this.refreshVisit(updated);
+      },
+      error: err => this.toast.error(err.error?.message || this.i18n.t('notification.actionFailed'))
+    });
+  }
+
+  private refreshVisit(updated: CheckInDto): void {
+    if (this.lastResult()?.id === updated.id) this.lastResult.set(updated);
+    this.loadHistory();
+  }
+
+  confirmPt(c: CheckInDto, bookingId: number): void {
+    if (this.visitBusy() || c.status !== 'CHECKED_OUT' ||
+        !c.pendingPtSessions?.some(s => s.bookingId === bookingId && s.report === 'COMPLETED')) return;
+    this.visitBusy.set(true);
+    this.gymApi.confirmPt(bookingId).pipe(takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.visitBusy.set(false))).subscribe({
       next: () => {
-        this.toast.success(
-          this.i18n.t('checkin.toastCheckedOutTitle'),
-          this.i18n.t('checkin.toastCheckedOutMsg', { name: c.memberName })
-        );
+        this.toast.success(this.i18n.t('checkin.ptConfirmed'));
         this.loadHistory();
+      },
+      error: err => this.toast.error(err.error?.message || this.i18n.t('notification.actionFailed'))
+    });
+  }
+
+  doCheckOut(c: CheckInDto): void {
+    if (this.visitBusy() || (c.status === 'AUTO_CLOSED' && !this.missedExitTime)) return;
+    this.visitBusy.set(true);
+    const checkout = c.status === 'AUTO_CLOSED'
+      ? this.gymApi.checkOut(c.id, this.missedExitTime)
+      : this.visit() && this.exitOnly
+        ? this.gymApi.checkOut(c.id, undefined, true)
+        : this.gymApi.checkOut(c.id);
+    checkout.pipe(takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.visitBusy.set(false))).subscribe({
+      next: updated => {
+        this.visit.set(null);
+        if (updated.pendingPtSessions?.length) {
+          if (this.statusFilter === 'CHECKED_IN') this.statusFilter = '';
+          this.toast.success(this.i18n.t('checkin.toastCheckedOutTitle'), this.statusLabel(updated));
+        } else {
+          this.toast.success(this.i18n.t('checkin.toastCheckedOutTitle'),
+            this.i18n.t(updated.workoutConfirmedAt ? 'checkin.toastCheckedOutMsg' : 'checkin.exitOnly', { name: c.memberName }));
+        }
+        this.refreshVisit(updated);
       },
       error: (err) => this.toast.error(this.i18n.t('checkin.toastCheckoutError'), err?.error?.message || this.i18n.t('notification.actionFailed'))
     });
   }
 
-  statusLabel(s: CheckInStatus): string {
+  statusLabel(visit: CheckInDto): string {
+    const s = visit.status;
+    if (s === 'AUTO_CLOSED') return this.i18n.t('workoutHistory.status.AUTO_CLOSED');
+    if (visit.pendingPtSessions?.length) {
+      if (!visit.pendingPtSessions.some(pt => pt.report === 'COMPLETED')) return this.i18n.t('checkin.waitTrainer');
+      return this.i18n.t(s === 'CHECKED_OUT' ? 'ptPortal.awaitingStaff' : 'ptPortal.awaitingCheckout');
+    }
+    if (visit.workoutConfirmedAt) return this.i18n.t(s === 'CHECKED_OUT' ? 'checkin.successful' : 'checkin.waitCheckout');
     if (s === 'CHECKED_IN') return this.i18n.t('checkin.statusCheckedIn');
     if (s === 'CHECKED_OUT') return this.i18n.t('checkin.statusCheckedOut');
     return this.i18n.t('checkin.statusDenied');
   }
 
   statusClass(s: CheckInStatus): string {
+    if (s === 'AUTO_CLOSED') return 'gp-badge-warning';
     if (s === 'CHECKED_IN') return 'gp-badge-success';
     if (s === 'CHECKED_OUT') return 'gp-badge-neutral';
     return 'gp-badge-danger';
-  }
-
-  formatDateTime(iso: string): string {
-    return this.i18n.formatDateTime(iso);
-  }
-
-  formatTime(iso: string): string {
-    return this.i18n.formatTime(iso);
   }
 }

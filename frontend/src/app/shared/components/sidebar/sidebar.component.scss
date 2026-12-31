@@ -103,15 +103,6 @@
   gap: 3px;
 }
 
-.gp-nav-group-title {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #6d8fb8;
-  padding: 2px 12px 6px;
-  text-transform: uppercase;
-}
-
 .gp-nav-item {
   display: flex;
   align-items: center;
@@ -243,11 +234,14 @@
     top: 0;
     bottom: 0;
     z-index: 50;
+    visibility: hidden;
     transform: translateX(-100%);
-    transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.22s;
   }
 
   .gp-sidebar.mobile-open {
+    visibility: visible;
+    transition-delay: 0s;
     transform: translateX(0);
   }
 

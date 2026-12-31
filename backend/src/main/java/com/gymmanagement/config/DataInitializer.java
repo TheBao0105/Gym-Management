@@ -2,7 +2,6 @@ package com.gymmanagement.config;
 
 import com.gymmanagement.entity.User;
 import com.gymmanagement.enums.Role;
-import com.gymmanagement.enums.UserStatus;
 import com.gymmanagement.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,12 +38,8 @@ public class DataInitializer implements CommandLineRunner {
             return;
         }
 
-        User admin = new User();
-        admin.setEmail(adminEmail.trim().toLowerCase());
-        admin.setPasswordHash(passwordEncoder.encode(adminPassword));
-        admin.setFullName(adminFullName);
-        admin.setRole(Role.ADMIN);
-        admin.setStatus(UserStatus.ACTIVE);
+        User admin = new User(adminFullName, adminEmail.trim().toLowerCase(), null,
+                passwordEncoder.encode(adminPassword), Role.ADMIN);
         userRepository.save(admin);
 
         log.info("Initialized default ADMIN account: {}", admin.getEmail());

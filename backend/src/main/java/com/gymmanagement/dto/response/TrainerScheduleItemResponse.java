@@ -10,6 +10,7 @@ public record TrainerScheduleItemResponse(
         LocalDateTime endTime,
         int capacity,
         int bookedCount,
-        String status
+        String status,
+        boolean personalTraining
 ) {
 }

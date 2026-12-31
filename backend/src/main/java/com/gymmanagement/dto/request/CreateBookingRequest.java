@@ -1,6 +1,7 @@
 package com.gymmanagement.dto.request;
 
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 public record CreateBookingRequest(
@@ -10,6 +11,11 @@ public record CreateBookingRequest(
         Long scheduleId,
 
         @Size(max = 500, message = "Ghi chú tối đa 500 ký tự")
-        String notes
+        String notes,
+
+        @Positive Long membershipId
 ) {
+    public CreateBookingRequest(Long memberId, Long scheduleId, String notes) {
+        this(memberId, scheduleId, notes, null);
+    }
 }

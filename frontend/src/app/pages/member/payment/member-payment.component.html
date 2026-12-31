@@ -1,123 +1,292 @@
 <div class="gp-page">
   <div class="gp-page-header">
     <div>
-      <h1 class="gp-page-title">Gói tập & Thanh toán</h1>
-      <p class="gp-page-subtitle">Quản lý gói tập hiện tại, đăng ký gói mới hoặc gia hạn bằng VietQR</p>
+      <h1 class="gp-page-title">{{ i18n.t('memberPay.membershipsPayments') }}</h1>
+      <p class="gp-page-subtitle">{{ i18n.t('memberPay.manageBuyOrRenewAMembershipViaVi') }}</p>
     </div>
+    <a class="btn btn-secondary" routerLink="/ai-coach">{{ i18n.t('catalog.ask') }}</a>
   </div>
+
+  @if (sepay() === null) {
+    <div class="gp-alert gp-alert-warning">{{ i18n.t('payment.sepayUnavailable') }}</div>
+  } @else if (sepay()?.enabled === false) {
+    <div class="gp-alert gp-alert-warning">{{ i18n.t('payment.sepayOff') }}</div>
+  } @else if (sepay()?.mode === 'TEST') {
+    <div class="gp-alert gp-alert-warning">{{ i18n.t('payment.testNotice') }}</div>
+  }
 
   <!-- Loading -->
   <div class="gp-card gp-state-box" *ngIf="loading()">
     <div class="gp-spinner"></div>
-    <h3>Đang tải thông tin gói tập & thanh toán...</h3>
+    <h3>{{ i18n.t('memberPay.loadingMembershipsAndPayments') }}</h3>
   </div>
 
   <!-- Error -->
   <div class="gp-card gp-state-box" *ngIf="!loading() && error()">
-    <h3>Không thể tải dữ liệu</h3>
+    <h3>{{ i18n.t('memberPay.unableToLoadData') }}</h3>
     <p>{{ error() }}</p>
-    <button type="button" class="btn btn-primary" (click)="loadAll()">Thử lại</button>
+    <button type="button" class="btn btn-primary" (click)="loadAll()">{{ i18n.t('memberPay.tryAgain') }}</button>
   </div>
 
   <ng-container *ngIf="!loading() && !error()">
-    <!-- Pending Membership Banner -->
-    <div class="gp-alert gp-alert-warning" *ngIf="pendingMembership() as pend" style="margin-bottom: 18px;">
-      <div style="flex:1;">
-        <strong>Bạn có đơn đăng ký đang chờ thanh toán:</strong>
-        {{ pend.packageName }} ({{ pend.priceAtPurchase | number:'1.0-0' }} đ).
+    @if (purchasedPass(); as pass) {
+      <section class="gp-alert gp-alert-success order-summary" role="status">
+        <div>
+          <strong>{{ i18n.t('memberPay.paymentSuccessfulText') }}</strong>
+          <h3>{{ pass.packageName }} · {{ i18n.t('memberPay.activeMembership') }}</h3>
+          @if (pass.startDate && pass.endDate) {
+            <p>{{ pass.durationDays }} {{ i18n.t('common.days') }} · {{ i18n.formatDate(pass.startDate) }} – {{ i18n.formatDate(pass.endDate) }}</p>
+          }
+        </div>
+        <div class="order-actions">
+          <a routerLink="/portal/my-qr" class="btn btn-primary">{{ i18n.t('dashboard.portal.openQrBtn') }}</a>
+          @if (canBookWith(pass)) {
+            <a routerLink="/portal/booking" [queryParams]="{membershipId: pass.id, type: pass.groupClasses ? 'group' : 'pt', available: true}" class="btn btn-secondary">{{ i18n.t('catalog.book') }}</a>
+          }
+          <a routerLink="/portal/dashboard" class="btn btn-secondary">{{ i18n.t('catalog.account') }}</a>
+        </div>
+      </section>
+    } @else if (hasUnexpiredPass()) {
+      <div class="gp-alert gp-alert-info order-summary">
+        <span>{{ i18n.t('memberPay.existingPlan') }}</span>
+        @if (activeMembership() || ptPasses().length) {
+          <a routerLink="/portal/my-qr" class="btn btn-primary btn-sm">{{ i18n.t('dashboard.portal.openQrBtn') }}</a>
+        }
       </div>
-      <button type="button" class="btn btn-primary btn-sm" [disabled]="creatingQr()" (click)="payMembershipQr(pend)">
-        {{ creatingQr() ? 'Đang tạo QR...' : 'Thanh toán VietQR ngay' }}
-      </button>
-    </div>
+    }
+    @if (pendingMembership(); as pend) {
+      <section class="gp-alert gp-alert-warning order-summary">
+        <div>
+          <strong>{{ i18n.t(pend.awaitingConfirmation ? 'memberPay.orderProposal' : 'memberPay.registrationAwaitingPayment') }}</strong>
+          <h3>{{ pend.packageName }} · {{ i18n.formatCurrencyVnd(pend.priceAtPurchase) }}</h3>
+          @if (pend.upgradeCredit) {
+            <p>{{ i18n.t('memberPay.closedUpgrade') }}</p>
+          }
+          @if (pend.accessCategory) { <p>{{ i18n.t('access.description' + pend.accessCategory) }}</p> }
+          <p>{{ pend.durationDays }} {{ i18n.t('memberPay.days') }} · {{ pend.ptSessionsIncluded || 0 }} {{ i18n.t('memberPay.oneOnOneSessions') }}</p>
+          <p>{{ i18n.t('memberPay.createdBy') }} {{ pend.createdByName || '—' }} · {{ pend.createdAt | date:'dd/MM/yyyy HH:mm' }}</p>
+          @if (awaitingReview()) {
+            <p>{{ i18n.t('payment.waitReview') }}</p>
+          } @else if (!paymentBlocked()) {
+            @if (pend.awaitingConfirmation) {
+              <p>{{ i18n.t('memberPay.consentHint') }}</p>
+            } @else if (trackedQr()?.membershipId === pend.id) {
+              <p>{{ i18n.t(sepay()?.mode === 'TEST' ? 'payment.waitWebhook' : 'memberPay.checkingPaymentAutomaticallyDoNo') }}</p>
+            }
+            @if (pend.orderExpiresAt) {
+              <p>{{ i18n.t(pend.awaitingConfirmation ? 'memberPay.confirmBy' : 'memberPay.payBy') }} {{ pend.orderExpiresAt | date:'dd/MM/yyyy HH:mm' }}</p>
+            }
+          }
+        </div>
+        @if (!awaitingReview()) {
+          <div class="order-actions">
+            <button type="button" class="btn btn-secondary btn-sm" [disabled]="creatingQr() || submitting()" (click)="cancelling.set(pend)">
+              {{ i18n.t(pend.awaitingConfirmation ? 'memberPay.reject' : 'memberPay.cancelOrder') }}
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" [disabled]="!sepay()?.enabled || paymentBlocked() || creatingQr() || submitting()"
+                    (click)="pend.awaitingConfirmation ? acceptOrder(pend) : payMembershipQr(pend)">
+              {{ i18n.t(creatingQr() ? 'payment.creatingCode' : pend.awaitingConfirmation ? 'payment.confirmOrder' : sepay()?.mode === 'TEST' ? 'payment.simulate' : 'memberPay.payWithVietQR') }}
+            </button>
+          </div>
+        }
+      </section>
+    }
+
+    <ng-template #cancelButton let-pass>
+      @if (pass.refundStatus) {
+        <span class="gp-badge gp-badge-info">{{ i18n.t('payment.legacyRecord') }}</span>
+      } @else {
+        @if (pass.cancellationRequestedAt) {
+          <span class="gp-badge gp-badge-warning">{{ i18n.t('memberPay.cancelWaiting') }}</span>
+        } @else {
+          <button type="button" class="btn btn-secondary btn-sm" [disabled]="submitting() || creatingQr()"
+                  (click)="cancelTarget.set(pass)">{{ i18n.t('memberPay.requestCancel') }}</button>
+        }
+      }
+    </ng-template>
+
+    <p class="gp-cell-sub">{{ i18n.t('memberPay.noRefundPolicy') }}</p>
+    @for (pass of memberships(); track pass.id) {
+      @if (pass.status === 'ACTIVE' && pass.frozenUntil && pass.frozenUntil >= i18n.todayIsoDate()) {
+        <div class="gp-alert gp-alert-info">
+          <span>{{ pass.packageName }} · {{ i18n.membershipStatus(pass) }}</span>
+          <ng-container *ngTemplateOutlet="cancelButton; context: {$implicit: pass}" />
+        </div>
+      }
+    }
+    <ng-template #coachList let-plan let-membershipId="membershipId">
+      @for (coach of plan.accessibleTrainers; track coach.id) {
+        <a class="coach-link" routerLink="/portal/booking"
+          [queryParams]="coachParams(plan, coach, membershipId)">
+          {{ coach.name }} · {{ i18n.t('access.' + coach.level) }} ›
+        </a>
+      } @empty { <p>{{ i18n.t('access.none') }}</p> }
+    </ng-template>
 
     <!-- Active Membership Card -->
-    <div class="gp-card gp-card-pad" style="margin-bottom: 20px;" *ngIf="activeMembership() as act">
+    <div class="gp-card gp-card-pad" style="margin-bottom: 20px;" *ngIf="displayedGymPass() as act">
       <div class="gp-active-ms-row">
         <div>
-          <span class="gp-badge gp-badge-success">Gói đang hiệu lực</span>
+          <span class="gp-badge" [ngClass]="act.validForUse ? 'gp-badge-success' : 'gp-badge-info'">
+            {{ i18n.t(act.validForUse ? 'memberPay.activeMembership' : 'membership.statusFutureRenewal') }}
+          </span>
           <h2 style="font-size:1.25rem;font-weight:700;color:var(--gp-heading);margin-top:8px;">
             {{ act.packageName }}
           </h2>
           <p class="gp-ms-dates tabular-nums">
-            Từ {{ act.startDate }} đến <strong>{{ act.endDate }}</strong> · Giá {{ act.priceAtPurchase | number:'1.0-0' }} đ
+            {{ i18n.t('memberPay.from') }} {{ act.startDate }} {{ i18n.t('memberPay.to') }} <strong>{{ act.endDate }}</strong> {{ i18n.t('memberPay.price') }} {{ act.priceAtPurchase | number:'1.0-0' }} {{ i18n.t('memberPay.vNDText') }}
           </p>
+          <ng-container *ngTemplateOutlet="cancelButton; context: {$implicit: act}" />
+          @if (act.validForUse && upcomingMembership(); as next) {
+            <p>{{ i18n.t('accessCard.renewal') }} <strong>{{ next.packageName }}</strong> {{ next.startDate }} → {{ next.endDate }}</p>
+            <ng-container *ngTemplateOutlet="cancelButton; context: {$implicit: next}" />
+          }
         </div>
-        <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="renewActive(act)">
-          Gia hạn thêm {{ act.durationDays }} ngày
-        </button>
+        @if (act.groupClasses) {
+          <a routerLink="/portal/booking" [queryParams]="{membershipId: act.id, type: 'group', available: true}" class="btn btn-secondary">{{ i18n.t('access.viewClasses') }}</a>
+        }
       </div>
     </div>
+
+    @if (ptPasses().length) {
+      <div class="gp-card gp-card-pad" style="margin-bottom:20px">
+        <div class="gp-active-ms-row">
+          <div>
+            <h3>{{ i18n.t('memberPay.personalTraining') }}</h3>
+            @for (pass of ptPasses(); track pass.id) {
+              <p>{{ pass.packageName }} {{ i18n.t('memberPay.remaining') }} <strong>{{ pass.ptSessionsRemaining }}/{{ pass.ptSessionsIncluded }} {{ i18n.t('memberPay.sessions') }}</strong>
+                {{ i18n.t('memberPay.until') }} {{ pass.endDate | date:'dd/MM/yyyy' }}</p>
+              @if (plansById().get(pass.packageId); as plan) {
+                <details class="tier-access">
+                  <summary>{{ i18n.t('access.trainers') }} ({{ plan.accessibleTrainers?.length || 0 }})</summary>
+                  <ng-container *ngTemplateOutlet="coachList; context: {$implicit: plan, membershipId: pass.id}" />
+                </details>
+              }
+              @if (pass.ptOnly) {
+                <ng-container *ngTemplateOutlet="cancelButton; context: {$implicit: pass}" />
+              }
+              @if (pass.ptSessionsRemaining) {
+                <a routerLink="/portal/booking" [queryParams]="{membershipId: pass.id, type: 'pt', available: true}" class="btn btn-secondary">{{ i18n.t('schedule.viewAvailablePt') }}</a>
+              }
+            }
+          </div>
+        </div>
+      </div>
+    }
 
     <!-- Package Catalog (ME-02) -->
-    <h2 class="gp-section-heading">Bảng giá gói tập GymPro</h2>
-    <div class="gp-pkg-grid" style="margin-bottom: 24px;">
-      <div class="gp-card gp-pkg-card" *ngFor="let p of packages()" [class.is-popular]="p.popular">
-        <div class="gp-pkg-head">
-          <span class="gp-badge gp-badge-neutral">{{ p.category || 'STANDARD' }}</span>
-          <span class="gp-badge gp-badge-info" *ngIf="p.popular">Phổ biến nhất</span>
+    @if (canCollapseCatalog()) {
+      <button class="btn btn-secondary catalog-toggle" type="button" [attr.aria-expanded]="catalogOpen()"
+              (click)="catalogOpen.set(!catalogOpen())">
+        {{ i18n.t(catalogOpen() ? 'memberPay.hideCatalog' : 'memberPay.otherPlans') }}
+        <span aria-hidden="true">{{ catalogOpen() ? '−' : '+' }}</span>
+      </button>
+    }
+    @if (!canCollapseCatalog() || catalogOpen()) {
+      <h2 class="gp-section-heading">{{ i18n.t('memberPay.gymProPrices') }}</h2>
+      @if (selectedPlanId() || compatibleTiers()) {
+        <div class="gp-alert gp-alert-info">
+          {{ i18n.t(visiblePackages().length ? 'access.matchingPlans' : 'access.noMatchingPlans') }}
+          <button type="button" class="btn btn-secondary btn-sm" (click)="selectedPlanId.set(null); compatibleTiers.set(null); ptOnly.set(false)">{{ i18n.t('access.allPlans') }}</button>
         </div>
+      } @else {
+        <label style="display:block;margin-bottom:16px">
+          <input type="checkbox" [checked]="ptOnly()" (change)="ptOnly.set(!ptOnly())" />
+          {{ i18n.t('memberPay.pTPackagesOnlyAvailableOncePayme') }}
+        </label>
+      }
+      <div class="gp-pkg-grid" style="margin-bottom: 24px;">
+        <p *ngIf="ptOnly() && !visiblePackages().length">{{ i18n.t('memberPay.noPTPackagesAreOnSaleContactRece') }}</p>
+        <div class="gp-card gp-pkg-card" *ngFor="let p of visiblePackages(); trackBy: packageKey" [class.is-popular]="p.popular">
+          <div class="gp-pkg-head">
+            <span class="gp-badge gp-badge-neutral">{{ i18n.t('package.tier.' + p.category) }}</span>
+            <span class="gp-badge gp-badge-info" *ngIf="p.popular">{{ i18n.t('memberPay.mostPopular') }}</span>
+          </div>
 
-        <h3 class="gp-pkg-name">{{ p.name }}</h3>
-        <div class="gp-pkg-price tabular-nums">
-          <strong>{{ p.price | number:'1.0-0' }} đ</strong>
-          <span *ngIf="p.originalPrice" class="gp-pkg-orig">{{ p.originalPrice | number:'1.0-0' }} đ</span>
-          <span class="gp-pkg-dur">/ {{ p.durationDays }} ngày</span>
+          <h3 class="gp-pkg-name">{{ p.name }}</h3>
+          <div class="gp-pkg-price tabular-nums">
+            <strong>{{ p.price | number:'1.0-0' }} {{ i18n.t('memberPay.vNDText') }}</strong>
+            <span *ngIf="p.originalPrice" class="gp-pkg-orig">{{ p.originalPrice | number:'1.0-0' }} {{ i18n.t('memberPay.vNDText') }}</span>
+            <span class="gp-pkg-dur">/ {{ p.durationDays }} {{ i18n.t('memberPay.days') }}</span>
+          </div>
+
+          <p class="gp-pkg-desc" *ngIf="p.description">{{ p.description }}</p>
+
+          <p class="tier-summary">{{ i18n.t('access.description' + (p.category || 'BASIC')) }}</p>
+          <details class="tier-access">
+            <summary>{{ i18n.t('access.details') }}</summary>
+            <strong>{{ i18n.t('access.rooms') }}</strong>
+            <p>{{ p.accessibleRooms?.join(' · ') || i18n.t('access.none') }}</p>
+            @if (p.ptSessionsIncluded > 0) {
+              <strong>{{ i18n.t('access.trainers') }}</strong>
+              <ng-container *ngTemplateOutlet="coachList; context: {$implicit: p}" />
+            }
+          </details>
+          <ul class="gp-pkg-benefits">
+            <li *ngFor="let b of p.benefits">✓ {{ b }}</li>
+            <li *ngIf="p.ptSessionsIncluded > 0">✓ {{ p.ptSessionsIncluded }} {{ i18n.t('memberPay.oneOnOneSessions') }}</li>
+            <li *ngIf="p.allowSauna">{{ i18n.t('memberPay.saunaSteamRoom') }}</li>
+          </ul>
+
+          @if (p.groupClasses) {
+            <a routerLink="/portal/booking" [queryParams]="scheduleParams(p, 'group')" class="btn btn-secondary">
+              {{ i18n.t('access.viewClasses') }}
+            </a>
+          }
+          @if (p.ptSessionsIncluded > 0) {
+            <a routerLink="/portal/booking" [queryParams]="scheduleParams(p, 'pt')" class="btn btn-secondary">
+              {{ i18n.t('schedule.viewAvailablePt') }}
+            </a>
+          }
+          <button
+            type="button"
+            class="btn btn-primary"
+            style="width:100%;margin-top:auto;"
+            [disabled]="!sepay()?.enabled || hasUnexpiredPass() || submitting() || creatingQr() || !!pendingMembership()"
+            (click)="review.set(p)"
+          >
+            {{ i18n.t('memberPay.registerPayByQR') }}
+          </button>
         </div>
-
-        <p class="gp-pkg-desc" *ngIf="p.description">{{ p.description }}</p>
-
-        <ul class="gp-pkg-benefits">
-          <li *ngFor="let b of p.benefits">✓ {{ b }}</li>
-          <li *ngIf="p.ptSessionsIncluded > 0">✓ Tặng {{ p.ptSessionsIncluded }} buổi PT 1-1</li>
-          <li *ngIf="p.allowSauna">✓ Sử dụng Sauna & Steam</li>
-        </ul>
-
-        <button
-          type="button"
-          class="btn btn-primary"
-          style="width:100%;margin-top:auto;"
-          [disabled]="submitting() || creatingQr()"
-          (click)="registerPackage(p)"
-        >
-          Đăng ký & Thanh toán QR
-        </button>
       </div>
-    </div>
+    }
 
     <!-- Personal Payment History (ME-06) -->
     <div class="gp-card">
       <div class="gp-card-pad" style="border-bottom:1px solid var(--gp-border);">
-        <h3 style="font-size:1rem;font-weight:700;color:var(--gp-heading);">Lịch sử giao dịch của bạn</h3>
+        <h3 style="font-size:1rem;font-weight:700;color:var(--gp-heading);">{{ i18n.t('memberPay.yourTransactionHistory') }}</h3>
       </div>
 
       <div class="gp-state-box" *ngIf="payments().length === 0" style="padding:36px 20px;">
-        <h3>Chưa có giao dịch thanh toán nào</h3>
+        <h3>{{ i18n.t('memberPay.noTransactionsYet') }}</h3>
       </div>
 
       <div class="gp-table-wrap" *ngIf="payments().length > 0">
         <table class="gp-table">
           <thead>
             <tr>
-              <th>Mã GD</th>
-              <th>Gói tập</th>
-              <th>Số tiền</th>
-              <th>Phương thức</th>
-              <th>Trạng thái</th>
-              <th>Thời gian</th>
-              <th class="text-right">Thao tác</th>
+              <th>{{ i18n.t('memberPay.reference') }}</th>
+              <th>{{ i18n.t('memberPay.package') }}</th>
+              <th>{{ i18n.t('memberPay.amount') }}</th>
+              <th>{{ i18n.t('memberPay.method') }}</th>
+              <th>{{ i18n.t('memberPay.status') }}</th>
+              <th>{{ i18n.t('memberPay.time') }}</th>
+              <th class="text-right">{{ i18n.t('memberPay.actions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr *ngFor="let pay of payments()">
               <td class="mono">{{ pay.paymentCode }}</td>
               <td>{{ pay.packageName }}</td>
-              <td class="tabular-nums"><strong>{{ pay.amount | number:'1.0-0' }} đ</strong></td>
-              <td>{{ methodLabel(pay.method) }}</td>
+              <td class="tabular-nums"><strong>{{ pay.amount | number:'1.0-0' }} {{ i18n.t('memberPay.vNDText') }}</strong></td>
+              <td>{{ i18n.paymentMethod(pay) }}</td>
               <td>
                 <span class="gp-badge" [ngClass]="statusClass(pay.status)">
-                  {{ statusLabel(pay.status) }}
+                  {{ i18n.paymentStatus(pay.status, pay.membershipStatus, pay.simulatedRefund) }}
                 </span>
+                @if (pay.needsReview && pay.status !== 'REVIEW_REQUIRED' && pay.status !== 'REFUND_PENDING') {
+                  <div class="gp-cell-sub">{{ i18n.t('payment.waitReview') }}</div>
+                }
                 <div class="gp-cell-reason" *ngIf="pay.failureReason && (pay.status === 'FAILED' || pay.status === 'REVIEW_REQUIRED')">
                   {{ pay.failureReason }}
                 </div>
@@ -127,10 +296,10 @@
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm"
-                  *ngIf="canOpenQr(pay)"
+                  *ngIf="sepay()?.enabled && canOpenQr(pay)"
                   (click)="openQrModal(pay)"
                 >
-                  Mở QR
+                  {{ i18n.t(sepay()?.mode === 'TEST' ? 'payment.simulate' : 'memberPay.openQR') }}
                 </button>
               </td>
             </tr>
@@ -144,64 +313,92 @@
   <div class="gp-modal-backdrop" *ngIf="activeQrPayment() as qr" (click)="closeQrModal()">
     <div class="gp-modal" style="max-width:480px;" (click)="$event.stopPropagation()">
       <div class="gp-modal-header">
-        <h3>Thanh toán chuyển khoản MB Bank VietQR</h3>
+        <h3>{{ i18n.t(sepay()?.mode === 'TEST' ? 'payment.simulate' : 'memberPay.mBBankVietQRTransfer') }}</h3>
         <button type="button" class="gp-modal-close" (click)="closeQrModal()">✕</button>
       </div>
       <div class="gp-modal-body" style="text-align:center;">
+        @let payable = canOpenQr(qr);
+        @let status = effectiveQrStatus(qr);
+        @if (payable && sepay()?.mode === 'TEST') {
+          <div class="gp-alert gp-alert-warning" role="note">{{ i18n.t('payment.simulateHint') }}</div>
+        }
         <img
-          *ngIf="qr.qrImageUrl && qr.status === 'PENDING' && !isQrExpired(qr)"
+          *ngIf="sepay()?.mode === 'LIVE' && qr.qrImageUrl && payable"
           [src]="qr.qrImageUrl"
           alt="MB Bank VietQR Payment"
           style="width:240px;max-width:100%;border-radius:12px;border:1px solid var(--gp-border);margin:0 auto 14px;"
         />
 
         <div class="gp-alert gp-alert-success" *ngIf="qr.status === 'SUCCESS'" style="margin-bottom:14px;text-align:left;">
-          <strong>Thanh toán thành công!</strong> Giao dịch đã được xác nhận tự động và gói tập của bạn đã kích hoạt.
+          <strong>{{ i18n.t('memberPay.paymentSuccessful') }}</strong> {{ i18n.t('memberPay.yourPaymentWasConfirmedAndYourMe') }}
         </div>
 
-        <div class="gp-alert gp-alert-warning" *ngIf="qr.status === 'EXPIRED' || (qr.status === 'PENDING' && isQrExpired(qr))" style="margin-bottom:14px;text-align:left;">
-          <strong>Mã QR đã hết hạn thanh toán.</strong> Vui lòng đóng cửa sổ và tạo mã QR mới để tiếp tục thanh toán.
+        <div class="gp-alert gp-alert-warning" *ngIf="status === 'EXPIRED'" style="margin-bottom:14px;text-align:left;">
+          <strong>{{ i18n.t('memberPay.thisQRHasExpired') }}</strong> {{ i18n.t('memberPay.closeThisWindowAndGenerateANewQR') }}
         </div>
 
         <div class="gp-alert gp-alert-danger" *ngIf="qr.status === 'FAILED'" style="margin-bottom:14px;text-align:left;">
-          <strong>Giao dịch thất bại / đã hủy.</strong> {{ qr.failureReason || 'Vui lòng tạo lại mã QR nếu bạn vẫn muốn đăng ký gói tập.' }}
+          <strong>{{ i18n.t('memberPay.paymentFailedOrCancelled') }}</strong> {{ qr.failureReason || i18n.t('memberPay.generateANewQRToContinue') }}
         </div>
 
-        <div class="gp-alert gp-alert-warning" *ngIf="qr.status === 'REVIEW_REQUIRED'" style="margin-bottom:14px;text-align:left;">
-          <strong>Giao dịch đang chờ đối soát:</strong> {{ qr.failureReason || 'Hệ thống đã ghi nhận chuyển khoản và đang kiểm tra thủ công.' }}
+        <div class="gp-alert gp-alert-warning" *ngIf="status === 'REVIEW_REQUIRED'" style="margin-bottom:14px;text-align:left;">
+          <strong>{{ i18n.t('memberPay.awaitingReconciliation') }}</strong> {{ qr.failureReason || i18n.t('memberPay.yourTransferWasReceivedAndRequir') }}
         </div>
 
         <div class="gp-qr-details">
-          <div><span>Ngân hàng nhận:</span> <strong>{{ bankDisplayName(qr.bankCode) }}</strong></div>
-          <div><span>Số tài khoản:</span> <strong class="mono">{{ qr.bankAccountNo || 'Theo mã QR' }}</strong></div>
-          <div *ngIf="qr.bankAccountName"><span>Chủ tài khoản:</span> <strong>{{ qr.bankAccountName }}</strong></div>
-          <div><span>Số tiền:</span> <strong class="tabular-nums">{{ qr.amount | number:'1.0-0' }} đ</strong></div>
-          <div><span>Nội dung CK:</span> <strong class="mono">{{ qr.transferContent || qr.paymentCode }}</strong></div>
-          <div *ngIf="qr.expiresAt && qr.status === 'PENDING'">
-            <span>Hiệu lực còn lại:</span>
+          @if (payable && sepay()?.mode === 'LIVE') {
+            <div><span>{{ i18n.t('memberPay.bank') }}</span> <strong>{{ bankDisplayName(qr.bankCode) }}</strong></div>
+            <div><span>{{ i18n.t('memberPay.accountNumber') }}</span> <strong class="mono">{{ qr.bankAccountNo || i18n.t('memberPay.seeQR') }}</strong></div>
+            <div *ngIf="qr.bankAccountName"><span>{{ i18n.t('memberPay.accountHolder') }}</span> <strong>{{ qr.bankAccountName }}</strong></div>
+          }
+          <div><span>{{ i18n.t('memberPay.amountText') }}</span> <strong class="tabular-nums">{{ qr.amount | number:'1.0-0' }} {{ i18n.t('memberPay.vNDText') }}</strong></div>
+          <div *ngIf="payable"><span>{{ i18n.t('memberPay.transferDescription') }}</span> <strong class="mono">{{ qr.transferContent || qr.paymentCode }}</strong></div>
+          <div *ngIf="qr.expiresAt && payable">
+            <span>{{ i18n.t('memberPay.timeRemaining') }}</span>
             <strong class="tabular-nums">{{ remainingTimeText() }}</strong>
           </div>
           <div>
-            <span>Trạng thái:</span>
-            <span class="gp-badge" [ngClass]="statusClass(effectiveQrStatus(qr))">{{ statusLabel(effectiveQrStatus(qr)) }}</span>
+            <span>{{ i18n.t('memberPay.statusText') }}</span>
+            <span class="gp-badge" [ngClass]="statusClass(status)">{{ i18n.paymentStatus(status, qr.membershipStatus) }}</span>
           </div>
         </div>
 
-        <p class="gp-polling-hint" *ngIf="qr.status === 'PENDING' && !isQrExpired(qr)">
-          Hệ thống tự động xác nhận qua SePay Webhook (kiểm tra mỗi 3 giây). Vui lòng giữ đúng số tiền và nội dung chuyển khoản.
+        <p class="gp-polling-hint" *ngIf="payable">
+          {{ i18n.t(sepay()?.mode === 'TEST' ? 'payment.waitWebhook' : 'memberPay.paymentStatusUpdatesEveryThreeSe') }}
         </p>
       </div>
       <div class="gp-modal-footer">
         <button
           type="button"
           class="btn btn-secondary"
-          *ngIf="qr.status === 'PENDING'"
+          *ngIf="canOpenQr(qr)"
           (click)="checkQrNow(true)"
         >
-          Kiểm tra trạng thái
+          {{ i18n.t('memberPay.checkStatus') }}
         </button>
-        <button type="button" class="btn btn-primary" (click)="closeQrModal()">Đóng</button>
+        <button type="button" class="btn btn-primary" (click)="closeQrModal()">{{ i18n.t('memberPay.close') }}</button>
       </div>
     </div>
   </div>
 </div>
+
+@if (review()) {
+  <app-confirm-dialog [open]="true" variant="primary" [title]="i18n.t('memberPay.reviewPurchase')"
+    [message]="purchaseMessage()"
+    [confirmText]="i18n.t(sepay()?.mode === 'TEST' ? 'payment.confirmOrder' : 'memberPay.acceptAndQr')" [loading]="submitting()"
+    (cancelled)="review.set(null)" (confirmed)="confirmPurchase()" />
+}
+@if (cancelTarget(); as pass) {
+  <app-confirm-dialog [open]="true" [title]="i18n.t('memberPay.requestCancel')"
+    [message]="i18n.t('memberPay.cancelDetails', {name: pass.packageName})"
+    [showReasonInput]="true" [requireReason]="true" [reasonLabel]="i18n.t('memberPay.reason')"
+    [confirmText]="i18n.t('memberPay.requestCancel')" [loading]="submitting()"
+    (cancelled)="cancelTarget.set(null)" (confirmed)="requestCancellation($event)" />
+}
+@if (cancelling(); as order) {
+  <app-confirm-dialog [open]="true" [title]="i18n.t(order.awaitingConfirmation ? 'memberPay.reject' : 'memberPay.cancelOrder')"
+    [message]="i18n.t(order.awaitingConfirmation ? 'memberPay.rejectHint' : 'memberPay.cancelHint', {name: order.packageName})"
+    [confirmText]="i18n.t(order.awaitingConfirmation ? 'memberPay.reject' : 'common.confirmCancel')"
+    [cancelText]="i18n.t('memberPay.keepOrder')" [loading]="submitting()"
+    (cancelled)="cancelling.set(null)" (confirmed)="cancelOrder()" />
+}

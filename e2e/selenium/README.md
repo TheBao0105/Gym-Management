@@ -1,11 +1,30 @@
 # GymPro – Selenium WebDriver và TestNG
 
-Xem [Kế hoạch AT](TEST-PLAN.md) để chọn phạm vi và đọc tiêu chí đạt. Kiểm tra nhanh bằng `.\e2e\selenium\run.ps1 -Plan Smoke`. Khi trình diễn, dùng `.\e2e\selenium\run.ps1 -Plan Demo`. Thêm `-Preview` để xem thứ tự trước khi mở Chrome.
+Xem [Kế hoạch AT](TEST-PLAN.md) để chọn phạm vi và đọc tiêu chí đạt. Kiểm tra nhanh bằng `.\e2e\selenium\run.ps1 -Plan Smoke`. Khi trình diễn, dùng `.\e2e\selenium\run.ps1 -Plan Walkthrough`. Thêm `-Preview` để xem thứ tự trước khi mở Chrome.
 
 Chạy riêng trên Windows với Java 25, Chrome, ChromeDriver cùng phiên bản chính, Selenium Java 4.35.0, TestNG 7.11.0 và Maven Dependency Plugin 3.8.1 đã có trong bộ nhớ đệm Maven. Dùng Maven Wrapper của dự án ở chế độ ngoại tuyến. Không thay đổi pom của backend.
 
-1. Chuẩn bị SQL Server, database gym_management_demo và backend/.env.demo theo mục demo của [README](../../README.md). Giữ cấu hình gốc của API và nguồn dữ liệu. Có thể giữ ứng dụng đang chạy trên 8081 và 4200. Các ca ghi dữ liệu luôn khởi động môi trường riêng và dùng chung database demo. Các ca còn lại cũng khởi động môi trường riêng nếu không xác nhận được backend demo trên 127.0.0.1:8081 và frontend trên 4200. Script ưu tiên cổng 18081 cho API và 14200 cho Angular. Nếu cổng bận, script tự tìm cổng trống tiếp theo trong khoảng 18081–18180 và 14200–14299. Angular chuyển tiếp yêu cầu /api đến đúng backend của lượt chạy qua cấu hình proxy tạm.
-2. Từ thư mục gốc, chạy lệnh tương ứng trong PowerShell. Chrome hiện cửa sổ trừ khi chọn `-Headless`. Chế độ Demo có cửa sổ mặc định dừng 350 ms giữa các thao tác chính. Các chế độ khác chờ điều kiện giao diện, mặc định không thêm khoảng nghỉ. Tránh nhập liệu vào cửa sổ Selenium. Trình chạy tự đăng nhập bằng tài khoản mẫu và mở cửa sổ mới khi đổi vai trò.
+## Chuẩn bị môi trường Selenium
+
+Selenium chỉ chạy trên bản cài đặt cách ly có SQL Server `gym_management_e2e`, dữ liệu kiểm thử và tài khoản `@gympro.example` đã chuẩn bị sẵn. Ứng dụng không tự nạp dữ liệu mẫu. Trong tệp cục bộ `e2e/selenium/.env.e2e`, đặt `E2E_ADMIN_PASSWORD`, `E2E_EMPLOYEE_PASSWORD`, `E2E_TRAINER_PASSWORD` và `E2E_MEMBER_PASSWORD` theo các tài khoản của bộ thử. Không dùng thông tin đăng nhập thực.
+
+Dùng bản Angular thông thường trên cổng 4200. Khởi động backend trên cổng 8081 với cấu hình riêng của máy kiểm thử. Ví dụ từ thư mục backend sau khi đóng gói.
+
+```powershell
+& "$env:JAVA_HOME/bin/java.exe" -jar .\target\gym-management-0.0.1-SNAPSHOT.jar `
+  '--spring.datasource.url=jdbc:sqlserver://localhost:1433;databaseName=gym_management_e2e;encrypt=true;trustServerCertificate=true' `
+  '--GYM_SEPAY_MODE=TEST' '--GYM_SEPAY_ENABLED=true' `
+  '--GYM_SEPAY_BANK=MBBank' '--GYM_SEPAY_ACCOUNT=000000000123' `
+  '--GYM_SEPAY_VA=' '--GYM_SEPAY_TEST_WEBHOOK_SECRET=selenium-isolated-test-only' `
+  '--GYM_SEPAY_NGROK_DOMAIN=' '--GYM_SEPAY_RECONCILIATION_ENABLED=false' `
+  '--app.gemini.api-key='
+```
+
+Trình chạy kiểm tra các đối số trước khi mở trình duyệt. Chế độ TEST hiển thị thông tin mô phỏng, không tạo QR ngân hàng, mở ngrok hay gọi API đối soát. Các ca PT cần gói có chứng từ đã xác minh như ứng dụng chính.
+
+## Chạy kiểm thử
+
+Từ thư mục gốc, chạy lệnh tương ứng trong PowerShell. Chrome chạy trong phiên ẩn danh và hiện cửa sổ trừ khi chọn `-Headless`. Chế độ Walkthrough có cửa sổ mặc định dừng 350 ms giữa các thao tác chính. Các chế độ khác chờ điều kiện giao diện, mặc định không thêm khoảng nghỉ. Tránh nhập liệu vào cửa sổ Selenium. Trình chạy tự đăng nhập bằng tài khoản mẫu và mở cửa sổ mới khi đổi vai trò.
 
 ```powershell
 # Xem nhóm chức năng và mã ca
@@ -23,17 +42,17 @@ Chạy riêng trên Windows với Java 25, Chrome, ChromeDriver cùng phiên b�
 .\e2e\selenium\run.ps1 -Case TC-SCH-04,TC-SCH-05,TC-BOOK-11
 # 56 ca, không đặt chỗ và không quét thẻ tại quầy
 .\e2e\selenium\run.ps1
-# Chỉ chạy 34 luồng thêm, sửa, xóa, khóa hoặc hủy trên giao diện
+# Chỉ chạy 35 luồng thêm, sửa, xóa, khóa hoặc hủy trên giao diện
 .\e2e\selenium\run.ps1 -Crud
-# 93 ca, bao gồm hoạt động có ghi lịch sử trên demo
+# 95 ca, bao gồm hoạt động có ghi lịch sử trên môi trường Selenium
 .\e2e\selenium\run.ps1 -Flows
 # Chạy ẩn để kiểm tra nhanh
 .\e2e\selenium\run.ps1 -Flows -Headless
 ```
 
-Khi chỉ định nhóm hoặc mã, chỉ chạy các ca đã chọn theo thứ tự trong bộ thử. TC-BOOK-01, TC-QR-04, TC-QR-01 và 34 ca thuộc bộ `-Crud` tự bật thao tác ghi lịch sử demo khi chọn trực tiếp hoặc qua các nhóm có mã này. Với TC-QR-04 và TC-QR-01, Selenium lấy ảnh thẻ qua giao diện hội viên trước khi mở phiên nhân viên. Các ca kiểm tra biểu mẫu mở hộp thoại và kiểm tra từ chối dữ liệu thiếu. Các ca này không tạo mới bản ghi hợp lệ. Có thể chỉnh thời gian dừng từ 0 đến 3000 ms. Tham số Headless mặc định đặt thời gian dừng bằng 0.
+Khi chỉ định nhóm hoặc mã, chỉ chạy các ca đã chọn theo thứ tự trong bộ thử. TC-BOOK-01, TC-BOOK-13, TC-QR-04, TC-QR-01 và 35 ca thuộc bộ `-Crud` tự bật thao tác ghi lịch sử môi trường Selenium khi chọn trực tiếp hoặc qua các nhóm có mã này. Với TC-QR-04 và TC-QR-01, Selenium lấy ảnh thẻ qua giao diện hội viên trước khi mở phiên nhân viên. Các ca kiểm tra biểu mẫu mở hộp thoại và kiểm tra từ chối dữ liệu thiếu. Các ca này không tạo mới bản ghi hợp lệ. Có thể chỉnh thời gian dừng từ 0 đến 3000 ms. Tham số Headless mặc định đặt thời gian dừng bằng 0.
 
-Nếu cần, truyền thêm `-ChromeDriver 'C:\duong-dan\chromedriver.exe'`. Tài khoản mẫu đọc mật khẩu từ backend/.env.demo. Bộ thử dùng giao diện tiếng Việt, tài khoản mặc định, lớp Yoga ngày mai còn chỗ, một lớp đầy, gói Standard của DEMO-01 còn hiệu lực và DEMO-20 hết hạn. Dữ liệu khác mẫu có thể làm ca thất bại.
+Nếu cần, truyền thêm `-ChromeDriver 'C:\duong-dan\chromedriver.exe'`. Tài khoản mẫu đọc mật khẩu từ e2e/selenium/.env.e2e. Bộ thử dùng giao diện tiếng Việt, tài khoản kiểm thử, lớp Yoga ngày mai còn chỗ, một lớp đầy, gói Standard của DEMO-01 còn hiệu lực và DEMO-19 hết hạn. Dữ liệu khác mẫu có thể làm ca thất bại.
 
 3. Mở `target/run-*/testng/index.html` để xem báo cáo TestNG và `target/run-*/Report.md` để đối chiếu ảnh theo mã ca. TestNG thực thi tuần tự mỗi mã bằng một lượt gọi `@Test` từ `@DataProvider`. Ca thiếu tiền điều kiện được ghi SKIP trong TestNG và BLOCKED trong báo cáo ảnh. Nếu mất phiên Chrome, các ca chưa chạy được ghi SKIP trong TestNG và không có dòng kết quả trong Report.md. Mã thoát khác 0 khi kế hoạch chưa đạt đủ. Không chia sẻ tệp cấu hình, mã QR hoặc ảnh có thông tin thật.
 
@@ -42,49 +61,29 @@ Nếu cần, truyền thêm `-ChromeDriver 'C:\duong-dan\chromedriver.exe'`. Tà
 - Mặc định, mỗi ca in một dòng gồm tiến độ, mã, trạng thái, thời gian và tên ca hoặc lý do dừng. Thêm `-Details` để hiện từng bước và cảnh báo CDP lặp lại, ví dụ `.\e2e\selenium\run.ps1 -Case TC-ROOM-01 -Details`.
 - Trong `Report.md`, đối chiếu cột **Kịch bản và kết quả mong đợi** với **Thực tế**. Thông tin cũng được ghi vào Reporter output của TestNG. PASS xác nhận các điều kiện đã kiểm tra. Với ca nhập sai, việc từ chối đúng lý do mới là kết quả mong đợi.
 - Mười ca biểu mẫu thiếu dữ liệu kiểm tra đúng nội dung thông báo tiếng Việt và biểu mẫu ban đầu vẫn mở. Một cảnh báo khác hoặc thông báo cũ còn trên trang không đủ để đạt. Khi chủ đích thay đổi lời thông báo, kiểm tra yêu cầu và bản dịch trước khi cập nhật điều kiện.
-- Các nhãn **Demo · Gemini tắt**, **Demo · ngân hàng tắt**, **Chỉ mở biểu mẫu** và **Ảnh PNG** nêu giới hạn phép thử. Không sử dụng số PASS của các ca này để kết luận đã kiểm chứng Gemini trực tiếp, chuyển tiền, hoàn tiền thật hoặc camera.
+- Các nhãn **Gemini tắt**, **Đơn chờ thanh toán**, **Chỉ mở biểu mẫu** và **Ảnh PNG** nêu giới hạn phép thử. Không sử dụng số PASS của các ca này để kết luận đã kiểm chứng Gemini trực tiếp, chuyển tiền, hoàn tiền thật hoặc camera.
 - Nếu mất phiên Chrome, ca đang thực thi ghi FAIL. Các mã chưa bắt đầu được tính riêng. Nếu TC-QR-01 bị chặn do quét lặp, kiểm tra lượt vào đang mở của DEMO-01 và đợi hết khoảng chặn 5 phút trước khi thử lại.
 
 ### Khi chạy lại sau khi bị gián đoạn
 
-Chọn báo cáo đã dùng mã `TC-...`. Thêm `-SkipPassedFrom <đường-dẫn-Report.md>` vào cùng lệnh nếu chỉ muốn chạy các ca chưa đạt. Thêm `-Preview` để kiểm tra danh sách trước. Script kiểm tra tiến trình sở hữu hai cổng vừa chọn trước khi mở Chrome và chỉ dừng các tiến trình mình khởi động. Log của từng lượt nằm trong `target/demo-*/`. Báo cáo nằm trong `target/run-*/Report.md`.
+Chọn báo cáo đã dùng mã `TC-...`. Thêm `-SkipPassedFrom <đường-dẫn-Report.md>` vào cùng lệnh nếu chỉ muốn chạy các ca chưa đạt. Thêm `-Preview` để kiểm tra danh sách trước. Script xác minh cấu hình riêng của API trước khi chạy. Báo cáo nằm trong `target/run-*/Report.md`.
 
 Nếu gặp thông báo `Cannot lock target/selenium.lock`, hãy kiểm tra cửa sổ đang chạy Selenium. Chỉ chạy một lượt trong cùng thư mục dự án để tránh ghi trùng dữ liệu. Tệp khóa có thể còn sau khi thoát. Hệ điều hành nhả khóa khi tiến trình đóng, không cần xóa tệp.
 
-#### Kiểm thử hồi quy khi cổng bận
+### Đọc đúng kết quả trên môi trường Selenium
 
-Khi hai cổng ưu tiên đang trống, chạy đoạn sau ở thư mục gốc. Hai bộ lắng nghe tạm chỉ giữ cổng trên máy cục bộ. TC-ROOM-01 phải đạt trên cặp cổng khác và không gửi yêu cầu đến hai cổng được giữ. Sau đó chạy lại TC-ROOM-01 để kiểm tra cặp cổng mặc định.
+Lệnh mặc định chạy 56 ca, `-Crud` chạy 35 ca và `-Flows` chạy 95 ca, gồm cả 35 ca CRUD. Khi lọc theo `-Case` hoặc `-Feature`, hãy xem các mã đã chọn và số dòng trong báo cáo. PASS chỉ xác nhận tiêu chí của từng ca đã chạy.
 
-```powershell
-$apiProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 18081)
-$uiProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 14200)
-try {
-    $apiProbe.Start()
-    $uiProbe.Start()
-    .\e2e\selenium\run.ps1 -Case TC-ROOM-01 -Headless
-    if ($apiProbe.Pending() -or $uiProbe.Pending()) { throw 'Unexpected connection to a busy port.' }
-} finally {
-    $apiProbe.Stop()
-    $uiProbe.Stop()
-}
-.\e2e\selenium\run.ps1 -Case TC-ROOM-01 -Headless
-```
+- TC-MBS-01 kiểm tra mã đơn, đăng ký vẫn chờ thanh toán và có thể hủy. TC-PAY-02 kiểm tra thiếu lựa chọn đăng ký. TC-PAY-01 lọc giao dịch thành công và kiểm tra không có thao tác hoàn tiền hay ghi giảm mới. TC-PAY-03 kiểm tra bộ lọc đối soát và lịch sử hoàn tiền. Các ca này chưa xác minh giao dịch SePay thành công.
+- Khi Gemini tắt, TC-AI-01 đối chiếu lớp Yoga ngày mai và nguồn Lịch lớp. TC-REG-04 đối chiếu BMI 22,5 với hồ sơ 170 cm, 65 kg và kiểm tra hội thoại vẫn trống sau khi xóa rồi tải lại trang.
 
-### Đọc đúng kết quả trên demo
+Trên Windows, `run.ps1` sử dụng UTF-8 khi Java chạy và khôi phục bảng mã đầu ra sau đó. Để kiểm tra nhanh phần tiếng Việt và mã đơn, chạy `.\e2e\selenium\run.ps1 -Case TC-AI-01,TC-MBS-01,TC-REG-04 -Headless`.
 
-Lệnh mặc định chạy 56 ca, `-Crud` chạy 34 ca và `-Flows` chạy 93 ca, gồm cả 34 ca CRUD. Khi lọc theo `-Case` hoặc `-Feature`, hãy xem các mã đã chọn và số dòng trong báo cáo. PASS chỉ xác nhận tiêu chí của từng ca đã chạy.
-
-- TC-MBS-01 kiểm tra thông báo thiếu tài khoản MB Bank, đăng ký vẫn chờ thanh toán và có thể hủy. TC-PAY-02 kiểm tra thiếu lựa chọn đăng ký. TC-PAY-01 chỉ mở biểu mẫu hoàn tiền. Các ca này chưa xác minh giao dịch SePay thành công.
-- TC-AI-01 và TC-REG-04 yêu cầu thông báo thiếu cấu hình Gemini. TC-REG-04 còn kiểm tra xóa hội thoại thử. Hai ca này chưa đánh giá câu trả lời của AI Coach.
-- Profile `demo` để trống cấu hình ngân hàng, SePay và Gemini trong `backend/src/main/resources/application-demo.properties`. Giữ thông tin thật ngoài môi trường thử. Muốn xác minh luồng thành công, cần kịch bản tích hợp riêng với dịch vụ mô phỏng hoặc môi trường được phép kết nối nhà cung cấp.
-
-Trên Windows, `run.ps1` sử dụng UTF-8 khi Java chạy và khôi phục bảng mã đầu ra sau đó. Để kiểm tra nhanh phần tiếng Việt và thông báo thiếu cấu hình, chạy `.\e2e\selenium\run.ps1 -Case TC-AI-01,TC-MBS-01,TC-REG-04 -Headless`.
-
-### Danh mục 93 ca theo chức năng
+### Danh mục 95 ca theo chức năng
 
 Mã `TC-<chức năng>-<số thứ tự>` dùng thống nhất cho `-Case`, TestNG, ảnh và báo cáo. Số thứ tự bắt đầu từ 01 trong từng nhóm. Ví dụ `TC-EMP-02` là ca thứ hai của quản lý nhân viên. Tên nhóm `-Feature` vẫn dùng như trước và có thể chọn ca thuộc nhiều chức năng.
 
-Cột phạm vi cho biết ca nằm trong bộ mặc định (56 ca), bộ `-Crud` (34 ca) hoặc ba ca mở rộng khác. `-Plan Regression` chạy cả ba phạm vi.
+Cột phạm vi cho biết ca nằm trong bộ mặc định (56 ca), bộ `-Crud` (35 ca) hoặc bốn ca mở rộng khác. `-Plan Regression` chạy cả ba phạm vi.
 
 | Mã ca | Chức năng | Kịch bản và tiêu chí | Phạm vi |
 |---|---|---|---|
@@ -95,7 +94,7 @@ Cột phạm vi cho biết ca nằm trong bộ mặc định (56 ca), bộ `-Cru
 | `TC-REG-01` | Đăng ký tài khoản hội viên | Từ chối đăng ký trùng email mẫu | Mặc định |
 | `TC-REG-02` | Đăng ký tài khoản hội viên | Đăng ký thiếu dữ liệu | Mặc định |
 | `TC-REG-03` | Đăng ký tài khoản hội viên | Đăng ký từ chối mật khẩu 5 ký tự | Mặc định |
-| `TC-REG-04` | Đăng ký tài khoản hội viên | Đăng ký mới, lưu chiều cao và cân nặng, đổi mật khẩu, đăng nhập lại, làm mới QR và xóa hội thoại thử | CRUD |
+| `TC-REG-04` | Đăng ký tài khoản hội viên | Đăng ký mới, lưu chiều cao và cân nặng, đổi mật khẩu, đăng nhập lại, kiểm tra chưa hiển thị QR và xóa hội thoại thử | CRUD |
 | `TC-PERM-01` | Phân quyền truy cập | Khách mở trang quản trị phải về đăng nhập | Mặc định |
 | `TC-PERM-02` | Phân quyền truy cập | Khách bị chặn tại /portal/payment /portal/profile /portal/my-qr /ai-coach | Mặc định |
 | `TC-PERM-03` | Phân quyền truy cập | Chuyển hướng hội viên khỏi báo cáo quản trị | Mặc định |
@@ -114,14 +113,14 @@ Cột phạm vi cho biết ca nằm trong bộ mặc định (56 ca), bộ `-Cru
 | `TC-ACC-01` | Quản lý tài khoản | Tạo, sửa tên và xác nhận trạng thái đã khóa | CRUD |
 | `TC-ACC-02` | Quản lý tài khoản | Bảng tài khoản hiển thị người dùng mẫu | Mặc định |
 | `TC-ACC-03` | Quản lý tài khoản | Thiếu họ tên tài khoản | Mặc định |
-| `TC-ACC-04` | Quản lý tài khoản | Đổi vai trò, khóa và mở khóa tài khoản | CRUD |
+| `TC-ACC-04` | Quản lý tài khoản | Đổi sang MEMBER, tra cứu hồ sơ vừa tạo, khóa và mở khóa tài khoản | CRUD |
 | `TC-ACC-05` | Quản lý tài khoản | Chặn tạo tài khoản trùng email hội viên mẫu | CRUD |
 | `TC-EMP-01` | Quản lý nhân viên | Thêm, sửa họ tên, cho nghỉ việc và chọn khóa tài khoản liên kết | CRUD |
 | `TC-EMP-02` | Quản lý nhân viên | Tìm chính xác mã DEMO-STAFF bằng ô tìm kiếm trong danh sách nhân viên | Mặc định |
 | `TC-EMP-03` | Quản lý nhân viên | Thiếu email nhân viên | Mặc định |
 | `TC-EMP-04` | Quản lý nhân viên | Nhân viên nghỉ phép rồi trở lại | CRUD |
 | `TC-MEM-01` | Quản lý hội viên | Tạo, đối chiếu tên trên thẻ QR, sửa tên, ngừng hoạt động và chọn khóa tài khoản | CRUD |
-| `TC-MEM-02` | Quản lý hội viên | Tìm đúng duy nhất hội viên DEMO-01 | Mặc định |
+| `TC-MEM-02` | Quản lý hội viên | Tìm DEMO-01 theo mã và DEMO-13 theo tên tiếng Việt | Mặc định |
 | `TC-MEM-03` | Quản lý hội viên | Thiếu email hội viên | Mặc định |
 | `TC-MEM-04` | Quản lý hội viên | Kích hoạt lại hồ sơ hội viên | CRUD |
 | `TC-PKG-01` | Danh mục gói tập | Thêm, đổi tên, ngừng bán, xóa và tìm lại | CRUD |
@@ -129,15 +128,15 @@ Cột phạm vi cho biết ca nằm trong bộ mặc định (56 ca), bộ `-Cru
 | `TC-PKG-03` | Danh mục gói tập | Thiếu mã gói | Mặc định |
 | `TC-PKG-04` | Danh mục gói tập | Từ chối trùng mã gói | CRUD |
 | `TC-PKG-05` | Danh mục gói tập | Từ chối giá gốc thấp hơn giá bán | CRUD |
-| `TC-MBS-01` | Đăng ký, gia hạn và hủy gói | Tạo hội viên và đăng ký, kiểm tra trạng thái chờ thanh toán, thông báo thiếu cấu hình VietQR và hủy đăng ký | CRUD |
+| `TC-MBS-01` | Đăng ký, gia hạn và hủy gói | Tạo đơn hộ, hội viên xác nhận, kiểm tra trạng thái chờ thanh toán, mã mô phỏng SePay và hủy đăng ký | CRUD |
 | `TC-MBS-02` | Đăng ký, gia hạn và hủy gói | Hiển thị gói đang hiệu lực và bảng giá có gói Standard | Mặc định |
 | `TC-MBS-03` | Đăng ký, gia hạn và hủy gói | Chưa chọn hội viên và gói | Mặc định |
-| `TC-MBS-04` | Đăng ký, gia hạn và hủy gói | Chặn đơn đăng ký gói chờ thanh toán thứ hai | CRUD |
-| `TC-MBS-05` | Đăng ký, gia hạn và hủy gói | Gia hạn gói hết hạn của DEMO-20, hủy đơn chờ và giữ gói cũ | CRUD |
-| `TC-MBS-06` | Đăng ký, gia hạn và hủy gói | Hội viên tự đăng ký gói Standard. Kiểm tra thông báo thiếu cấu hình ngân hàng và đơn chờ sau tải lại. Quản trị viên hủy đúng đơn thử | CRUD |
-| `TC-PAY-01` | Thanh toán và hoàn tiền | Mở hộp thoại ghi nhận hoàn tiền và kiểm tra trường dữ liệu, không gửi | Mặc định |
-| `TC-PAY-02` | Thanh toán và hoàn tiền | Không tạo QR khi chưa chọn đăng ký | Mặc định |
-| `TC-PAY-03` | Thanh toán và hoàn tiền | Từ chối hoàn tiền thiếu lý do | Mặc định |
+| `TC-MBS-04` | Đăng ký, gia hạn và hủy gói | Chặn đăng ký thứ hai khi chờ hội viên xác nhận | CRUD |
+| `TC-MBS-05` | Đăng ký, gia hạn và hủy gói | Gia hạn gói hết hạn của DEMO-19, hủy đơn chờ và giữ gói cũ | CRUD |
+| `TC-MBS-06` | Đăng ký, gia hạn và hủy gói | Hội viên xem và xác nhận đăng ký gói Standard. Kiểm tra mã đơn và đơn chờ sau tải lại. Quản trị viên hủy đúng đơn thử | CRUD |
+| `TC-PAY-01` | Thanh toán | Không tạo hoàn tiền hoặc ghi giảm thủ công trên giao dịch đã thu | Mặc định |
+| `TC-PAY-02` | Thanh toán | Không tạo QR khi chưa chọn đăng ký | Mặc định |
+| `TC-PAY-03` | Thanh toán | Giữ bộ lọc trạng thái thu, đối soát và lịch sử hoàn tiền | Mặc định |
 | `TC-ROOM-01` | Quản lý phòng tập | Thêm, sửa tên, chuyển sang bảo trì, xóa và tìm lại | CRUD |
 | `TC-ROOM-02` | Quản lý phòng tập | Tra cứu phòng Studio Group-X | Mặc định |
 | `TC-ROOM-03` | Quản lý phòng tập | Thiếu mã phòng | Mặc định |
@@ -153,27 +152,29 @@ Cột phạm vi cho biết ca nằm trong bộ mặc định (56 ca), bộ `-Cru
 | `TC-SCH-02` | Xếp và hủy lịch lớp | Lịch lớp có tên lớp và phòng được xếp | Mặc định |
 | `TC-SCH-03` | Xếp và hủy lịch lớp | Từ chối xếp lớp khi chưa chọn phòng | Mặc định |
 | `TC-SCH-04` | Xếp và hủy lịch lớp | Trùng phòng cùng giờ | CRUD |
-| `TC-SCH-05` | Xếp và hủy lịch lớp | Trùng HLV giữa hai phòng | CRUD |
+| `TC-SCH-05` | Xếp và hủy lịch lớp | Trùng HLV giữa hai phòng, ngăn xếp PT chưa liên kết | CRUD |
 | `TC-SCH-06` | Xếp và hủy lịch lớp | Lớp vượt sức chứa phòng | CRUD |
 | `TC-SCH-07` | Xếp và hủy lịch lớp | Hủy lớp đồng thời hủy lượt đặt | CRUD |
+| `TC-SCH-08` | Tập riêng với PT | Liên kết tài khoản TRAINER, chặn đơn giá âm, tạo 4 buổi theo tuần, chặn chuỗi PT trùng giờ ở phòng khác, DEMO-01 đặt bằng lượt kèm gói. Kiểm tra ba phiên ADMIN, EMPLOYEE và TRAINER đang mở tự cập nhật số chỗ trong 8 giây mà không tải lại trang. Kiểm tra danh sách người đặt, quyền PT, đơn giá đã lưu và tiền công bằng 0 khi buổi chưa hoàn thành. Hủy và kiểm tra trả lượt. | CRUD |
 | `TC-BOOK-01` | Đặt chỗ, hủy và điểm danh | Đặt lớp Yoga và hủy chính lượt vừa tạo | Mở rộng |
-| `TC-BOOK-02` | Đặt chỗ, hủy và điểm danh | Lớp đầy khóa nút đặt, lớp khác còn đặt được | Mặc định |
+| `TC-BOOK-02` | Đặt chỗ, hủy và điểm danh | Lớp nhóm đầy chỉ cho vào hoặc rời danh sách chờ, lớp còn chỗ cho đặt | Mặc định |
 | `TC-BOOK-03` | Đặt chỗ, hủy và điểm danh | Mở xác nhận rồi đóng, giữ nguyên số chỗ | Mặc định |
 | `TC-BOOK-04` | Đặt chỗ, hủy và điểm danh | Đặt lịch ở chiều rộng 768 px không tràn trang | Mặc định |
 | `TC-BOOK-05` | Đặt chỗ, hủy và điểm danh | Thiếu lớp và hội viên | Mặc định |
 | `TC-BOOK-06` | Đặt chỗ, hủy và điểm danh | Đặt hộ trên lớp thử, hủy lượt đặt, kiểm tra số chỗ, hủy lớp và xóa phòng | CRUD |
 | `TC-BOOK-07` | Đặt chỗ, hủy và điểm danh | Từ chối đặt hộ khi hết hạn | CRUD |
 | `TC-BOOK-08` | Đặt chỗ, hủy và điểm danh | Từ chối đặt hai lần và giữ nguyên 1/8 chỗ | CRUD |
-| `TC-BOOK-09` | Đặt chỗ, hủy và điểm danh | Điểm danh đã tham gia | CRUD |
-| `TC-BOOK-10` | Đặt chỗ, hủy và điểm danh | Điểm danh vắng mặt | CRUD |
+| `TC-BOOK-09` | Đặt chỗ, hủy và điểm danh | Chặn điểm danh trước giờ, đợi lớp kết thúc rồi ghi nhận đã tham gia | CRUD |
+| `TC-BOOK-10` | Đặt chỗ, hủy và điểm danh | Chặn điểm danh trước giờ, đợi lớp kết thúc rồi ghi nhận vắng mặt | CRUD |
 | `TC-BOOK-11` | Đặt chỗ, hủy và điểm danh | Từ chối đặt hai lớp trùng giờ | CRUD |
 | `TC-BOOK-12` | Đặt chỗ, hủy và điểm danh | Từ chối đặt vượt chỗ cuối cùng và giữ nguyên 1/1 chỗ | CRUD |
+| `TC-BOOK-13` | Đồng bộ bốn vai trò | Dùng member01, trainer, admin và staff. Kiểm tra tìm tên, đặt và hủy buổi PT thực hành lúc 14 giờ ngày mai, đối chiếu mã đặt, danh sách HLV và lượt PT hoàn lại. Cần DEMO-01 còn lượt và buổi trống. | Mở rộng |
 | `TC-QR-01` | Thẻ QR và kiểm soát ra vào | Quét PNG hợp lệ, chặn quét trùng và ghi giờ ra | Mở rộng |
 | `TC-QR-02` | Thẻ QR và kiểm soát ra vào | Thẻ DEMO-01 có ảnh PNG | Mặc định |
-| `TC-QR-03` | Thẻ QR và kiểm soát ra vào | Thẻ DEMO-20 có ảnh PNG | Mặc định |
-| `TC-QR-04` | Thẻ QR và kiểm soát ra vào | Quét PNG DEMO-20 hết hạn phải bị từ chối | Mở rộng |
+| `TC-QR-03` | Thẻ QR và kiểm soát ra vào | Thẻ DEMO-19 có ảnh PNG | Mặc định |
+| `TC-QR-04` | Thẻ QR và kiểm soát ra vào | Quét PNG DEMO-19 hết hạn phải bị từ chối | Mở rộng |
 | `TC-QR-05` | Thẻ QR và kiểm soát ra vào | Lịch sử tập hiển thị lượt đã ra về | Mặc định |
-| `TC-AI-01` | Trợ lý AI Coach | Báo lỗi khi Gemini bị tắt trong demo | Mặc định |
+| `TC-AI-01` | Trợ lý AI Coach | Lịch Yoga và nguồn tham khảo khi Gemini tắt | Mặc định |
 | `TC-DASH-01` | Trang tổng quan quản trị | Trang tổng quan có chỉ số hội viên và doanh thu | Mặc định |
 | `TC-DASH-02` | Trang tổng quan quản trị | Tên hiển thị quản trị viên đúng dấu tiếng Việt | Mặc định |
 | `TC-RPT-01` | Báo cáo doanh thu | Báo cáo doanh thu chuyển từ 6 sang 12 tháng | Mặc định |
@@ -182,9 +183,13 @@ Cột phạm vi cho biết ca nằm trong bộ mặc định (56 ca), bộ `-Cru
 | `TC-RPT-04` | Báo cáo doanh thu | Đối chiếu tổng doanh thu và số giao dịch với biểu đồ 12 tháng | Mặc định |
 | `TC-LANG-01` | Chuyển ngôn ngữ | Chuyển VI → EN → VI, giữ nguyên lớp đầu tiên | Mặc định |
 
-Chạy một phiên Selenium tại một thời điểm. TC-BOOK-07 đến TC-BOOK-12 và TC-SCH-07 dùng hội viên mẫu trên lớp riêng, có thể để lại lịch sử điểm danh. TC-BOOK-12 cần DEMO-02 còn hạn. TC-MBS-05 yêu cầu DEMO-20 đã hết hạn và chưa có đơn chờ. Nếu đã có đơn chờ, ca này báo BLOCKED để tránh thao tác nhầm. TC-MBS-05 chỉ xác nhận việc tạo và hủy đơn gia hạn.
+Chạy một phiên Selenium tại một thời điểm. TC-BOOK-09 và TC-BOOK-10 đợi thời gian thực để lớp một phút kết thúc. Mỗi ca có thể mất khoảng ba phút. TC-BOOK-07 đến TC-BOOK-12 và TC-SCH-07 dùng hội viên mẫu trên lớp riêng, có thể để lại lịch sử điểm danh. TC-BOOK-12 dùng DEMO-06 còn hạn và trống lịch để kiểm tra lớp đầy. DEMO-02 đã đặt Yoga cùng giờ. TC-MBS-05 yêu cầu DEMO-19 đã hết hạn và chưa có đơn chờ. Nếu đã có đơn chờ, ca này báo BLOCKED để tránh thao tác nhầm. TC-MBS-05 chỉ xác nhận việc tạo và hủy đơn gia hạn.
 
-Selenium nhập dữ liệu và bấm nút trên Chrome. Mỗi lần chạy dùng mã riêng. Các ca quản trị tải lại trang và tra cứu mã để kiểm tra dữ liệu đã lưu. Ảnh theo bước nằm cạnh báo cáo. Các hồ sơ đã khóa, lịch đã hủy và lịch sử có thể còn lại trong demo. Nếu bị gián đoạn, dùng mã trong nhật ký để kiểm tra bản ghi thử trước khi dọn. Các nhóm có chung mã ca chỉ chạy mã đó một lần.
+### Thực hành theo hạng gói
+
+Ca PT cần hội viên có quyền đặt lịch, buổi còn lại và huấn luyện viên phù hợp với gói tập. Giao dịch mẫu chưa xác minh không cấp quyền PT.
+
+Selenium nhập dữ liệu và bấm nút trên Chrome. Mỗi lần chạy dùng mã riêng. Các ca quản trị tải lại trang và tra cứu mã để kiểm tra dữ liệu đã lưu. Ảnh theo bước nằm cạnh báo cáo. Các hồ sơ đã khóa, lịch đã hủy và lịch sử có thể còn lại trong môi trường Selenium. Nếu bị gián đoạn, dùng mã trong nhật ký để kiểm tra bản ghi thử trước khi dọn. Các nhóm có chung mã ca chỉ chạy mã đó một lần.
 
 Chế độ Flows tạo rồi hủy lượt đặt Yoga của DEMO-01, quét ảnh QR của hai hội viên, thử quét lặp và ghi giờ ra. Các bản ghi lịch sử vẫn còn. Chờ hơn 5 phút sau lượt vào thành công trước khi chạy lại. Nếu bị gián đoạn, kiểm tra lịch sử của DEMO-01 trước khi thử tiếp. Các lần đăng nhập có thể cập nhật thời điểm đăng nhập và thông tin phiên.
 

@@ -1,7 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
@@ -10,10 +10,22 @@ import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialo
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
   TrainerDto,
+  TrainerLevel,
   TrainerScheduleItemDto,
   TrainerStatus
 } from '../../../core/models/api.models';
-import { finalize } from 'rxjs';
+import { finalize, Subscription } from 'rxjs';
+
+const DEFAULT_TRAINER_FORM = {
+  code: '',
+  fullName: '',
+  nickname: '',
+  phone: '',
+  email: '',
+  trainerLevel: 'STANDARD' as TrainerLevel,
+  experienceYears: 2,
+  bio: ''
+};
 
 @Component({
   selector: 'app-trainer-management',
@@ -52,27 +64,35 @@ export class TrainerManagementComponent implements OnInit {
   deleteDialogOpen = signal(false);
   deletingTrainer = signal<TrainerDto | null>(null);
 
-  form = {
-    code: '',
-    fullName: '',
-    nickname: '',
-    phone: '',
-    email: '',
-    experienceYears: 2,
-    hourlyRate: 500000,
-    bio: ''
-  };
+  form = { ...DEFAULT_TRAINER_FORM };
   specialtiesText = '';
   certificationsText = '';
+
+  constructor() {
+    watchGymChanges(() => {
+      const trainer = this.selectedTrainer();
+      if (trainer && this.schedulesModalOpen()) {
+        if (this.loadingSchedules()) return false;
+        this.viewSchedules(trainer, true);
+        return;
+      }
+      if (this.listRequest && !this.listRequest.closed) return false;
+      if (this.submitting() || this.modalOpen() || this.deleteDialogOpen()) return false;
+      return this.loadTrainers(true);
+    });
+  }
 
   ngOnInit(): void {
     this.loadTrainers();
   }
 
-  loadTrainers(): void {
-    this.loading.set(true);
+  private listRequest?: Subscription;
+
+  loadTrainers(quiet = false): void {
+    this.listRequest?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.listRequest = this.gymApi
       .getTrainers({
         keyword: this.keyword.trim() || undefined,
         specialty: this.specialtyFilter.trim() || undefined,
@@ -103,7 +123,7 @@ export class TrainerManagementComponent implements OnInit {
 
   openCreateModal(): void {
     this.editingTrainer.set(null);
-    this.form = { code: '', fullName: '', nickname: '', phone: '', email: '', experienceYears: 2, hourlyRate: 500000, bio: '' };
+    this.form = { ...DEFAULT_TRAINER_FORM };
     this.specialtiesText = '';
     this.certificationsText = '';
     this.modalOpen.set(true);
@@ -117,8 +137,8 @@ export class TrainerManagementComponent implements OnInit {
       nickname: t.nickname || '',
       phone: t.phone || '',
       email: t.email || '',
+      trainerLevel: t.trainerLevel ?? 'STANDARD',
       experienceYears: t.experienceYears ?? 0,
-      hourlyRate: t.hourlyRate ?? 0,
       bio: t.bio || ''
     };
     this.specialtiesText = (t.specialties || []).join(', ');
@@ -138,57 +158,41 @@ export class TrainerManagementComponent implements OnInit {
       return;
     }
 
-    const specialties = this.specialtiesText.split(',').map((s) => s.trim()).filter(Boolean);
-    const certifications = this.certificationsText.split(',').map((s) => s.trim()).filter(Boolean);
+    const details = {
+      fullName: this.form.fullName.trim(),
+      nickname: this.form.nickname.trim() || undefined,
+      phone: this.form.phone.trim() || undefined,
+      email: this.form.email.trim() || undefined,
+      specialties: this.specialtiesText.split(',').map(s => s.trim()).filter(Boolean),
+      certifications: this.certificationsText.split(',').map(s => s.trim()).filter(Boolean),
+      trainerLevel: this.form.trainerLevel,
+      experienceYears: Number(this.form.experienceYears || 0),
+      bio: this.form.bio.trim() || undefined
+    };
 
     this.submitting.set(true);
     const editing = this.editingTrainer();
-    if (editing) {
-      this.gymApi
-        .updateTrainer(editing.id, {
-          fullName: this.form.fullName.trim(),
-          nickname: this.form.nickname.trim() || null,
-          phone: this.form.phone.trim() || null,
-          email: this.form.email.trim() || null,
-          specialties,
-          certifications,
-          experienceYears: Number(this.form.experienceYears || 0),
-          hourlyRate: Number(this.form.hourlyRate || 0),
-          bio: this.form.bio.trim() || null
+    const request = editing
+      ? this.gymApi.updateTrainer(editing.id, {
+          ...details,
+          nickname: details.nickname ?? null,
+          phone: details.phone ?? null,
+          email: details.email ?? null,
+          bio: details.bio ?? null
         })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: () => {
-            this.modalOpen.set(false);
-            this.toast.success(this.i18n.t('trainer.toastUpdated'));
-            this.loadTrainers();
-          },
-          error: (err) => this.toast.error(this.i18n.t('notification.updateFailed'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
-        });
-    } else {
-      this.gymApi
-        .createTrainer({
-          code: this.form.code.trim(),
-          fullName: this.form.fullName.trim(),
-          nickname: this.form.nickname.trim() || undefined,
-          phone: this.form.phone.trim() || undefined,
-          email: this.form.email.trim() || undefined,
-          specialties,
-          certifications,
-          experienceYears: Number(this.form.experienceYears || 0),
-          hourlyRate: Number(this.form.hourlyRate || 0),
-          bio: this.form.bio.trim() || undefined
-        })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: () => {
-            this.modalOpen.set(false);
-            this.toast.success(this.i18n.t('trainer.toastCreated'));
-            this.loadTrainers();
-          },
-          error: (err) => this.toast.error(this.i18n.t('trainer.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
-        });
-    }
+      : this.gymApi.createTrainer({ code: this.form.code.trim(), ...details });
+
+    request.pipe(finalize(() => this.submitting.set(false))).subscribe({
+      next: () => {
+        this.modalOpen.set(false);
+        this.toast.success(this.i18n.t(editing ? 'trainer.toastUpdated' : 'trainer.toastCreated'));
+        this.loadTrainers();
+      },
+      error: err => this.toast.error(
+        this.i18n.t(editing ? 'notification.updateFailed' : 'trainer.toastCreateError'),
+        err?.error?.message || this.i18n.t('notification.checkDataRetry')
+      )
+    });
   }
 
   cycleStatus(t: TrainerDto): void {
@@ -203,16 +207,20 @@ export class TrainerManagementComponent implements OnInit {
     });
   }
 
-  viewSchedules(t: TrainerDto): void {
+  viewSchedules(t: TrainerDto, quiet = false): void {
     this.selectedTrainer.set(t);
     this.schedulesModalOpen.set(true);
-    this.loadingSchedules.set(true);
+    if (!quiet) this.loadingSchedules.set(true);
     this.gymApi
       .getTrainerSchedules(t.id)
       .pipe(finalize(() => this.loadingSchedules.set(false)))
       .subscribe({
-        next: (list) => this.trainerSchedules.set(list || []),
-        error: () => this.toast.error(this.i18n.t('trainer.toastScheduleError'))
+        next: list => {
+          if (this.selectedTrainer()?.id === t.id) this.trainerSchedules.set(list || []);
+        },
+        error: () => {
+          if (!quiet) this.toast.error(this.i18n.t('trainer.toastScheduleError'));
+        }
       });
   }
 
@@ -248,13 +256,5 @@ export class TrainerManagementComponent implements OnInit {
     if (s === 'ACTIVE') return 'gp-badge-success';
     if (s === 'ON_LEAVE') return 'gp-badge-warning';
     return 'gp-badge-neutral';
-  }
-
-  formatDateTime(iso: string): string {
-    return this.i18n.formatDateTime(iso);
-  }
-
-  formatTime(iso: string): string {
-    return this.i18n.formatTime(iso);
   }
 }

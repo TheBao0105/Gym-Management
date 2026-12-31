@@ -1,0 +1,36 @@
+.filters, .period, .tabs, .line { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+.filters { justify-content:space-between; }
+.filters .gp-select { width:min(100%, 410px); }
+.period { gap:6px; flex-wrap:nowrap; max-width:100%; }
+.period input { min-width:0; }
+.tabs, .metrics { margin:18px 0; }
+.tabs .btn:not(.btn-primary) { color:var(--gp-heading); background:white; }
+.metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+.metrics .gp-card { padding:18px; }
+.metrics strong, .date strong { display:block; color:#145cc4; font-size:1.3rem; }
+.metrics strong { margin-top:8px; }
+.metrics span, p, .date { color:#526887; font-size:.9rem; }
+.lesson { padding:18px; margin-bottom:12px; }
+.cancelled { opacity:.72; }
+.date { background:#eff6ff; border-radius:12px; padding:10px 14px; text-align:center; }
+.grow { flex:1 1 180px; min-width:0; overflow-wrap:anywhere; }
+.attendee { padding-top:12px; margin-top:12px; border-top:1px solid #dfebfa; }
+.money { text-align:right; color:#176440; }
+h3 { color:var(--gp-heading); font-size:1.02rem; margin-bottom:4px; }
+.hint { margin:12px 0 20px; }
+.gp-modal-body, form.gp-card { display:grid; gap:14px; }
+@media(max-width:700px) {
+  .metrics { grid-template-columns:1fr; gap:8px; }
+  .metrics .gp-card { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px; }
+  .metrics strong { font-size:1rem; margin:0; }
+  .tabs { gap:4px; }
+  .tabs .btn { padding:8px; font-size:.84rem; }
+}
+
+.hours-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:12px; }
+.hours-row .gp-input,.hours-row .gp-select { width:auto; max-width:100%; }
+.lesson-state { color:var(--gp-muted); background:var(--gp-surface-subtle); }
+.lesson-state[data-state=open] { color:#075746; background:#e7f8f2; }
+.lesson-state[data-state=reserved], .lesson-state[data-state=ongoing] { color:#103b6e; background:#edf6ff; }
+.lesson-state[data-state=pending] { color:#8b4900; background:#fff3dd; }
+.lesson-state[data-state=cancelled] { color:var(--gp-danger-text); background:var(--gp-danger-bg); }

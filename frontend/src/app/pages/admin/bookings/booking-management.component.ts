@@ -1,7 +1,9 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { RouterLink } from '@angular/router';
+import { AuthService } from '../../../core/services/auth.service';
 import { FormsModule } from '@angular/forms';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { collectPages, GymApiService, hasBookingConfiguration, slotChanged, watchGymChanges, toLocalIsoDateTime } from '../../../core/services/gym-api.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
@@ -13,17 +15,17 @@ import {
   MemberDto,
   ScheduleDto
 } from '../../../core/models/api.models';
-import { finalize } from 'rxjs';
+import { finalize, map, Subscription, timer } from 'rxjs';
 
 @Component({
   selector: 'app-booking-management',
   standalone: true,
-  imports: [CommonModule, FormsModule, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
-  templateUrl: './booking-management.component.html',
-  styleUrl: './booking-management.component.scss'
+  imports: [CommonModule, FormsModule, RouterLink, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
+  templateUrl: './booking-management.component.html'
 })
-export class BookingManagementComponent implements OnInit {
+export class BookingManagementComponent implements OnInit, OnDestroy {
   private readonly gymApi = inject(GymApiService);
+  readonly auth = inject(AuthService);
   readonly i18n = inject(I18nService);
   private readonly toast = inject(ToastService);
 
@@ -41,33 +43,40 @@ export class BookingManagementComponent implements OnInit {
   totalPages = signal(0);
 
   keyword = '';
-  statusFilter: BookingStatus | '' = '';
+  statusFilter: BookingStatus | 'ATTENDANCE' | '' = '';
 
   modalOpen = signal(false);
+  readonly bookingTime = timer(0, 1000).pipe(map(() => new Date()));
   formMemberId: number | null = null;
   formScheduleId: number | null = null;
   formNotes = '';
 
   cancelDialogOpen = signal(false);
   cancellingBooking = signal<BookingDto | null>(null);
+  private request?: Subscription;
+  private slotRequest?: Subscription;
 
-  ngOnInit(): void {
-    this.loadBookings();
-    this.gymApi.getMembers({ status: 'ACTIVE', page: 0, size: 100 }).subscribe({
-      next: (res) => this.members.set(res.content || [])
-    });
-    this.gymApi.getSchedules({ status: 'SCHEDULED', page: 0, size: 100 }).subscribe({
-      next: (res) => this.openSchedules.set(res.content || [])
+  constructor() {
+    watchGymChanges(() => {
+      if ((this.request && !this.request.closed) || this.cancelDialogOpen() || this.submitting()) return false;
+      if (this.modalOpen()) this.loadOpenSchedules();
+      return this.loadBookings(true);
     });
   }
 
-  loadBookings(): void {
-    this.loading.set(true);
+  ngOnInit(): void {
+    this.loadBookings();
+  }
+
+  loadBookings(quiet = false): void {
+    this.request?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.request = this.gymApi
       .getBookings({
         keyword: this.keyword.trim() || undefined,
-        status: this.statusFilter || undefined,
+        status: this.statusFilter === 'ATTENDANCE' ? undefined : this.statusFilter || undefined,
+        awaitingAttendance: this.statusFilter === 'ATTENDANCE',
         page: this.page(),
         size: this.size
       })
@@ -93,14 +102,47 @@ export class BookingManagementComponent implements OnInit {
   }
 
   openCreateModal(): void {
+    collectPages(page => this.gymApi.getMembers({ status: 'ACTIVE', page, size: 100 })).subscribe({
+      next: rows => this.members.set(rows.filter(m => m.eligible !== false)),
+      error: () => this.toast.error(this.i18n.t('booking.errorFallback'))
+    });
+    this.openSchedules.set([]);
     this.formMemberId = null;
     this.formScheduleId = null;
     this.formNotes = '';
     this.modalOpen.set(true);
+    this.loadOpenSchedules();
+  }
+
+  private loadOpenSchedules(): void {
+    this.slotRequest?.unsubscribe();
+    const fromTime = toLocalIsoDateTime(new Date());
+    this.slotRequest = collectPages(page => this.gymApi.getSchedules({
+      status: 'SCHEDULED', fromTime, page, size: 100, sortBy: 'startTime', sortDir: 'asc'
+    })).subscribe({
+      next: rows => {
+        const selected = this.openSchedules().find(s => s.id === this.formScheduleId);
+        this.openSchedules.set(rows.filter(hasBookingConfiguration));
+        if (!selected) return;
+        const latest = this.openSchedules().find(s => s.id === selected.id);
+        if (!latest || slotChanged(selected, latest)) {
+          this.formScheduleId = null;
+          this.toast.warning(this.i18n.t('schedule.slotChanged'));
+        }
+      },
+      error: () => this.toast.error(this.i18n.t('schedule.errorFallback'))
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.request?.unsubscribe();
+    this.slotRequest?.unsubscribe();
   }
 
   closeModal(): void {
-    if (!this.submitting()) this.modalOpen.set(false);
+    if (this.submitting()) return;
+    this.slotRequest?.unsubscribe();
+    this.modalOpen.set(false);
   }
 
   submitCreate(): void {
@@ -108,6 +150,7 @@ export class BookingManagementComponent implements OnInit {
       this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.selectMemberAndClass'));
       return;
     }
+    this.slotRequest?.unsubscribe();
     this.submitting.set(true);
     this.gymApi
       .createBooking({
@@ -117,19 +160,25 @@ export class BookingManagementComponent implements OnInit {
       })
       .pipe(finalize(() => this.submitting.set(false)))
       .subscribe({
-        next: () => {
+        next: booking => {
           this.modalOpen.set(false);
-          this.toast.success(this.i18n.t('booking.toastCreated'));
+          this.toast.success(this.i18n.t('booking.toastCreated'),
+            this.i18n.t('booking.bookedAt') + ' ' + this.i18n.formatDateTime(booking.createdAt));
           this.loadBookings();
         },
         error: (err) => this.toast.error(this.i18n.t('booking.toastCreateError'), err?.error?.message || this.i18n.t('booking.toastCreateError'))
       });
   }
 
+  hasPassed(time: string): boolean {
+    return new Date(time).getTime() <= Date.now();
+  }
+
   markStatus(b: BookingDto, status: BookingStatus): void {
+    if (status === 'COMPLETED' && !b.hasCheckOut) return;
     this.gymApi.updateBookingStatus(b.id, status).subscribe({
       next: () => {
-        this.toast.success(this.i18n.t('booking.toastStatusUpdated'), `${b.bookingCode} → ${this.statusLabel(status)}`);
+        this.toast.success(this.i18n.t('booking.toastStatusUpdated'), `${b.bookingCode} → ${this.i18n.bookingStatus(status)}`);
         this.loadBookings();
       },
       error: (err) => this.toast.error(this.i18n.t('notification.actionFailed'), err?.error?.message || this.i18n.t('notification.actionFailed'))
@@ -158,25 +207,10 @@ export class BookingManagementComponent implements OnInit {
       });
   }
 
-  statusLabel(s: BookingStatus): string {
-    if (s === 'BOOKED') return this.i18n.t('booking.statusBooked');
-    if (s === 'COMPLETED') return this.i18n.t('booking.statusCompleted');
-    if (s === 'NO_SHOW') return this.i18n.t('booking.statusNoShow');
-    return this.i18n.t('booking.statusCancelled');
-  }
-
   statusClass(s: BookingStatus): string {
     if (s === 'BOOKED') return 'gp-badge-info';
     if (s === 'COMPLETED') return 'gp-badge-success';
     if (s === 'NO_SHOW') return 'gp-badge-warning';
     return 'gp-badge-danger';
-  }
-
-  formatDate(iso: string): string {
-    return this.i18n.formatDate(iso);
-  }
-
-  formatTime(iso: string): string {
-    return this.i18n.formatTime(iso);
   }
 }

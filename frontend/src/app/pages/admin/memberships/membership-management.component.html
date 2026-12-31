@@ -4,9 +4,20 @@
       <h1 class="gp-page-title">{{ 'membership.title' | t }}</h1>
       <p class="gp-page-subtitle">{{ 'membership.subtitle' | t }}</p>
     </div>
-    <button type="button" class="btn btn-primary" (click)="openCreateModal()">
-      {{ 'membership.addBtn' | t }}
-    </button>
+    <div class="gp-row-actions gp-row-actions-wrap">
+      @if (auth.isAdmin()) {
+        <button type="button" class="btn btn-secondary" (click)="toggleCancellations()"
+                [attr.aria-pressed]="statusFilter === 'CANCELLATION_REQUESTED'">
+          {{ 'membership.cancellationRequests' | t }}
+          @if (cancellationCount() !== null) {
+            <span class="gp-badge" [ngClass]="cancellationCount() ? 'gp-badge-warning' : 'gp-badge-neutral'">{{ cancellationCount() }}</span>
+          }
+        </button>
+      }
+      <button type="button" class="btn btn-primary" (click)="openCreateModal()">
+        {{ 'membership.addBtn' | t }}
+      </button>
+    </div>
   </div>
 
   <!-- Toolbar -->
@@ -23,6 +34,9 @@
       </div>
       <select class="gp-select" style="width: 190px;" [(ngModel)]="statusFilter" (change)="search()">
         <option value="">{{ 'common.allStatuses' | t }}</option>
+        @if (auth.isAdmin()) {
+          <option value="CANCELLATION_REQUESTED">{{ 'membership.cancellationRequests' | t }}</option>
+        }
         <option value="ACTIVE">{{ 'membership.statusActiveOpt' | t }}</option>
         <option value="PENDING">{{ 'membership.statusPendingOpt' | t }}</option>
         <option value="EXPIRED">{{ 'membership.statusExpiredOpt' | t }}</option>
@@ -47,8 +61,12 @@
 
   <!-- Empty -->
   <div class="gp-card gp-state-box" *ngIf="!loading() && !error() && items().length === 0">
-    <h3>{{ 'membership.emptyTitle' | t }}</h3>
-    <p>{{ 'membership.emptyDesc' | t }}</p>
+    @if (statusFilter === 'CANCELLATION_REQUESTED') {
+      <h3>{{ 'membership.noCancellationRequests' | t }}</h3>
+    } @else {
+      <h3>{{ 'membership.emptyTitle' | t }}</h3>
+      <p>{{ 'membership.emptyDesc' | t }}</p>
+    }
   </div>
 
   <!-- Table -->
@@ -66,14 +84,26 @@
           </tr>
         </thead>
         <tbody>
-          <tr *ngFor="let m of items()">
+          @for (m of items(); track m.id) {
+          <tr>
             <td>
               <div class="gp-cell-title">{{ m.memberName }}</div>
               <div class="gp-cell-sub mono">{{ m.memberCode }} · {{ m.memberEmail }}</div>
             </td>
             <td>
               <div class="gp-cell-title">{{ m.packageName }}</div>
+              <span *ngIf="m.ptSessionsIncluded" class="gp-cell-sub">PT 1-1 · {{ m.ptSessionsRemaining }}/{{ m.ptSessionsIncluded }}</span>
               <div class="gp-cell-sub">{{ m.packageCode }} · {{ m.durationDays }} {{ 'common.days' | t }}</div>
+              <div class="gp-cell-sub">{{ 'memberPay.createdBy' | t }} {{ m.createdByName || '—' }} · {{ m.createdAt | date:'dd/MM/yyyy HH:mm' }}</div>
+              @if (m.upgradeCredit) {
+                <div class="gp-cell-sub">{{ 'memberPay.creditApplied' | t: {credit: i18n.formatCurrencyVnd(m.upgradeCredit)} }}</div>
+              }
+              @if (m.status === 'ACTIVE' && m.refundStatus) {
+                <span class="gp-badge gp-badge-info">{{ 'payment.legacyRecord' | t }}</span>
+              }
+              @if (m.status === 'PENDING' && m.orderExpiresAt) {
+                <div class="gp-cell-sub">{{ (m.awaitingConfirmation ? 'memberPay.confirmBy' : 'memberPay.payBy') | t }} {{ m.orderExpiresAt | date:'dd/MM/yyyy HH:mm' }}</div>
+              }
             </td>
             <td class="tabular-nums">{{ m.priceAtPurchase | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</td>
             <td class="tabular-nums">
@@ -81,6 +111,10 @@
               <div *ngIf="!m.startDate && !m.endDate" class="gp-cell-sub">{{ 'membership.notActivated' | t }}</div>
             </td>
             <td>
+              @if (m.status === 'ACTIVE' && m.cancellationRequestedAt) {
+                <div><span class="gp-badge gp-badge-warning">{{ 'memberPay.requestCancel' | t }}</span></div>
+                  <div class="gp-cell-sub">{{ i18n.formatDateTime(m.cancellationRequestedAt) }} · {{ m.cancellationRequestReason }}</div>
+              }
               <span class="gp-badge" [ngClass]="statusBadgeClass(m)">
                 {{ statusLabel(m) }}
               </span>
@@ -90,7 +124,7 @@
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm"
-                  *ngIf="m.status === 'ACTIVE' || m.status === 'EXPIRED'"
+                  *ngIf="isExpiredMembership(m) && m.startDate"
                   (click)="openRenewModal(m)"
                 >
                   {{ 'membership.renewBtn' | t }}
@@ -101,11 +135,18 @@
                   *ngIf="canCancel(m)"
                   (click)="askCancel(m)"
                 >
-                  {{ 'membership.cancelBtn' | t }}
+                  {{ (m.status === 'ACTIVE' ? 'memberPay.approveCancel' : 'membership.cancelBtn') | t }}
                 </button>
+                @if (canCancel(m) && m.status === 'ACTIVE') {
+                  <button class="btn btn-secondary btn-sm" (click)="askCancel(m, 'reject')">{{ 'memberPay.rejectCancel' | t }}</button>
+                }
+                @if (canFreeze(m)) {
+                  <button class="btn btn-secondary btn-sm" (click)="askCancel(m, 'freeze')">{{ 'memberPay.freeze' | t }}</button>
+                }
               </div>
             </td>
           </tr>
+          }
         </tbody>
       </table>
     </div>
@@ -131,7 +172,7 @@
           <label class="gp-label">{{ 'membership.memberLabel' | t }}</label>
           <select class="gp-select" [(ngModel)]="formMemberId" name="formMemberId">
             <option [ngValue]="null">{{ 'membership.selectMemberOpt' | t }}</option>
-            <option *ngFor="let mb of members()" [ngValue]="mb.id">
+            <option *ngFor="let mb of members()" [ngValue]="mb.id" [disabled]="mb.hasActiveMembership">
               {{ mb.memberCode }} — {{ mb.fullName }} ({{ mb.email }})
             </option>
           </select>
@@ -145,7 +186,8 @@
           <label class="gp-label">{{ 'member.selectPackageLabel' | t }}</label>
           <select class="gp-select" [(ngModel)]="formPackageId" name="formPackageId">
             <option [ngValue]="null">{{ 'member.selectPackageOpt' | t }}</option>
-            <option *ngFor="let pkg of packages()" [ngValue]="pkg.id">
+            <option *ngFor="let pkg of packages()" [ngValue]="pkg.id"
+                    [disabled]="modalMode() === 'renew' && !!renewingItem()?.ptOnly !== (pkg.category === 'PT_ONLY')">
               {{ pkg.name }} — {{ pkg.price | number:'1.0-0' }} {{ 'common.currencySymbol' | t }} ({{ pkg.durationDays }} {{ 'common.days' | t }})
             </option>
           </select>
@@ -158,7 +200,7 @@
       </div>
       <div class="gp-modal-footer">
         <button type="button" class="btn btn-secondary" (click)="closeModal()" [disabled]="submitting()">{{ 'common.cancel' | t }}</button>
-        <button type="button" class="btn btn-primary" (click)="submitModal()" [disabled]="submitting()">
+        <button type="button" class="btn btn-primary" (click)="submitModal()" [disabled]="submitting() || !formPackageId || !packages().length">
           {{ (submitting() ? 'common.processing' : (modalMode() === 'create' ? 'membership.createPendingBtn' : 'membership.createRenewBtn')) | t }}
         </button>
       </div>
@@ -168,12 +210,14 @@
   <!-- Cancel Confirm Dialog -->
   <app-confirm-dialog
     [open]="cancelDialogOpen()"
-    [title]="'membership.cancelDialogTitle' | t"
-    [message]="'membership.cancelDialogMsg' | t: { pkg: cancellingItem()?.packageName || '', member: cancellingItem()?.memberName || '' }"
-    [confirmText]="'common.confirmCancel' | t"
+    [title]="(decision() === 'freeze' ? 'memberPay.freeze' : decision() === 'reject' ? 'memberPay.rejectCancel' : 'membership.cancelDialogTitle') | t"
+    [message]="(decision() === 'freeze' ? 'memberPay.freezeHint' : decision() === 'reject' ? 'memberPay.rejectHintAdmin' :
+      cancellingItem()?.status === 'ACTIVE' ? 'memberPay.approveDetails' : 'membership.cancelDialogMsg') | t: {
+      pkg: cancellingItem()?.packageName || '', member: cancellingItem()?.memberName || '' }"
+    [confirmText]="'common.confirm' | t"
     variant="danger"
-    [showReasonInput]="true"
-    [reasonLabel]="'membership.cancelReasonLabel' | t"
+    [showReasonInput]="true" [requireReason]="decision() !== 'cancel'"
+    [reasonLabel]="(decision() === 'freeze' ? 'memberPay.freezeDays' : 'membership.cancelReasonLabel') | t"
     [loading]="submitting()"
     (cancelled)="cancelDialogOpen.set(false)"
     (confirmed)="confirmCancel($event)"

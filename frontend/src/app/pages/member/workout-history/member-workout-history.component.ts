@@ -5,7 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { CheckInDto, PageResponse } from '../../../core/models/api.models';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 
@@ -13,8 +13,7 @@ import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
   selector: 'app-member-workout-history',
   standalone: true,
   imports: [DatePipe, PaginationComponent, RouterLink, TranslatePipe],
-  templateUrl: './member-workout-history.component.html',
-  styleUrl: './member-workout-history.component.scss'
+  templateUrl: './member-workout-history.component.html'
 })
 export class MemberWorkoutHistoryComponent implements OnInit {
   private readonly i18n = inject(I18nService);
@@ -30,13 +29,19 @@ export class MemberWorkoutHistoryComponent implements OnInit {
   readonly loading = signal(true);
   readonly loadFailed = signal(false);
 
+  constructor() {
+    watchGymChanges(() => {
+      if (!this.loading()) this.loadVisits(this.page, true);
+    });
+  }
+
   ngOnInit(): void {
     this.loadVisits();
   }
 
-  loadVisits(page = this.page): void {
+  loadVisits(page = this.page, quiet = false): void {
     this.page = page;
-    this.loading.set(true);
+    if (!quiet) this.loading.set(true);
     this.loadFailed.set(false);
     this.gymApi.getCheckInHistory({ successfulOnly: true, page, size: 10 })
       .pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.loading.set(false)))

@@ -1,13 +1,18 @@
 package com.gymmanagement.entity;
 
 import com.gymmanagement.enums.TrainerStatus;
+import com.gymmanagement.enums.TrainerLevel;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-import java.math.BigDecimal;
+import org.hibernate.annotations.BatchSize;
+import org.hibernate.annotations.Formula;
+
 import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.Set;
 
 @Entity
 @Table(name = "trainers")
@@ -47,8 +52,38 @@ public class Trainer {
     @Column(name = "experience_years")
     private Integer experienceYears;
 
-    @Column(name = "hourly_rate", precision = 15, scale = 2)
-    private BigDecimal hourlyRate;
+    @Enumerated(EnumType.STRING)
+    @Column(name = "trainer_level", length = 12, nullable = false)
+    private TrainerLevel trainerLevel = TrainerLevel.STANDARD;
+
+    @Column(name = "all_pt_packages", nullable = false)
+    private boolean allPtPackages = true;
+
+    @ElementCollection
+    @CollectionTable(name = "trainer_packages", joinColumns = @JoinColumn(name = "trainer_id"))
+    @Column(name = "package_id", nullable = false)
+    @BatchSize(size = 64)
+    private Set<Long> ptPackageIds = new HashSet<>();
+
+    public boolean acceptsPtPackage(Long packageId) {
+        return allPtPackages || ptPackageIds.contains(packageId);
+    }
+
+    @Column(name = "session_rate")
+    private Long sessionRate;
+
+    @Column(name = "no_show_percent", nullable = false)
+    private int noShowPercent = 50;
+
+    @Column(name = "user_id")
+    private Long userId;
+
+    @Formula("(select count(*) from users u where u.id = user_id and u.status = 'ACTIVE' and u.role = 'TRAINER')")
+    private int activeLoginCount;
+
+    public boolean canTakePersonalBookings() {
+        return !deleted && status == TrainerStatus.ACTIVE && sessionRate != null && userId != null && activeLoginCount == 1;
+    }
 
     @Column(name = "avatar_url", length = 500)
     private String avatarUrl;
@@ -58,7 +93,7 @@ public class Trainer {
     private TrainerStatus status = TrainerStatus.ACTIVE;
 
     @Column(nullable = false)
-    private boolean deleted = false;
+    private boolean deleted;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

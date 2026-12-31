@@ -31,6 +31,11 @@ public record ScheduleRequest(
 
         @NotNull(message = "Sức chứa không được để trống")
         @Positive(message = "Sức chứa phải lớn hơn 0")
-        Integer capacity
+        Integer capacity,
+        boolean personalTraining
 ) {
+    public ScheduleRequest(String title, String category, ScheduleIntensity intensity, String description,
+            Long roomId, Long trainerId, LocalDateTime startTime, LocalDateTime endTime, Integer capacity) {
+        this(title, category, intensity, description, roomId, trainerId, startTime, endTime, capacity, false);
+    }
 }

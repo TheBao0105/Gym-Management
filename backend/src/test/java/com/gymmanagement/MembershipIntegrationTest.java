@@ -7,6 +7,7 @@ import com.gymmanagement.dto.request.CreateMembershipRequest;
 import com.gymmanagement.dto.request.CreateQrPaymentRequest;
 import com.gymmanagement.dto.request.RenewMembershipRequest;
 import com.gymmanagement.dto.request.SepayWebhookRequest;
+import com.gymmanagement.service.PaymentWebhookService;
 import com.gymmanagement.entity.GymPackage;
 import com.gymmanagement.entity.Member;
 import com.gymmanagement.entity.Membership;
@@ -23,6 +24,7 @@ import com.gymmanagement.enums.PaymentStatus;
 import com.gymmanagement.enums.Role;
 import com.gymmanagement.enums.RoomStatus;
 import com.gymmanagement.enums.RoomType;
+import com.gymmanagement.enums.PackageCategory;
 import com.gymmanagement.enums.ScheduleStatus;
 import com.gymmanagement.enums.UserStatus;
 import com.gymmanagement.enums.WebhookResult;
@@ -45,9 +47,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
@@ -57,6 +60,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -69,6 +74,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -76,13 +82,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
-@TestPropertySource(properties = {
-                "app.payment.mb-bank.bank-code=MBBank",
-                "app.payment.mb-bank.account-number=000000000123",
-                "app.payment.mb-bank.account-name=SYNTHETIC TEST HOLDER",
-                "app.sepay.webhook-api-key=test-sepay-webhook-secret"
-})
 class MembershipIntegrationTest {
+        @MockitoSpyBean
+        private Clock appClock;
+
+        @Autowired
+        private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
         @Autowired
         private MockMvc mockMvc;
@@ -136,6 +141,7 @@ class MembershipIntegrationTest {
                 GymPackage pkg = new GymPackage();
                 pkg.setCode("MS-PKG-01");
                 pkg.setName("Membership Test Pkg");
+                pkg.setCategory(PackageCategory.STANDARD);
                 pkg.setPrice(new BigDecimal("1200000"));
                 pkg.setDurationDays(30);
                 pkg.setDurationMonths(1);
@@ -145,6 +151,103 @@ class MembershipIntegrationTest {
                 adminToken = jwtTokenProvider.generateAccessToken(new CustomUserDetails(admin));
                 employeeToken = jwtTokenProvider.generateAccessToken(new CustomUserDetails(employee));
                 memberToken = jwtTokenProvider.generateAccessToken(new CustomUserDetails(mUser1));
+        }
+
+        private Long submitOrder(String token, Long memberId) throws Exception {
+                var response = mockMvc.perform(post("/memberships").header("Authorization", "Bearer " + token)
+                                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(
+                                        new CreateMembershipRequest(memberId, activePackageId, null))))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.data.awaitingConfirmation").value(!token.equals(memberToken)))
+                        .andExpect(jsonPath("$.data.createdByName").isNotEmpty())
+                        .andExpect(jsonPath("$.data.orderExpiresAt").isNotEmpty()).andReturn();
+                return objectMapper.readTree(response.getResponse().getContentAsString()).path("data").path("id").asLong();
+        }
+
+        @Test
+        void onlyOwnerCanAcceptStaffOrderBeforeQrAndAcceptanceRestartsDeadlineOnce() throws Exception {
+                Long id = submitOrder(employeeToken, member1Id);
+                mockMvc.perform(get("/statistics/dashboard").header("Authorization", "Bearer " + memberToken))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.member.pendingMembership.id").value(id))
+                        .andExpect(jsonPath("$.data.member.pendingMembership.awaitingConfirmation").value(true));
+                var order = membershipRepository.findById(id).orElseThrow();
+                order.setOrderExpiresAt(LocalDateTime.now().plusMinutes(5));
+                membershipRepository.flush();
+                for (String token : new String[]{adminToken, employeeToken, memberToken}) {
+                        mockMvc.perform(post("/payments/create-qr").header("Authorization", "Bearer " + token)
+                                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(
+                                                new CreateQrPaymentRequest(id, null))))
+                                .andExpect(status().isConflict());
+                }
+                mockMvc.perform(patch("/memberships/{id}/confirm", id).header("Authorization", "Bearer " + adminToken))
+                        .andExpect(status().isForbidden());
+                Long other = submitOrder(adminToken, member2Id);
+                mockMvc.perform(patch("/memberships/{id}/confirm", other).header("Authorization", "Bearer " + memberToken))
+                        .andExpect(status().isForbidden());
+                mockMvc.perform(patch("/memberships/{id}/confirm", id).header("Authorization", "Bearer " + memberToken))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.data.awaitingConfirmation").value(false))
+                        .andExpect(jsonPath("$.data.status").value("PENDING"));
+                assertThat(order.getOrderExpiresAt()).isEqualTo(order.getMemberConfirmedAt().plusHours(24));
+                mockMvc.perform(patch("/memberships/{id}/confirm", id).header("Authorization", "Bearer " + memberToken))
+                        .andExpect(status().isConflict());
+                mockMvc.perform(post("/payments/create-qr").header("Authorization", "Bearer " + memberToken)
+                                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(
+                                        new CreateQrPaymentRequest(id, null))))
+                        .andExpect(status().isCreated());
+        }
+
+        @Test
+        void rejectionReleasesOrderAndAnExpiredDeadlineBlocksConfirmationAndPayment() throws Exception {
+                Long id = submitOrder(adminToken, member1Id);
+                mockMvc.perform(patch("/memberships/{id}/cancel", id).header("Authorization", "Bearer " + memberToken))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CANCELLED"));
+                Long next = submitOrder(employeeToken, member1Id);
+                membershipRepository.findById(next).orElseThrow().setOrderExpiresAt(LocalDateTime.now().minusMinutes(1));
+                membershipRepository.flush();
+                mockMvc.perform(patch("/memberships/{id}/confirm", next).header("Authorization", "Bearer " + memberToken))
+                        .andExpect(status().isConflict());
+                membershipService.expirePendingOrders();
+                assertThat(membershipRepository.findById(next).orElseThrow().getStatus()).isEqualTo(MembershipStatus.EXPIRED);
+                mockMvc.perform(post("/memberships").header("Authorization", "Bearer " + memberToken)
+                                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(
+                                        new CreateMembershipRequest(null, activePackageId, null, BigDecimal.ONE))))
+                        .andExpect(status().isConflict());
+        }
+
+        @Test
+        void expiryClosesQrButProtectsPaymentsUnderReview() throws Exception {
+                Long id = submitOrder(memberToken, null);
+                var order = membershipRepository.findById(id).orElseThrow();
+                order.setOrderExpiresAt(LocalDateTime.now().plusMinutes(4));
+                membershipRepository.flush();
+                var response = mockMvc.perform(post("/payments/create-qr").header("Authorization", "Bearer " + memberToken)
+                                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(
+                                        new CreateQrPaymentRequest(id, null))))
+                        .andExpect(status().isCreated()).andReturn();
+                long paymentId = objectMapper.readTree(response.getResponse().getContentAsString()).path("data").path("id").asLong();
+                var payment = paymentRepository.findById(paymentId).orElseThrow();
+                assertThat(payment.getExpiresAt()).isEqualTo(order.getOrderExpiresAt());
+                payment.setStatus(PaymentStatus.EXPIRED);
+                payment.setReceivedAmount(1000L);
+                paymentRepository.flush();
+                mockMvc.perform(post("/payments/create-qr").header("Authorization", "Bearer " + memberToken)
+                                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(
+                                        new CreateQrPaymentRequest(id, null))))
+                        .andExpect(status().isConflict());
+                payment.setReceivedAmount(null);
+                order.setOrderExpiresAt(LocalDateTime.now().minusMinutes(1));
+                payment.setStatus(PaymentStatus.REVIEW_REQUIRED);
+                paymentRepository.flush();
+                membershipService.expirePendingOrders();
+                assertThat(order.getStatus()).isEqualTo(MembershipStatus.PENDING);
+                mockMvc.perform(patch("/memberships/{id}/cancel", id).header("Authorization", "Bearer " + memberToken))
+                        .andExpect(status().isConflict());
+                payment.setStatus(PaymentStatus.PENDING);
+                paymentRepository.flush();
+                membershipService.expirePendingOrders();
+                assertThat(order.getStatus()).isEqualTo(MembershipStatus.EXPIRED);
+                assertThat(payment.getStatus()).isEqualTo(PaymentStatus.EXPIRED);
         }
 
         @Test
@@ -172,9 +275,29 @@ class MembershipIntegrationTest {
                 // Activate via service (simulating confirmed payment)
                 Membership activated = membershipService.activateMembership(membershipId);
                 assertThat(activated.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
-                assertThat(membershipService.hasValidMembership(member1Id)).isTrue();
+                assertThat(membershipRepository.findActiveByMemberId(member1Id, LocalDate.now(MembershipService.DEFAULT_APP_ZONE)))
+                        .extracting(Membership::getId).contains(membershipId);
 
-                // Renew creates PENDING child
+                // The last day is inclusive, even for a staff-assisted registration.
+                LocalDate today = LocalDate.now(MembershipService.DEFAULT_APP_ZONE);
+                activated.setStartDate(today.minusDays(29));
+                activated.setEndDate(today);
+                membershipRepository.saveAndFlush(activated);
+                for (String token : List.of(employeeToken, adminToken)) {
+                        mockMvc.perform(post("/memberships").header("Authorization", "Bearer " + token)
+                                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(
+                                                new CreateMembershipRequest(member1Id, activePackageId, null))))
+                                .andExpect(status().isConflict());
+                }
+                mockMvc.perform(put("/memberships/{id}/renew", membershipId)
+                                .header("Authorization", "Bearer " + memberToken)
+                                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                        .andExpect(status().isConflict());
+
+                // Expiry unblocks renewal even before the scheduled status update.
+                activated.setStartDate(today.minusDays(30));
+                activated.setEndDate(today.minusDays(1));
+                membershipRepository.saveAndFlush(activated);
                 MvcResult renewRes = mockMvc.perform(put("/memberships/{id}/renew", membershipId)
                                 .header("Authorization", "Bearer " + memberToken)
                                 .contentType(MediaType.APPLICATION_JSON)
@@ -242,6 +365,9 @@ class MembershipIntegrationTest {
 
         @Test
         void oldMembershipActiveAndRenewedStartsNextMonthHandlesCheckInAndBookingCorrectly() throws Exception {
+                LocalDate today = LocalDate.now(appClock);
+                var noon = today.atTime(12, 0).atZone(appClock.getZone()).toInstant();
+                doReturn(noon).when(appClock).instant();
                 // 1. Member1 creates and activates current membership (today .. today+29)
                 MvcResult createRes = mockMvc.perform(post("/memberships")
                                 .header("Authorization", "Bearer " + memberToken)
@@ -254,7 +380,6 @@ class MembershipIntegrationTest {
                                 .path("data").path("id").asLong();
 
                 Membership currentMs = membershipService.activateMembership(currentMsId);
-                LocalDate today = LocalDate.now();
                 assertThat(currentMs.getStartDate()).isEqualTo(today);
                 assertThat(currentMs.getEndDate()).isEqualTo(today.plusDays(29));
 
@@ -267,30 +392,28 @@ class MembershipIntegrationTest {
                                                 new CreateMembershipRequest(null, activePackageId, "Mua trùng"))))
                                 .andExpect(status().isConflict());
 
-                // 2. Early renewal creates PENDING and activates for next month (today+30 ..
-                // today+59)
+                // Existing paid future contracts keep their original check-in and booking rights.
                 GymPackage nextPkg = new GymPackage();
                 nextPkg.setCode("MS-PKG-NEXT");
                 nextPkg.setName("Next Month VIP Pkg");
+                nextPkg.setCategory(PackageCategory.STANDARD);
                 nextPkg.setPrice(new BigDecimal("1500000"));
                 nextPkg.setDurationDays(30);
                 nextPkg.setDurationMonths(1);
                 nextPkg.setStatus(PackageStatus.ACTIVE);
-                Long nextPkgId = packageRepository.save(nextPkg).getId();
-
-                MvcResult renewRes = mockMvc.perform(put("/memberships/{id}/renew", currentMsId)
-                                .header("Authorization", "Bearer " + memberToken)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(
-                                                new RenewMembershipRequest(nextPkgId, "Gia hạn sớm tháng sau"))))
-                                .andExpect(status().isCreated())
-                                .andReturn();
-                long renewedMsId = objectMapper.readTree(renewRes.getResponse().getContentAsString())
-                                .path("data").path("id").asLong();
-
-                Membership renewedMs = membershipService.activateMembership(renewedMsId);
-                assertThat(renewedMs.getStartDate()).isEqualTo(today.plusDays(30));
-                assertThat(renewedMs.getEndDate()).isEqualTo(today.plusDays(59));
+                packageRepository.save(nextPkg);
+                Membership renewedMs = new Membership();
+                renewedMs.setMember(currentMs.getMember());
+                renewedMs.setGymPackage(nextPkg);
+                renewedMs.setPackageName(nextPkg.getName());
+                renewedMs.setDurationDays(30);
+                renewedMs.setDurationMonths(1);
+                renewedMs.setPriceAtPurchase(nextPkg.getPrice());
+                renewedMs.setRenewedFrom(currentMs);
+                renewedMs.setStartDate(today.plusDays(30));
+                renewedMs.setEndDate(today.plusDays(59));
+                renewedMs.setStatus(MembershipStatus.ACTIVE);
+                long renewedMsId = membershipRepository.saveAndFlush(renewedMs).getId();
 
                 // Verify validForUse on both memberships via API
                 mockMvc.perform(get("/memberships/{id}", currentMsId)
@@ -329,8 +452,13 @@ class MembershipIntegrationTest {
                 futureOnly.setEndDate(today.plusDays(59));
                 futureOnly.setStatus(MembershipStatus.ACTIVE);
                 membershipRepository.saveAndFlush(futureOnly);
+                mockMvc.perform(post("/memberships").header("Authorization", "Bearer " + adminToken)
+                                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(
+                                        new CreateMembershipRequest(member2Id, activePackageId, null))))
+                        .andExpect(status().isConflict());
 
-                assertThat(membershipService.hasValidMembership(member2Id)).isFalse();
+                assertThat(membershipRepository.findActiveByMemberId(member2Id, LocalDate.now(MembershipService.DEFAULT_APP_ZONE)))
+                        .isEmpty();
 
                 mockMvc.perform(post("/checkin/scan")
                                 .header("Authorization", "Bearer " + employeeToken)
@@ -352,8 +480,8 @@ class MembershipIntegrationTest {
                 Schedule tomorrowSchedule = new Schedule();
                 tomorrowSchedule.setTitle("Lớp Ngày Mai");
                 tomorrowSchedule.setRoom(room);
-                tomorrowSchedule.setStartTime(LocalDateTime.now().plusDays(1));
-                tomorrowSchedule.setEndTime(LocalDateTime.now().plusDays(1).plusHours(1));
+                tomorrowSchedule.setStartTime(today.plusDays(1).atTime(10, 0));
+                tomorrowSchedule.setEndTime(tomorrowSchedule.getStartTime().plusHours(1));
                 tomorrowSchedule.setCapacity(10);
                 tomorrowSchedule.setBookedCount(0);
                 tomorrowSchedule.setStatus(ScheduleStatus.SCHEDULED);
@@ -387,20 +515,17 @@ class MembershipIntegrationTest {
                                 .andExpect(jsonPath("$.data.status").value("BOOKED"));
         }
 
-        @Test
-        void cancelPendingMembershipFailsQrPaymentAndLateWebhookCannotActivateIt() throws Exception {
-                // 1. Member creates PENDING membership
-                MvcResult createRes = mockMvc.perform(post("/memberships")
-                                .header("Authorization", "Bearer " + memberToken)
+        private MockHttpServletRequestBuilder signedWebhook(String json) {
+                long ts = Instant.now().getEpochSecond();
+                return post("/sepay/webhook")
+                                .header("X-SePay-Timestamp", String.valueOf(ts))
+                                .header("X-SePay-Signature", PaymentWebhookService.computeSepaySignature(
+                                                "it_test_sepay_hmac_secret_key", ts, json))
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(
-                                                new CreateMembershipRequest(null, activePackageId, "Đăng ký chờ QR"))))
-                                .andExpect(status().isCreated())
-                                .andReturn();
-                long membershipId = objectMapper.readTree(createRes.getResponse().getContentAsString())
-                                .path("data").path("id").asLong();
+                                .content(json);
+        }
 
-                // 2. Member creates QR payment (PENDING)
+        private Payment createSimulatedPayment(long membershipId) throws Exception {
                 MvcResult qrRes = mockMvc.perform(post("/payments/create-qr")
                                 .header("Authorization", "Bearer " + memberToken)
                                 .contentType(MediaType.APPLICATION_JSON)
@@ -412,8 +537,51 @@ class MembershipIntegrationTest {
                 JsonNode qrData = objectMapper.readTree(qrRes.getResponse().getContentAsString()).path("data");
                 long paymentId = qrData.path("id").asLong();
                 String paymentCode = qrData.path("paymentCode").asString();
+                assertThat(qrData.path("qrImageUrl").isNull() || qrData.path("qrImageUrl").isMissingNode()).isTrue();
+                assertThat(qrData.path("transferContent").asString()).isEqualTo(paymentCode);
 
-                // 3. Member cancels PENDING membership -> linked QR payment transitions to
+                Payment payment = paymentRepository.findById(paymentId).orElseThrow();
+                assertThat(payment.getQrCodeUrl()).isNull();
+                return payment;
+        }
+
+        @Test
+        void testWebhookActivatesOnlyAfterVerifiedIncomingTransferAndRetryDoesNotExtendPass() throws Exception {
+                long membershipId = submitOrder(memberToken, null);
+                Payment payment = createSimulatedPayment(membershipId);
+                String json = objectMapper.writeValueAsString(new SepayWebhookRequest(
+                                888902L, "MBBank", LocalDateTime.now(appClock).format(
+                                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
+                                "000000000123", payment.getPaymentCode(), payment.getTransferContent(), "in",
+                                new BigDecimal("1200000"), null, null, "REF888902", ""));
+
+                mockMvc.perform(post("/sepay/webhook").contentType(MediaType.APPLICATION_JSON).content(json))
+                                .andExpect(status().isUnauthorized());
+                assertThat(paymentRepository.findById(payment.getId()).orElseThrow().getStatus())
+                                .isEqualTo(PaymentStatus.PENDING);
+                assertThat(membershipRepository.findById(membershipId).orElseThrow().getStatus())
+                                .isEqualTo(MembershipStatus.PENDING);
+
+                for (int attempt = 0; attempt < 2; attempt++) {
+                        mockMvc.perform(signedWebhook(json)).andExpect(status().isOk())
+                                        .andExpect(jsonPath("$.success").value(true));
+                        Payment paid = paymentRepository.findById(payment.getId()).orElseThrow();
+                        assertThat(paid.getStatus()).isEqualTo(PaymentStatus.SUCCESS);
+                        assertThat(paid.getProviderTransactionId()).isEqualTo("888902");
+                        Membership membership = membershipRepository.findById(membershipId).orElseThrow();
+                        assertThat(membership.getStatus()).isEqualTo(MembershipStatus.ACTIVE);
+                        assertThat(membership.getEndDate()).isEqualTo(membership.getStartDate().plusDays(29));
+                }
+        }
+
+        @Test
+        void cancelPendingMembershipFailsQrPaymentAndLateWebhookCannotActivateIt() throws Exception {
+                long membershipId = submitOrder(memberToken, null);
+                Payment payment = createSimulatedPayment(membershipId);
+                long paymentId = payment.getId();
+                String paymentCode = payment.getPaymentCode();
+
+                // Member cancels PENDING membership -> linked QR payment transitions to
                 // FAILED in same transaction
                 mockMvc.perform(patch("/memberships/{id}/cancel", membershipId)
                                 .header("Authorization", "Bearer " + memberToken)
@@ -426,18 +594,15 @@ class MembershipIntegrationTest {
                 assertThat(cancelledPayment.getStatus()).isEqualTo(PaymentStatus.FAILED);
                 assertThat(cancelledPayment.getFailureReason()).contains("đã bị hủy");
 
-                // 4. Late SePay webhook arrives after Membership is CANCELLED -> returns strict
+                // Late SePay webhook arrives after Membership is CANCELLED -> returns strict
                 // {"success":true}, Membership stays CANCELLED, and Payment moves to
                 // REVIEW_REQUIRED with full bank details
                 SepayWebhookRequest lateWebhook = new SepayWebhookRequest(
-                                888901L, "MBBank", "2026-11-30 10:30:00", "000000000123",
+                                888901L, "MBBank", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")), "000000000123",
                                 null, "CHUYEN KHOAN " + paymentCode, "in", new BigDecimal("1200000"),
                                 new BigDecimal("1200000"), null, "REF888901", "");
 
-                mockMvc.perform(post("/payments/webhook/sepay")
-                                .header("Authorization", "Apikey test-sepay-webhook-secret")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(lateWebhook)))
+                mockMvc.perform(signedWebhook(objectMapper.writeValueAsString(lateWebhook)))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$.success").value(true))
                                 .andExpect(jsonPath("$.result").doesNotExist());
@@ -454,10 +619,7 @@ class MembershipIntegrationTest {
 
                 // 5. Duplicate delivery of same SePay transaction is idempotent (DUPLICATE) and
                 // does not re-process
-                mockMvc.perform(post("/payments/webhook/sepay")
-                                .header("Authorization", "Apikey test-sepay-webhook-secret")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(lateWebhook)))
+                mockMvc.perform(signedWebhook(objectMapper.writeValueAsString(lateWebhook)))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$.success").value(true));
 
@@ -530,19 +692,20 @@ class MembershipIntegrationTest {
 
                 // @Modifying clearAutomatically không bật sẵn nên kiểm tra qua DB hoặc clear
                 // persistence context bằng truy vấn mới
-                assertThat(membershipRepository.searchMemberships(null, member1Id, MembershipStatus.EXPIRED,
+                assertThat(membershipRepository.searchMemberships(null, member1Id, null, MembershipStatus.EXPIRED, false,
                                 org.springframework.data.domain.PageRequest.of(0, 10)).getTotalElements()).isEqualTo(1);
-                assertThat(membershipRepository.searchMemberships(null, member2Id, MembershipStatus.ACTIVE,
+                assertThat(membershipRepository.searchMemberships(null, member2Id, null, MembershipStatus.ACTIVE, false,
                                 org.springframework.data.domain.PageRequest.of(0, 10)).getTotalElements()).isEqualTo(1);
 
-                // EMPLOYEE vẫn được phép hủy gói ACTIVE còn hiệu lực bình thường
+        // Staff cannot approve active-pass cancellations.
                 mockMvc.perform(patch("/memberships/{id}/cancel", validActive.getId())
                                 .header("Authorization", "Bearer " + employeeToken)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(
-                                                new CancelRequest("Nhân viên hủy hợp lệ"))))
-                                .andExpect(status().isOk())
-                                .andExpect(jsonPath("$.data.status").value("CANCELLED"));
+                        new CancelRequest("Nhân viên đề nghị hủy"))))
+                .andExpect(status().isForbidden());
+        assertThat(membershipRepository.findById(validActive.getId()).orElseThrow().getStatus())
+                .isEqualTo(MembershipStatus.ACTIVE);
         }
 
         @Test
@@ -566,6 +729,7 @@ class MembershipIntegrationTest {
                                                 "tok-cw-" + suffix);
 
                                 GymPackage pkg = new GymPackage();
+                                pkg.setCategory(PackageCategory.STANDARD);
                                 pkg.setCode("CW-PKG-" + roundIdx + "-" + suffix.substring(0, 4));
                                 pkg.setName("Race Cancel Webhook Pkg");
                                 pkg.setPrice(new BigDecimal("1200000"));
@@ -620,7 +784,7 @@ class MembershipIntegrationTest {
                                 CountDownLatch start = new CountDownLatch(1);
 
                                 SepayWebhookRequest webhookPayload = new SepayWebhookRequest(
-                                                sepayTxId, "MBBank", "2026-12-04 10:30:00", "000000000123",
+                                                sepayTxId, "MBBank", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")), "000000000123",
                                                 null, "MB " + payCode, "in", new BigDecimal("1200000"),
                                                 new BigDecimal("5000000"), null, "FTCW" + sepayTxId, "");
                                 String webhookJson = objectMapper.writeValueAsString(webhookPayload);
@@ -641,10 +805,7 @@ class MembershipIntegrationTest {
                                 Future<Integer> webhookFuture = pool.submit(() -> {
                                         ready.countDown();
                                         start.await(5, TimeUnit.SECONDS);
-                                        return mockMvc.perform(post("/payments/webhook/sepay")
-                                                        .header("Authorization", "Apikey test-sepay-webhook-secret")
-                                                        .contentType(MediaType.APPLICATION_JSON)
-                                                        .content(webhookJson))
+                                        return mockMvc.perform(signedWebhook(webhookJson))
                                                         .andReturn()
                                                         .getResponse()
                                                         .getStatus();
@@ -725,6 +886,7 @@ class MembershipIntegrationTest {
                                         "tok-cc-" + uniqueSuffix);
 
                         GymPackage pkg = new GymPackage();
+                        pkg.setCategory(PackageCategory.STANDARD);
                         pkg.setCode("CC-PKG-" + uniqueSuffix.substring(Math.max(0, uniqueSuffix.length() - 5)));
                         pkg.setName("Concurrent Pkg");
                         pkg.setPrice(new BigDecimal("1000000"));
@@ -790,6 +952,7 @@ class MembershipIntegrationTest {
                                                 .forEach(membershipRepository::delete);
                                 packageRepository.deleteById(concPkgId);
                                 memberRepository.deleteById(concMemberId);
+                                jdbc.update("DELETE FROM gym_audit WHERE actor_id=?", concAdminId);
                                 userRepository.findAll().stream()
                                                 .filter(u -> u.getEmail().contains(uniqueSuffix))
                                                 .forEach(userRepository::delete);

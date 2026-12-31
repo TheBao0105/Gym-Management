@@ -7,7 +7,7 @@ import { environment } from '../../../environments/environment';
 
 let refreshInFlight$: Observable<string> | null = null;
 
-const PUBLIC_AUTH_PATHS = ['/auth/login', '/auth/register', '/auth/refresh'];
+const PUBLIC_PATHS = ['/public/packages', '/auth/login', '/auth/register', '/auth/reset-password', '/auth/refresh'];
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   if (!req.url.startsWith(environment.apiUrl)) {
@@ -16,12 +16,12 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
   const authService = inject(AuthService);
   const i18n = inject(I18nService);
-  const isPublicAuth = PUBLIC_AUTH_PATHS.some(path => req.url.endsWith(path));
+  const isPublic = PUBLIC_PATHS.some(path => req.url.endsWith(path));
   const accessToken = authService.getAccessToken();
   const headers: Record<string, string> = {
     'Accept-Language': i18n.lang()
   };
-  if (!isPublicAuth && accessToken) {
+  if (!isPublic && accessToken) {
     headers['Authorization'] = `Bearer ${accessToken}`;
   }
 
@@ -29,7 +29,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
   return next(authReq).pipe(
     catchError((error: HttpErrorResponse) => {
-      if (error.status !== 401 || isPublicAuth) {
+      if (error.status !== 401 || isPublic) {
         return throwError(() => error);
       }
 

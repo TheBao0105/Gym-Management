@@ -10,6 +10,10 @@ public record CreateMembershipRequest(
         Long packageId,
 
         @Size(max = 1000, message = "Ghi chú tối đa 1000 ký tự")
-        String notes
+        String notes,
+        java.math.BigDecimal expectedPrice
 ) {
+    public CreateMembershipRequest(Long memberId, Long packageId, String notes) {
+        this(memberId, packageId, notes, null);
+    }
 }

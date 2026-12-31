@@ -23,6 +23,12 @@
   </div>
 
   <div class="gp-header-right">
+    <button type="button" class="inbox-btn" [attr.aria-label]="'notification.inbox' | t" (click)="panel.set('notices'); loadNotices()">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <path d="M5 11a7 7 0 0 1 14 0v3l2 4H3l2-4zM10 21h4M12 2v2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      @if (badge()) { <span>{{ badge() }}</span> }
+    </button>
     <app-lang-switcher></app-lang-switcher>
 
     <div class="gp-date-pill" [attr.title]="'header.currentDate' | t">
@@ -31,7 +37,7 @@
     </div>
 
     <a
-      *ngIf="!auth.isMember()"
+      *ngIf="!auth.isMember() && auth.userRole() !== 'TRAINER'"
       routerLink="/admin/qr-checkin"
       class="btn btn-outline btn-sm gp-quick-checkin"
     >
@@ -40,8 +46,11 @@
     </a>
 
     <app-chatbot-widget></app-chatbot-widget>
+    @let accountLabel = (auth.isMember() ? 'navigation.portalProfile' : auth.isAdmin() ? 'navigation.settings'
+      : auth.userRole() === 'TRAINER' ? 'navigation.teaching' : 'user.tabSecurity') | t;
     <a
-      [routerLink]="auth.isMember() ? '/portal/profile' : (auth.isAdmin() ? '/admin/accounts' : '/admin/dashboard')"
+      [attr.title]="accountLabel" [attr.aria-label]="accountLabel"
+      [routerLink]="auth.userRole() === 'TRAINER' ? '/trainer/dashboard' : auth.isMember() ? '/portal/profile' : (auth.isAdmin() ? '/admin/accounts' : '/admin/profile')"
       class="gp-header-user"
     >
       <span class="gp-header-avatar">{{ initials() }}</span>
@@ -52,3 +61,36 @@
     </a>
   </div>
 </header>
+
+@if (panel()) {
+  <div class="gp-modal-backdrop" (click)="panel.set(null)">
+    <section class="gp-modal" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+      <div class="gp-modal-header">
+        <button class="gp-tab" [class.active]="panel() === 'notices'" (click)="panel.set('notices'); loadNotices()">{{ 'notification.inbox' | t }}</button>
+        @if (auth.isAdmin()) {
+          <button class="gp-tab" [class.active]="panel() === 'audit'" (click)="showHistory()">{{ 'notification.audit' | t }}</button>
+        }
+        <button class="gp-modal-close" [attr.aria-label]="'common.close' | t" (click)="panel.set(null)">×</button>
+      </div>
+      <div class="gp-modal-body">
+        @if (panel() === 'notices') {
+          @if (inboxError()) { <button class="btn btn-secondary" (click)="loadNotices()">{{ 'common.retry' | t }}</button> }
+          @if (badge()) { <button class="btn btn-secondary" (click)="read()">{{ 'notification.readAll' | t }}</button> }
+          @for (item of notices(); track item.id) {
+            <article class="notice" [class.unread]="item.unread">
+              <small>{{ item.createdAt | date:'dd/MM/yyyy HH:mm' }}</small>
+              <div>{{ item.message }}</div>
+            </article>
+          } @empty { <p>{{ 'notification.emptyInbox' | t }}</p> }
+        } @else {
+          @for (entry of history(); track entry.id) {
+            <article class="notice"><small>{{ entry.occurredAt | date:'dd/MM/yyyy HH:mm' }} · {{ entry.actor }}</small><div>{{ entry.action }}</div></article>
+          } @empty { <p>{{ 'notification.emptyInbox' | t }}</p> }
+          @if (moreAudit()) {
+            <button class="btn btn-secondary" (click)="showHistory(history().at(-1)?.id)">{{ 'notification.older' | t }}</button>
+          }
+        }
+      </div>
+    </section>
+  </div>
+}

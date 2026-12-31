@@ -120,6 +120,60 @@ class UserIntegrationTest {
     }
 
     @Test
+    void adminCreatedMemberHasProfileAndKeepsQrWhenRoleIsRestored() throws Exception {
+        String email = "profile.usr.test@apex.gym";
+        mockMvc.perform(post("/users").header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new CreateUserRequest(
+                                "Hội viên mới", email, null, "Test@1234", Role.MEMBER))))
+                .andExpect(status().isCreated());
+        User user = userRepository.findByEmailIgnoreCase(email).orElseThrow();
+        String token = jwtTokenProvider.generateAccessToken(new CustomUserDetails(user));
+        mockMvc.perform(get("/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.email").value(email))
+                .andExpect(jsonPath("$.data.memberCode").isNotEmpty())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"));
+        MvcResult qr = mockMvc.perform(get("/checkin/my-qr").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.qrPayload").isNotEmpty()).andReturn();
+        String payload = objectMapper.readTree(qr.getResponse().getContentAsByteArray()).at("/data/qrPayload").asString();
+        changeRole(user.getId(), Role.EMPLOYEE);
+        changeRole(user.getId(), Role.MEMBER);
+        mockMvc.perform(get("/checkin/my-qr").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.qrPayload").value(payload));
+    }
+
+    @Test
+    void assigningMemberRoleCreatesMissingProfile() throws Exception {
+        User user = userRepository.findByEmailIgnoreCase("emp.usr.test@apex.gym").orElseThrow();
+        changeRole(user.getId(), Role.MEMBER);
+        String token = jwtTokenProvider.generateAccessToken(new CustomUserDetails(user));
+        mockMvc.perform(get("/members/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.email").value(user.getEmail()))
+                .andExpect(jsonPath("$.data.memberCode").isNotEmpty());
+    }
+
+    private void changeRole(Long id, Role role) throws Exception {
+        mockMvc.perform(patch("/users/{id}/role", id).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new UpdateUserRoleRequest(role))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.role").value(role.name()));
+    }
+
+    @Test
+    void malformedFiltersAndMissingPayrollMonthAreClientErrors() throws Exception {
+        for (String path : java.util.List.of("/users?role=invalid", "/members/bad-id", "/payments/history?status=invalid",
+                "/pt/trainers/1", "/pt/trainers/1?month=2026-13")) {
+            mockMvc.perform(get(path).header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
     void employeeAndMemberAreForbiddenOnUserEndpoints() throws Exception {
         mockMvc.perform(get("/users")
                         .header("Authorization", "Bearer " + employeeToken))

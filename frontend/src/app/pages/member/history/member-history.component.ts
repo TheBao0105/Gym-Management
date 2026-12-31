@@ -1,24 +1,24 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { AuthService } from '../../../core/services/auth.service';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
+import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { BookingDto, BookingStatus } from '../../../core/models/api.models';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
-import { finalize } from 'rxjs';
+import { finalize, Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-member-history',
   standalone: true,
   imports: [CommonModule, RouterLink, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
-  templateUrl: './member-history.component.html',
-  styleUrl: './member-history.component.scss'
+  templateUrl: './member-history.component.html'
 })
-export class MemberHistoryComponent implements OnInit {
-  readonly auth = inject(AuthService);
+export class MemberHistoryComponent implements OnInit, OnDestroy {
+  private request?: Subscription;
+  readonly i18n = inject(I18nService);
   private readonly gymApi = inject(GymApiService);
   private readonly toast = inject(ToastService);
 
@@ -36,6 +36,19 @@ export class MemberHistoryComponent implements OnInit {
   cancelDialogOpen = signal(false);
   cancellingBooking = signal<BookingDto | null>(null);
 
+  ended(b: BookingDto): boolean {
+    return new Date(b.endTime).getTime() <= Date.now();
+  }
+
+  bookingKey(_index: number, booking: {id: number}): number { return booking.id; }
+
+  constructor() {
+    watchGymChanges(() => {
+      if (this.loading() || this.submitting() || this.cancelDialogOpen()) return false;
+      return this.loadBookings(true);
+    });
+  }
+
   ngOnInit(): void {
     this.loadBookings();
   }
@@ -51,10 +64,15 @@ export class MemberHistoryComponent implements OnInit {
     this.loadBookings();
   }
 
-  loadBookings(): void {
-    this.loading.set(true);
+  ngOnDestroy(): void {
+    this.request?.unsubscribe();
+  }
+
+  loadBookings(quiet = false): void {
+    this.request?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.request = this.gymApi
       .getMyBookings({
         status: this.statusFilter() || undefined,
         page: this.page(),
@@ -67,7 +85,7 @@ export class MemberHistoryComponent implements OnInit {
           this.totalElements.set(res.totalElements || 0);
           this.totalPages.set(res.totalPages || 0);
         },
-        error: (err) => this.error.set(err?.error?.message || 'Không thể tải lịch đặt lớp.')
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('bookHistory.failedToLoadBookings'))
       });
   }
 
@@ -86,21 +104,21 @@ export class MemberHistoryComponent implements OnInit {
       .subscribe({
         next: () => {
           this.cancelDialogOpen.set(false);
-          this.toast.success('Đã hủy đặt lịch');
+          this.toast.success(this.i18n.t('bookHistory.bookingCancelled'));
           this.loadBookings();
         },
         error: (err) => {
           this.cancelDialogOpen.set(false);
-          this.toast.error('Không thể hủy lịch', err?.error?.message || 'Đã quá thời hạn hủy trước 2 giờ.');
+          this.toast.error(this.i18n.t('bookHistory.unableToCancel'), err?.error?.message || this.i18n.t('bookHistory.theTwoHourCancellationDeadlineHa'));
         }
       });
   }
 
   statusLabel(s: BookingStatus): string {
-    if (s === 'BOOKED') return 'Đã đặt';
-    if (s === 'COMPLETED') return 'Hoàn thành';
-    if (s === 'NO_SHOW') return 'Vắng mặt';
-    return 'Đã hủy';
+    if (s === 'BOOKED') return this.i18n.t('bookHistory.booked');
+    if (s === 'COMPLETED') return this.i18n.t('bookHistory.completed');
+    if (s === 'NO_SHOW') return this.i18n.t('bookHistory.absent');
+    return this.i18n.t('bookHistory.cancelled');
   }
 
   statusClass(s: BookingStatus): string {
@@ -108,21 +126,5 @@ export class MemberHistoryComponent implements OnInit {
     if (s === 'COMPLETED') return 'gp-badge-success';
     if (s === 'NO_SHOW') return 'gp-badge-warning';
     return 'gp-badge-danger';
-  }
-
-  formatDate(iso: string): string {
-    try {
-      return new Date(iso).toLocaleDateString('vi-VN');
-    } catch {
-      return iso;
-    }
-  }
-
-  formatTime(iso: string): string {
-    try {
-      return new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    } catch {
-      return iso;
-    }
   }
 }

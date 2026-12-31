@@ -2,7 +2,7 @@ package com.gymmanagement.dto.request;
 
 import jakarta.validation.constraints.*;
 
-import java.math.BigDecimal;
+import com.gymmanagement.enums.TrainerLevel;
 import java.util.List;
 
 public record UpdateTrainerRequest(
@@ -29,10 +29,13 @@ public record UpdateTrainerRequest(
         @Min(value = 0, message = "Số năm kinh nghiệm không được âm")
         Integer experienceYears,
 
-        @DecimalMin(value = "0.0", message = "Mức phí theo giờ không được âm")
-        BigDecimal hourlyRate,
-
         @Size(max = 500, message = "Avatar URL tối đa 500 ký tự")
-        String avatarUrl
+        String avatarUrl,
+        TrainerLevel trainerLevel
 ) {
+    public UpdateTrainerRequest(String fullName, String nickname, String phone, String email,
+            List<String> specialties, List<String> certifications, String bio, Integer experienceYears,
+            String avatarUrl) {
+        this(fullName, nickname, phone, email, specialties, certifications, bio, experienceYears, avatarUrl, null);
+    }
 }

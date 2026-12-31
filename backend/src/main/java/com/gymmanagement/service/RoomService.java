@@ -23,9 +23,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.security.SecureRandom;
-import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
+
+import static com.gymmanagement.service.TextNormalizer.joinLines;
+import static com.gymmanagement.service.TextNormalizer.trimOrNull;
 
 @Service
 @RequiredArgsConstructor
@@ -54,7 +55,7 @@ public class RoomService {
         Sort.Direction direction = "asc".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
         Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100), Sort.by(direction, sortField));
 
-        String normalizedKeyword = StringUtils.hasText(keyword) ? keyword.trim() : null;
+        String normalizedKeyword = TextNormalizer.searchTerm(keyword);
         Page<RoomResponse> result = roomRepository.searchRooms(normalizedKeyword, roomType, effectiveStatus, pageable)
                 .map(RoomResponse::from);
         return PageResponse.from(result);
@@ -86,18 +87,25 @@ public class RoomService {
         room.setCapacity(request.capacity());
         room.setEquipmentCount(request.equipmentCount());
         room.setEquipmentHighlights(joinLines(request.equipmentHighlights()));
-        room.setStatus(RoomStatus.ACTIVE);
 
         return RoomResponse.from(roomRepository.save(room));
     }
 
     @Transactional
     public RoomResponse updateRoom(Long id, UpdateRoomRequest request) {
-        Room room = findRoomOrThrow(id);
+        Room room = roomRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phòng tập với id: " + id));
         String normalizedName = request.name().trim();
 
         if (roomRepository.existsByNameIgnoreCaseAndDeletedFalseAndIdNot(normalizedName, id)) {
             throw new ConflictException("Tên phòng tập đã tồn tại: " + normalizedName);
+        }
+        if (request.roomType() != room.getRoomType() && roomRepository.countUpcomingScheduledByRoomId(id) > 0) {
+            throw new ConflictException("Cần xử lý các lịch sắp tới trước khi đổi loại phòng");
+        }
+        if (request.capacity() < room.getCapacity()
+                && roomRepository.hasScheduleExceedingCapacity(id, request.capacity())) {
+            throw new ConflictException("Sức chứa mới thấp hơn sức chứa lớp đang diễn ra hoặc sắp tới. Hãy điều chỉnh lớp trước.");
         }
 
         room.setName(normalizedName);
@@ -151,20 +159,5 @@ public class RoomService {
             }
         }
         return "R-" + (System.currentTimeMillis() % 1_000_000);
-    }
-
-    private static String joinLines(List<String> items) {
-        if (items == null || items.isEmpty()) {
-            return null;
-        }
-        String joined = items.stream()
-                .filter(StringUtils::hasText)
-                .map(String::trim)
-                .collect(Collectors.joining("\n"));
-        return joined.isEmpty() ? null : joined;
-    }
-
-    private static String trimOrNull(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
     }
 }

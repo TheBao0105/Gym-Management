@@ -64,7 +64,8 @@
           </tr>
         </thead>
         <tbody>
-          <tr *ngFor="let e of employees()">
+          @for (e of employees(); track e.id) {
+          <tr>
             <td class="mono">{{ e.employeeCode }}</td>
             <td>
               <div class="gp-cell-title">{{ e.fullName }}</div>
@@ -87,6 +88,7 @@
               </div>
             </td>
           </tr>
+          }
         </tbody>
       </table>
     </div>
@@ -109,22 +111,30 @@
       </div>
       <form (ngSubmit)="saveEmployee()">
         <div class="gp-modal-body">
+          @if (!editingEmployee() && unlinkedAccounts().length) {
+            <label class="gp-label">{{ 'employee.linkExisting' | t }}
+              <select class="gp-select" name="accountId" [ngModel]="accountId" (ngModelChange)="selectAccount($event)">
+                <option [ngValue]="null">{{ 'employee.createLogin' | t }}</option>
+                <option *ngFor="let user of unlinkedAccounts()" [ngValue]="user.id">{{ user.fullName }} · {{ user.email }}</option>
+              </select>
+            </label>
+          }
           <div class="gp-modal-form-grid">
           <div class="gp-field">
             <label class="gp-label">{{ 'member.fullNameLabel' | t }}</label>
-            <input type="text" class="gp-input" [(ngModel)]="form.fullName" name="fullName" required />
+            <input type="text" class="gp-input" [(ngModel)]="form.fullName" name="fullName" [readonly]="!!accountId" required />
           </div>
           <div class="gp-field">
             <label class="gp-label">{{ 'member.emailLabel' | t }}</label>
-            <input type="email" class="gp-input" [(ngModel)]="form.email" name="email" [disabled]="!!editingEmployee()" required />
+            <input type="email" class="gp-input" [(ngModel)]="form.email" name="email" [disabled]="!!editingEmployee() || !!accountId" required />
           </div>
-          <div class="gp-field" *ngIf="!editingEmployee()">
+          <div class="gp-field" *ngIf="!editingEmployee() && !accountId">
             <label class="gp-label">{{ 'member.initPasswordLabel' | t }}</label>
             <input type="password" class="gp-input" [(ngModel)]="form.password" name="password" [placeholder]="'auth.passwordMinPlaceholder' | t" minlength="6" required />
           </div>
           <div class="gp-field">
             <label class="gp-label">{{ 'member.phoneLabel' | t }}</label>
-            <input type="tel" class="gp-input" [(ngModel)]="form.phone" name="phone" />
+            <input type="tel" class="gp-input" [(ngModel)]="form.phone" name="phone" [readonly]="!!accountId" />
           </div>
           <div class="gp-field">
             <label class="gp-label">{{ 'employee.positionLabel' | t }}</label>

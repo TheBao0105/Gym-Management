@@ -29,7 +29,6 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -98,7 +97,7 @@ class RoomServiceTest {
 
     @Test
     void updateRoomSuccess() {
-        when(roomRepository.findByIdAndDeletedFalse(1L)).thenReturn(Optional.of(activeRoom));
+        when(roomRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(activeRoom));
         when(roomRepository.existsByNameIgnoreCaseAndDeletedFalseAndIdNot("Studio Yoga Pro", 1L)).thenReturn(false);
         when(roomRepository.save(any(Room.class))).thenAnswer(inv -> inv.getArgument(0));
 

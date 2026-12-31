@@ -1,7 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
@@ -9,7 +9,16 @@ import { PaginationComponent } from '../../../shared/components/pagination/pagin
 import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import { RoomDto, RoomStatus, RoomType } from '../../../core/models/api.models';
-import { finalize } from 'rxjs';
+import { finalize, Subscription } from 'rxjs';
+
+const DEFAULT_ROOM_FORM = {
+  code: '',
+  name: '',
+  roomType: 'YOGA' as RoomType,
+  capacity: 20,
+  equipmentCount: 0,
+  description: ''
+};
 
 @Component({
   selector: 'app-room-management',
@@ -43,31 +52,28 @@ export class RoomManagementComponent implements OnInit {
   deleteDialogOpen = signal(false);
   deletingRoom = signal<RoomDto | null>(null);
 
-  form: {
-    code: string;
-    name: string;
-    roomType: RoomType;
-    capacity: number;
-    equipmentCount: number;
-    description: string;
-  } = {
-    code: '',
-    name: '',
-    roomType: 'YOGA',
-    capacity: 20,
-    equipmentCount: 0,
-    description: ''
-  };
+  form = { ...DEFAULT_ROOM_FORM };
   highlightsText = '';
+
+  constructor() {
+    watchGymChanges(() => {
+      if (this.listRequest && !this.listRequest.closed) return false;
+      if (this.submitting() || this.modalOpen() || this.deleteDialogOpen()) return false;
+      return this.loadRooms(true);
+    });
+  }
 
   ngOnInit(): void {
     this.loadRooms();
   }
 
-  loadRooms(): void {
-    this.loading.set(true);
+  private listRequest?: Subscription;
+
+  loadRooms(quiet = false): void {
+    this.listRequest?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.listRequest = this.gymApi
       .getRooms({
         keyword: this.keyword.trim() || undefined,
         roomType: this.roomTypeFilter || undefined,
@@ -98,7 +104,7 @@ export class RoomManagementComponent implements OnInit {
 
   openCreateModal(): void {
     this.editingRoom.set(null);
-    this.form = { code: '', name: '', roomType: 'YOGA', capacity: 20, equipmentCount: 0, description: '' };
+    this.form = { ...DEFAULT_ROOM_FORM };
     this.highlightsText = '';
     this.modalOpen.set(true);
   }
@@ -126,49 +132,31 @@ export class RoomManagementComponent implements OnInit {
       this.toast.warning(this.i18n.t('validation.missingInfoTitle'), this.i18n.t('validation.roomCodeAndNameRequired'));
       return;
     }
-    const highlights = this.highlightsText.split(',').map((s) => s.trim()).filter(Boolean);
+    const details = {
+      name: this.form.name.trim(),
+      roomType: this.form.roomType,
+      capacity: Number(this.form.capacity),
+      equipmentCount: Number(this.form.equipmentCount || 0),
+      equipmentHighlights: this.highlightsText.split(',').map(s => s.trim()).filter(Boolean)
+    };
+    const description = this.form.description.trim();
     this.submitting.set(true);
     const editing = this.editingRoom();
-    if (editing) {
-      this.gymApi
-        .updateRoom(editing.id, {
-          name: this.form.name.trim(),
-          roomType: this.form.roomType,
-          capacity: Number(this.form.capacity),
-          equipmentCount: Number(this.form.equipmentCount || 0),
-          equipmentHighlights: highlights,
-          description: this.form.description.trim() || null
-        })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: () => {
-            this.modalOpen.set(false);
-            this.toast.success(this.i18n.t('room.toastUpdated'));
-            this.loadRooms();
-          },
-          error: (err) => this.toast.error(this.i18n.t('notification.updateFailed'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
-        });
-    } else {
-      this.gymApi
-        .createRoom({
-          code: this.form.code.trim(),
-          name: this.form.name.trim(),
-          roomType: this.form.roomType,
-          capacity: Number(this.form.capacity),
-          equipmentCount: Number(this.form.equipmentCount || 0),
-          equipmentHighlights: highlights,
-          description: this.form.description.trim() || undefined
-        })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: () => {
-            this.modalOpen.set(false);
-            this.toast.success(this.i18n.t('room.toastCreated'));
-            this.loadRooms();
-          },
-          error: (err) => this.toast.error(this.i18n.t('room.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
-        });
-    }
+    const request = editing
+      ? this.gymApi.updateRoom(editing.id, { ...details, description: description || null })
+      : this.gymApi.createRoom({ code: this.form.code.trim(), ...details, description: description || undefined });
+
+    request.pipe(finalize(() => this.submitting.set(false))).subscribe({
+      next: () => {
+        this.modalOpen.set(false);
+        this.toast.success(this.i18n.t(editing ? 'room.toastUpdated' : 'room.toastCreated'));
+        this.loadRooms();
+      },
+      error: err => this.toast.error(
+        this.i18n.t(editing ? 'notification.updateFailed' : 'room.toastCreateError'),
+        err?.error?.message || this.i18n.t('notification.checkDataRetry')
+      )
+    });
   }
 
   cycleStatus(r: RoomDto): void {

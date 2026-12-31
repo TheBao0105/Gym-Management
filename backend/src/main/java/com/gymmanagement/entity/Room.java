@@ -47,7 +47,7 @@ public class Room {
     private RoomStatus status = RoomStatus.ACTIVE;
 
     @Column(nullable = false)
-    private boolean deleted = false;
+    private boolean deleted;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

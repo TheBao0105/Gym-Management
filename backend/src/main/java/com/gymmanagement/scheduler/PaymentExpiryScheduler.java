@@ -1,5 +1,6 @@
 package com.gymmanagement.scheduler;
 
+import com.gymmanagement.service.ActivityService;
 import com.gymmanagement.service.PaymentService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,24 +15,15 @@ import org.springframework.stereotype.Component;
 public class PaymentExpiryScheduler {
 
     private final PaymentService paymentService;
+    private final ActivityService activity;
 
     @EventListener(ApplicationReadyEvent.class)
-    public void expireOverduePaymentsOnStartup() {
-        try {
-            int updated = paymentService.expireOverduePayments();
-            if (updated > 0) {
-                log.info("Startup catch-up expired {} overdue pending payments", updated);
-            }
-        } catch (Exception ex) {
-            log.error("Failed to expire overdue payments on application startup", ex);
-        }
-    }
-
-    @Scheduled(fixedDelay = 60_000)
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     public void expireOverduePayments() {
         try {
             int updated = paymentService.expireOverduePayments();
             if (updated > 0) {
+                activity.changed();
                 log.info("Expired {} overdue pending payments", updated);
             }
         } catch (Exception ex) {

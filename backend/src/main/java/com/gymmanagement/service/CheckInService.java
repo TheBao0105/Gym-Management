@@ -7,10 +7,10 @@ import com.gymmanagement.dto.response.PageResponse;
 import com.gymmanagement.entity.*;
 import com.gymmanagement.enums.*;
 import com.gymmanagement.exception.BadRequestException;
+import com.gymmanagement.exception.ConflictException;
 import com.gymmanagement.exception.ResourceNotFoundException;
 import com.gymmanagement.repository.*;
 import com.gymmanagement.security.SecurityUtils;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -19,24 +19,27 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
-import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
+
+import static com.gymmanagement.service.MemberService.QR_PREFIX;
 
 @Service
 public class CheckInService {
 
     public static final ZoneId DEFAULT_APP_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
-    private static final String QR_PREFIX = "GYM_QR:";
     private static final int DUPLICATE_WINDOW_MINUTES = 5;
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final int ATTENDANCE_BATCH_SIZE = 1000;
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("id", "checkInTime", "checkOutTime", "status", "createdAt");
 
     private final CheckInRepository checkInRepository;
@@ -47,7 +50,6 @@ public class CheckInService {
     private final QrCodeService qrCodeService;
     private final Clock clock;
 
-    @Autowired
     public CheckInService(
             CheckInRepository checkInRepository,
             MemberRepository memberRepository,
@@ -66,34 +68,18 @@ public class CheckInService {
         this.clock = clock != null ? clock : Clock.system(DEFAULT_APP_ZONE);
     }
 
-    public CheckInService(
-            CheckInRepository checkInRepository,
-            MemberRepository memberRepository,
-            MembershipRepository membershipRepository,
-            BookingRepository bookingRepository,
-            UserRepository userRepository,
-            QrCodeService qrCodeService
-    ) {
-        this(checkInRepository, memberRepository, membershipRepository, bookingRepository, userRepository,
-                qrCodeService, Clock.system(DEFAULT_APP_ZONE));
-    }
-
     @Transactional
     public MyQrResponse getMyQr() {
-        Member member = ensureMemberCheckinToken(getCurrentMember());
-        String payload = QR_PREFIX + member.getCheckinToken();
-        String imageBase64 = qrCodeService.generateBase64DataUri(payload);
-        return new MyQrResponse(member.getMemberCode(), payload, imageBase64, member.getCheckinTokenRotatedAt());
+        return memberQr(false);
     }
 
     @Transactional
     public MyQrResponse rotateMyQr() {
-        Member current = getCurrentMember();
-        Member member = memberRepository.findByIdForUpdate(current.getId()).orElse(current);
-        member.setCheckinToken(generateUniqueCheckinToken());
-        member.setCheckinTokenRotatedAt(currentDateTime());
-        memberRepository.save(member);
+        return memberQr(true);
+    }
 
+    private MyQrResponse memberQr(boolean rotate) {
+        Member member = currentMemberForQr(rotate);
         String payload = QR_PREFIX + member.getCheckinToken();
         String imageBase64 = qrCodeService.generateBase64DataUri(payload);
         return new MyQrResponse(member.getMemberCode(), payload, imageBase64, member.getCheckinTokenRotatedAt());
@@ -101,29 +87,43 @@ public class CheckInService {
 
     @Transactional
     public byte[] getMyQrImageBytes() {
-        Member member = ensureMemberCheckinToken(getCurrentMember());
+        Member member = currentMemberForQr(false);
         return qrCodeService.generatePngBytes(QR_PREFIX + member.getCheckinToken());
+    }
+
+    @Transactional(readOnly = true)
+    public CheckInResponse.ManualPreview manualPreview(String code) {
+        String memberCode = code.trim();
+        if (memberCode.isEmpty() || memberCode.length() > 20) {
+            throw new BadRequestException("Mã hội viên phải có từ 1 đến 20 ký tự.");
+        }
+        Member member = memberRepository.findByMemberCodeWithUser(memberCode)
+                .filter(m -> memberCode.equalsIgnoreCase(m.getMemberCode()))
+                .orElseThrow(() -> new ResourceNotFoundException("Mã hội viên không hợp lệ"));
+        return new CheckInResponse.ManualPreview(member.getId(), member.getMemberCode(),
+                member.getUser().getFullName(), member.getUser().getAvatarUrl());
     }
 
     @Transactional
     public CheckInResponse scanCheckIn(CheckInScanRequest request) {
         String rawCode = request.code().trim();
         boolean hasQrPrefix = rawCode.regionMatches(true, 0, QR_PREFIX, 0, QR_PREFIX.length());
-        CheckInMethod method = hasQrPrefix
-                ? CheckInMethod.QR
-                : (request.method() != null ? request.method() : CheckInMethod.QR);
+        CheckInMethod method = hasQrPrefix || request.method() == null ? CheckInMethod.QR : request.method();
 
-        Member member = resolveAndLockMemberForCheckIn(rawCode, method)
+        Member member = resolveAndLockMemberForCheckIn(rawCode, method, hasQrPrefix)
                 .orElseThrow(() -> new ResourceNotFoundException("Mã QR hoặc mã hội viên không hợp lệ"));
+        if (method == CheckInMethod.MANUAL && !member.getId().equals(request.verifiedMemberId())) {
+            throw new BadRequestException("Cần đối chiếu đúng hội viên trước khi check-in thủ công.");
+        }
 
         User staff = userRepository.findById(SecurityUtils.getCurrentUserId()).orElse(null);
-        LocalDate today = currentDate();
         LocalDateTime now = currentDateTime();
+        LocalDate today = now.toLocalDate();
 
         if (member.getUser().getStatus() != UserStatus.ACTIVE) {
             return saveDenied(member, null, null, method, staff, now, "Tài khoản hội viên đang bị khóa");
         }
-        if (member.getStatus() != MemberStatus.ACTIVE) {
+        if (!member.canUseGym()) {
             return saveDenied(member, null, null, method, staff, now,
                     "Hồ sơ hội viên đang ở trạng thái " + member.getStatus());
         }
@@ -139,7 +139,12 @@ public class CheckInService {
             return saveDenied(member, null, null, method, staff, now,
                     "Hội viên chưa có gói tập (Membership) hoặc gói tập đã hết hạn");
         }
-        Membership activeMembership = activeMemberships.getFirst();
+        activeMemberships = activeMemberships.stream().filter(pass -> !pass.frozenOn(today)).toList();
+        if (activeMemberships.isEmpty()) {
+            return saveDenied(member, null, null, method, staff, now, "Gói tập đang bảo lưu.");
+        }
+        Membership activeMembership = activeMemberships.stream().filter(m -> !m.isPtOnly()).findFirst()
+                .orElse(activeMemberships.getFirst());
 
         if (!checkInRepository.findOpenCheckInsByMemberId(member.getId()).isEmpty()) {
             return saveDenied(member, activeMembership, null, method, staff, now,
@@ -148,6 +153,10 @@ public class CheckInService {
         if (checkInRepository.existsRecentSuccessfulCheckIn(member.getId(), now.minusMinutes(DUPLICATE_WINDOW_MINUTES))) {
             return saveDenied(member, activeMembership, null, method, staff, now,
                     "Phát hiện quét trùng trong vòng " + DUPLICATE_WINDOW_MINUTES + " phút");
+        }
+
+        if (!Schedule.openAt(now.toLocalTime())) {
+            return saveDenied(member, activeMembership, null, method, staff, now, "Chỉ check-in từ 06:00 đến trước 22:00.");
         }
 
         Booking linkedBooking = null;
@@ -162,7 +171,50 @@ public class CheckInService {
                 return saveDenied(member, activeMembership, linkedBooking, method, staff, now,
                         "Đặt lịch không ở trạng thái BOOKED");
             }
+            var lesson = linkedBooking.getSchedule();
+            if (!lesson.getStartTime().toLocalDate().equals(today) || !lesson.getEndTime().isAfter(now)
+                    || lesson.getStatus() != ScheduleStatus.SCHEDULED) {
+                return saveDenied(member, activeMembership, linkedBooking, method, staff, now,
+                        "Lịch đã đặt không đúng ngày, đã hủy hoặc đã hoàn thành");
+            }
         }
+
+        // A PT-only pass grants access only near the reserved session.
+        Membership gymPass = activeMembership.isPtOnly() ? null : activeMembership;
+        if (gymPass == null && linkedBooking == null) {
+            linkedBooking = bookingRepository.ptOnDay(member.getId(), today.atStartOfDay(),
+                    today.plusDays(1).atStartOfDay()).stream()
+                    .filter(b -> b.getSchedule().getEndTime().isAfter(now)
+                            && !b.getSchedule().getStartTime().isAfter(now.plusMinutes(30)))
+                    .filter(b -> validReservedPass(b.getPtMembership(), member, today))
+                    .findFirst().orElse(null);
+        }
+        Membership pt = linkedBooking == null ? null : linkedBooking.getPtMembership();
+        if (linkedBooking != null && (linkedBooking.getSchedule().isPersonalTraining() != (pt != null)
+                || (pt != null && !validReservedPass(pt, member, today)))) {
+            return saveDenied(member, activeMembership, linkedBooking, method, staff, now,
+                    "Buổi PT hoặc gói đã dùng để đặt không hợp lệ hôm nay");
+        }
+        if (pt != null && pt.isPtOnly() && linkedBooking.getSchedule().getStartTime().isAfter(now.plusMinutes(30))) {
+            return saveDenied(member, pt, linkedBooking, method, staff, now, "Chỉ vào trước buổi PT tối đa 30 phút.");
+        }
+        if (linkedBooking != null && pt == null) {
+            Membership group = linkedBooking.getGroupMembership();
+            if (group != null) {
+                gymPass = activeMemberships.stream()
+                        .filter(pass -> !pass.isPtOnly() && pass.getId().equals(group.getId()))
+                        .findFirst().orElse(null);
+            }
+            if (gymPass == null || !gymPass.permits(linkedBooking.getSchedule())) {
+                return saveDenied(member, activeMembership, linkedBooking, method, staff, now,
+                        "Gói tập không còn quyền tham gia lớp này.");
+            }
+        }
+        if (gymPass == null && pt == null) {
+            return saveDenied(member, activeMembership, linkedBooking, method, staff, now,
+                    "Gói PT riêng cần lịch hợp lệ, chỉ vào trước giờ tập tối đa 30 phút.");
+        }
+        activeMembership = pt != null ? pt : gymPass;
 
         CheckIn checkIn = new CheckIn();
         checkIn.setMember(member);
@@ -176,17 +228,181 @@ public class CheckInService {
         return CheckInResponse.from(checkInRepository.save(checkIn));
     }
 
-    @Transactional
-    public CheckInResponse checkOut(Long id) {
-        CheckIn checkIn = checkInRepository.findByIdWithDetails(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lượt Check-in với id: " + id));
-        if (checkIn.getStatus() != CheckInStatus.CHECKED_IN || checkIn.getCheckOutTime() != null) {
-            throw new BadRequestException("Lượt Check-in này không ở trạng thái đang tập để Check-out");
+    Map<Long, CheckInStatus> bookingAttendance(List<Booking> bookings) {
+        LocalDateTime now = currentDateTime();
+        List<Long> ids = bookings.stream()
+                .filter(b -> b.getStatus() != BookingStatus.CANCELLED && !b.getSchedule().getStartTime().isAfter(now))
+                .map(Booking::getId).toList();
+        // A trainer's monthly roster can exceed SQL Server's parameter limit.
+        Map<Long, CheckInStatus> attended = new HashMap<>();
+        for (int i = 0; i < ids.size(); i += ATTENDANCE_BATCH_SIZE) {
+            var batch = ids.subList(i, Math.min(i + ATTENDANCE_BATCH_SIZE, ids.size()));
+            for (var visit : checkInRepository.findAttendance(batch, now)) {
+                attended.put(visit.bookingId(), visit.checkedOut() ? CheckInStatus.CHECKED_OUT : CheckInStatus.CHECKED_IN);
+            }
         }
+        return attended;
+    }
 
-        checkIn.setCheckOutTime(currentDateTime());
+    void verifyPtReport(Booking booking, BookingStatus outcome) {
+        if (outcome == BookingStatus.NO_SHOW) {
+            requireNoConfirmedVisit(booking);
+        } else if (!bookingAttendance(List.of(booking)).containsKey(booking.getId())) {
+            throw new ConflictException("Hội viên cần check-in hợp lệ trong ca tập trước khi PT xác nhận đã dạy.");
+        }
+    }
+
+    private void requireNoConfirmedVisit(Booking booking) {
+        if (booking.getWorkoutVisitId() != null) {
+            throw new ConflictException("Buổi tập đã gắn với lượt vào phòng, không thể ghi vắng.");
+        }
+    }
+
+    CheckInStatus verifyAttendance(Booking booking, BookingStatus outcome) {
+        if (outcome == BookingStatus.NO_SHOW) requireNoConfirmedVisit(booking);
+        var attendance = bookingAttendance(List.of(booking)).get(booking.getId());
+        if (outcome == BookingStatus.COMPLETED && attendance != CheckInStatus.CHECKED_OUT) {
+            throw new ConflictException("Hội viên cần check-in hợp lệ trong ca tập và check-out thành công trước khi xác nhận hoàn thành.");
+        }
+        return attendance;
+    }
+
+    void confirmPtVisit(Booking booking) {
+        if (booking.getWorkoutVisitId() == null) {
+            throw new ConflictException("Chưa có lượt check-out cho buổi PT.");
+        }
+        CheckIn visit = lockVisit(booking.getWorkoutVisitId());
+        if (visit.getStatus() != CheckInStatus.CHECKED_OUT || visit.getCheckOutTime() == null
+                || visit.getCheckOutTime().isBefore(booking.getSchedule().getEndTime())) {
+            throw new ConflictException("Cần check-out sau khi kết thúc buổi PT.");
+        }
+        // A mixed visit or a legacy visit may already have a staff signature.
+        if (visit.getWorkoutConfirmedAt() == null) {
+            visit.setWorkoutConfirmedBy(SecurityUtils.getCurrentUserId());
+            visit.setWorkoutConfirmedAt(currentDateTime());
+        }
+    }
+
+    void requireCheckedOut(Long memberId) {
+        if (!checkInRepository.findOpenCheckInsByMemberId(memberId).isEmpty()) {
+            throw new ConflictException("Hội viên cần check-out trước khi thay đổi gói.");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<CheckInResponse.Session> sessions(Long id) {
+        CheckIn visit = checkInRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lượt check-in"));
+        return finishedBookings(visit, currentDateTime()).stream()
+                .map(s -> new CheckInResponse.Session(s.id(), s.title(), s.startTime(), s.endTime())).toList();
+    }
+
+    private List<BookingRepository.VisitSession> finishedBookings(CheckIn visit, LocalDateTime now) {
+        if (visit.getWorkoutConfirmedAt() != null || visit.getStatus() != CheckInStatus.CHECKED_IN
+                || visit.getCheckOutTime() != null || visit.getCheckInTime().isAfter(now)) {
+            throw new ConflictException("Lượt tập đã xác nhận hoặc không còn mở.");
+        }
+        LocalDateTime arrival = visit.getCheckInTime();
+        Long linked = visit.getBooking() == null ? null : visit.getBooking().getId();
+        return bookingRepository.finishedDuringVisit(visit.getMember().getId(), linked,
+                arrival.toLocalDate().atStartOfDay(), arrival, now);
+    }
+
+    @Transactional
+    public CheckInResponse confirmWorkout(Long id, List<Long> bookingIds) {
+        CheckIn visit = lockVisit(id);
+        LocalDateTime now = currentDateTime();
+        var eligible = finishedBookings(visit, now);
+        if (bookingIds.size() > eligible.size()
+                || bookingIds.stream().distinct().count() != bookingIds.size()
+                || !eligible.stream().map(BookingRepository.VisitSession::id).toList().containsAll(bookingIds)) {
+            throw new BadRequestException("Buổi tập không thuộc lượt check-in hoặc chưa kết thúc.");
+        }
+        if (bookingIds.isEmpty() && (visit.getBooking() != null || visit.getMembership() == null
+                || visit.getMembership().isPtOnly())) {
+            throw new BadRequestException("Cần chọn buổi tập đã đặt và đã kết thúc.");
+        }
+        for (Long bookingId : bookingIds.stream().sorted().toList()) {
+            Booking booking = bookingRepository.findByIdForUpdate(bookingId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đặt lịch"));
+            if (booking.getSchedule().isPersonalTraining() || booking.getStatus() != BookingStatus.BOOKED
+                    || booking.getWorkoutVisitId() != null
+                    || booking.getPtReport() != null) {
+                throw new ConflictException("Trạng thái buổi tập đã thay đổi.");
+            }
+            booking.setWorkoutVisitId(id);
+        }
+        visit.setWorkoutConfirmedBy(SecurityUtils.getCurrentUserId());
+        visit.setWorkoutConfirmedAt(now);
+        return CheckInResponse.from(visit);
+    }
+
+    private CheckIn lockVisit(Long id) {
+        return checkInRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lượt Check-in với id: " + id));
+    }
+
+    @Transactional
+    public int closeMissedCheckouts() {
+        // A missed exit is not proof of attendance. Never finalize a booking or invent a departure time.
+        return checkInRepository.closeMissedCheckouts(LocalDate.now(clock).atStartOfDay());
+    }
+
+    @Transactional
+    public CheckInResponse checkOut(Long id, LocalTime missedExitTime, boolean exitOnly) {
+        CheckIn checkIn = lockVisit(id);
+        LocalDateTime departure = departureTime(checkIn, missedExitTime);
+        if (checkIn.getWorkoutConfirmedAt() != null) {
+            if (departure.isBefore(checkIn.getWorkoutConfirmedAt())) {
+                throw new ConflictException("Thời điểm check-out phải sau thời điểm xác nhận.");
+            }
+            for (Booking booking : bookingRepository.findByWorkoutVisitIdOrderById(id)) {
+                if (!booking.getSchedule().isPersonalTraining() && booking.getStatus() == BookingStatus.BOOKED) {
+                    booking.setStatus(BookingStatus.COMPLETED);
+                }
+            }
+        }
+        var pending = missedExitTime == null ? linkPtSessions(id, departure, exitOnly)
+                : List.<CheckInResponse.PtSession>of();
+        checkIn.setCheckOutTime(departure);
         checkIn.setStatus(CheckInStatus.CHECKED_OUT);
-        return CheckInResponse.from(checkInRepository.save(checkIn));
+        return CheckInResponse.from(checkInRepository.save(checkIn), pending);
+    }
+
+    // A checkout links a PT visit, but staff must still confirm each reported booking separately.
+    private List<CheckInResponse.PtSession> linkPtSessions(Long id, LocalDateTime departure, boolean exitOnly) {
+        var pending = checkInRepository.pendingPtSessions(List.of(id), departure);
+        if (exitOnly) {
+            if (pending.stream().anyMatch(s -> s.report() == BookingStatus.COMPLETED)) {
+                throw new ConflictException("PT đã xác nhận đã dạy. Vui lòng tải lại và chọn Check-out.");
+            }
+            return List.of();
+        }
+        for (var session : pending) {
+            Booking booking = bookingRepository.findByIdForUpdate(session.bookingId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đặt lịch"));
+            if (booking.getStatus() != BookingStatus.BOOKED || booking.getPtReport() == BookingStatus.NO_SHOW
+                    || (booking.getWorkoutVisitId() != null && !id.equals(booking.getWorkoutVisitId()))) {
+                throw new ConflictException("Trạng thái buổi PT đã thay đổi. Vui lòng tải lại.");
+            }
+            booking.setWorkoutVisitId(id);
+        }
+        return pending;
+    }
+
+    private LocalDateTime departureTime(CheckIn visit, LocalTime missedExitTime) {
+        if (visit.getCheckOutTime() == null && visit.getStatus() == CheckInStatus.CHECKED_IN && missedExitTime == null) {
+            return currentDateTime();
+        }
+        // A confirmed class must remain reconcilable after midnight, without allowing a new workout claim.
+        if (visit.getStatus() != CheckInStatus.AUTO_CLOSED || visit.getWorkoutConfirmedAt() == null || missedExitTime == null) {
+            throw new BadRequestException("Không thể ghi nhận giờ ra cho lượt check-in này.");
+        }
+        LocalDateTime departure = visit.getCheckInTime().toLocalDate().atTime(missedExitTime);
+        if (!departure.isAfter(visit.getCheckInTime()) || departure.isAfter(currentDateTime())) {
+            throw new BadRequestException("Giờ ra phải sau giờ vào và không được ở tương lai.");
+        }
+        return departure;
     }
 
     @Transactional(readOnly = true)
@@ -215,30 +431,32 @@ public class CheckInService {
         }
         Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100), sort);
 
-        String normalizedKeyword = StringUtils.hasText(keyword) ? keyword.trim() : null;
-        Page<CheckInResponse> result = checkInRepository
-                .searchCheckIns(normalizedKeyword, effectiveMemberId, status, successfulOnly, fromTime, toTime, pageable)
-                .map(CheckInResponse::from);
-        return PageResponse.from(result);
+        String normalizedKeyword = TextNormalizer.searchTerm(keyword);
+        Page<CheckIn> visits = checkInRepository.searchCheckIns(normalizedKeyword, effectiveMemberId, status,
+                successfulOnly, fromTime, toTime, pageable);
+        if (visits.isEmpty() || SecurityUtils.getCurrentUserRole() == Role.MEMBER) {
+            return PageResponse.from(visits.map(CheckInResponse::from));
+        }
+        var ids = visits.stream().map(CheckIn::getId).toList();
+        var sessions = checkInRepository.pendingPtSessions(ids, currentDateTime()).stream()
+                .collect(Collectors.groupingBy(CheckInResponse.PtSession::visitId));
+        return PageResponse.from(visits.map(visit ->
+                CheckInResponse.from(visit, sessions.getOrDefault(visit.getId(), List.of()))));
     }
 
-    private Member ensureMemberCheckinToken(Member member) {
-        if (StringUtils.hasText(member.getCheckinToken())) {
-            return member;
+    private Member currentMemberForQr(boolean rotate) {
+        // Lock on the first read so simultaneous requests cannot initialize different tokens.
+        Member member = memberRepository.findByUserIdForUpdate(SecurityUtils.getCurrentUserId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hồ sơ hội viên cho tài khoản hiện tại"));
+        if (rotate || !StringUtils.hasText(member.getCheckinToken())) {
+            member.setCheckinToken(MemberService.generateCheckinToken(memberRepository, null));
+            member.setCheckinTokenRotatedAt(currentDateTime());
+            memberRepository.save(member);
         }
-        Member locked = member.getId() != null
-                ? memberRepository.findByIdForUpdate(member.getId()).orElse(member)
-                : member;
-        if (!StringUtils.hasText(locked.getCheckinToken())) {
-            locked.setCheckinToken(generateUniqueCheckinToken());
-            locked.setCheckinTokenRotatedAt(currentDateTime());
-            return memberRepository.save(locked);
-        }
-        return locked;
+        return member;
     }
 
-    private Optional<Member> resolveAndLockMemberForCheckIn(String rawCode, CheckInMethod method) {
-        boolean hasQrPrefix = rawCode.regionMatches(true, 0, QR_PREFIX, 0, QR_PREFIX.length());
+    private Optional<Member> resolveAndLockMemberForCheckIn(String rawCode, CheckInMethod method, boolean hasQrPrefix) {
         if (hasQrPrefix) {
             String token = rawCode.substring(QR_PREFIX.length()).trim();
             return token.isEmpty() ? Optional.empty() : lockByCheckinToken(token);
@@ -252,39 +470,21 @@ public class CheckInService {
     }
 
     private Optional<Member> lockByMemberCode(String memberCode) {
-        if (!StringUtils.hasText(memberCode)) {
-            return Optional.empty();
-        }
-        Optional<Long> idOpt = memberRepository.findIdByMemberCodeIgnoreCase(memberCode);
-        if (idOpt.isPresent()) {
-            return memberRepository.findByIdForUpdate(idOpt.get());
-        }
-        Optional<Member> unlocked = memberRepository.findByMemberCodeWithUser(memberCode);
-        if (unlocked.isPresent() && unlocked.get().getId() != null) {
-            return Optional.of(memberRepository.findByIdForUpdate(unlocked.get().getId()).orElse(unlocked.get()));
-        }
-        return unlocked;
+        return memberRepository.findIdByMemberCodeIgnoreCase(memberCode)
+                .flatMap(memberRepository::findByIdForUpdate)
+                .filter(m -> memberCode.equalsIgnoreCase(m.getMemberCode()));
     }
 
     private Optional<Member> lockByCheckinToken(String token) {
-        if (!StringUtils.hasText(token)) {
-            return Optional.empty();
-        }
-        Optional<Long> idOpt = memberRepository.findIdByCheckinToken(token);
-        if (idOpt.isPresent()) {
-            return memberRepository.findByIdForUpdate(idOpt.get())
-                    .filter(m -> token.equals(m.getCheckinToken()));
-        }
-        Optional<Member> unlocked = memberRepository.findByCheckinTokenWithUser(token);
-        if (unlocked.isPresent() && unlocked.get().getId() != null) {
-            return Optional.of(memberRepository.findByIdForUpdate(unlocked.get().getId()).orElse(unlocked.get()))
-                    .filter(m -> token.equals(m.getCheckinToken()));
-        }
-        return unlocked.filter(m -> token.equals(m.getCheckinToken()));
+        return memberRepository.findIdByCheckinToken(token)
+                .flatMap(memberRepository::findByIdForUpdate)
+                .filter(m -> token.equals(m.getCheckinToken()));
     }
 
-    private LocalDate currentDate() {
-        return LocalDate.now(clock);
+    private static boolean validReservedPass(Membership pass, Member member, LocalDate today) {
+        // The booking already reserved a session, including the last one on a pass.
+        return pass != null && member.getId().equals(pass.getMember().getId())
+                && pass.getPtSessionsIncluded() > 0 && pass.isValidOn(today);
     }
 
     private LocalDateTime currentDateTime() {
@@ -316,15 +516,5 @@ public class CheckInService {
         Long userId = SecurityUtils.getCurrentUserId();
         return memberRepository.findByUserIdWithUser(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hồ sơ hội viên cho tài khoản hiện tại"));
-    }
-
-    private String generateUniqueCheckinToken() {
-        String token;
-        do {
-            byte[] bytes = new byte[32];
-            SECURE_RANDOM.nextBytes(bytes);
-            token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        } while (memberRepository.existsByCheckinToken(token));
-        return token;
     }
 }

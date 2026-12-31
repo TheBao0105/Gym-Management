@@ -17,54 +17,48 @@ import tools.jackson.databind.JsonNode;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Component
 @Slf4j
 public class GeminiClient {
 
     private static final String DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
-    private static final String DEFAULT_CHAT_MODEL = "gemini-3.6-flash";
+    private static final String DEFAULT_CHAT_MODEL = "gemini-3.5-flash-lite";
     private static final String DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001";
     private static final long QUERY_EMBED_TIMEOUT_MS = 500L;
-    private static final int MAX_OUTPUT_TOKENS = 2048;
-    private static final List<String> FALLBACK_MODELS = List.of(
-            "gemini-flash-lite-latest",
-            "gemini-3.5-flash-lite",
-            "gemini-3.5-flash",
-            "gemini-3.6-flash",
-            "gemini-flash-latest");
+    private static final int MAX_OUTPUT_TOKENS = 1024;
+    private static final Duration CHAT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration RETRY_WINDOW = Duration.ofSeconds(2);
 
     private static final ExecutorService EMBED_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private final GeminiProperties geminiProperties;
+    private volatile boolean thinkingOptionRejected;
     private final RestClient chatRestClient;
     private final RestClient fastEmbedRestClient;
 
     public GeminiClient(GeminiProperties geminiProperties) {
         this.geminiProperties = geminiProperties;
 
-        HttpClient chatHttp = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(3000))
-                .build();
-        JdkClientHttpRequestFactory chatFactory = new JdkClientHttpRequestFactory(chatHttp);
-        chatFactory.setReadTimeout(Duration.ofMillis(22000));
-        this.chatRestClient = RestClient.builder().requestFactory(chatFactory).build();
+        // Share the connection pool for embedding and generation, with separate request timeouts.
+        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+        this.chatRestClient = buildClient(http, CHAT_TIMEOUT);
+        this.fastEmbedRestClient = buildClient(http, Duration.ofMillis(QUERY_EMBED_TIMEOUT_MS));
+    }
 
-        HttpClient fastEmbedHttp = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(400))
-                .build();
-        JdkClientHttpRequestFactory fastEmbedFactory = new JdkClientHttpRequestFactory(fastEmbedHttp);
-        fastEmbedFactory.setReadTimeout(Duration.ofMillis(QUERY_EMBED_TIMEOUT_MS));
-        this.fastEmbedRestClient = RestClient.builder().requestFactory(fastEmbedFactory).build();
+    private static RestClient buildClient(HttpClient http, Duration timeout) {
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
+        factory.setReadTimeout(timeout);
+        return RestClient.builder().requestFactory(factory).build();
     }
 
     public String generateReply(String systemInstruction, List<ChatMessage> history, String latestPrompt) {
@@ -75,99 +69,53 @@ public class GeminiClient {
 
         List<Map<String, Object>> contents = buildSanitizedContents(history, latestPrompt);
 
-        Map<String, Object> sysPart = Map.of("parts", List.of(Map.of("text", systemInstruction)));
-        Map<String, Object> bodyStandard = Map.of(
-                "systemInstruction", sysPart,
-                "contents", contents,
-                "generationConfig", Map.of(
-                        "temperature", 0.3,
-                        "maxOutputTokens", MAX_OUTPUT_TOKENS));
-        Map<String, Object> bodyWithFastThinking = Map.of(
-                "systemInstruction", sysPart,
-                "contents", contents,
-                "generationConfig", Map.of(
-                        "temperature", 0.3,
-                        "maxOutputTokens", MAX_OUTPUT_TOKENS,
-                        "thinkingConfig", Map.of("thinkingBudget", 0)));
-
-        boolean isDefaultGoogleBase = baseUrl.contains("generativelanguage.googleapis.com");
-        Set<String> modelsToTry = new LinkedHashSet<>();
-        modelsToTry.add(configuredModel);
-        if (isDefaultGoogleBase) {
-            modelsToTry.addAll(FALLBACK_MODELS);
-        }
-
-        RestClientException lastException = null;
-        int lastStatusCode = 0;
-        String lastErrorDetail = null;
-
-        for (String model : modelsToTry) {
+        String model = configuredModel;
+        boolean useThinkingOption = !thinkingOptionRejected && !configuredModel.toLowerCase(Locale.ROOT).contains("lite");
+        long started = System.nanoTime();
+        for (int attempt = 0; attempt < 2; attempt++) {
             String url = baseUrl + "/models/" + model + ":generateContent";
-            boolean useFastThinkingFirst = supportsZeroThinkingBudget(model);
-            Map<String, Object> primaryBody = useFastThinkingFirst ? bodyWithFastThinking : bodyStandard;
-
+            Map<String, Object> config = useThinkingOption
+                    ? Map.of("temperature", 0.3, "maxOutputTokens", MAX_OUTPUT_TOKENS,
+                            "thinkingConfig", fastThinkingConfig(model))
+                    : Map.of("temperature", 0.3, "maxOutputTokens", MAX_OUTPUT_TOKENS);
+            Map<String, Object> body = Map.of(
+                    "systemInstruction", Map.of("parts", List.of(Map.of("text", systemInstruction))),
+                    "contents", contents,
+                    "generationConfig", config);
             try {
-                JsonNode response = postGenerateContent(url, apiKey, primaryBody);
-                String text = extractText(response);
+                String text = extractText(postJson(chatRestClient, url, apiKey, body));
                 if (!StringUtils.hasText(text)) {
-                    throw new IllegalStateException("Gemini trả về phản hồi rỗng");
+                    throw new BadRequestException("AI Coach chưa nhận được câu trả lời đầy đủ.");
                 }
                 return text.trim();
             } catch (RestClientResponseException ex) {
                 int status = ex.getStatusCode().value();
                 String detail = ex.getResponseBodyAsString();
-
                 if (isInvalidApiKeyError(status, detail)) {
-                    throw new BadRequestException(
-                            "GEMINI_API_KEY không hợp lệ hoặc không có quyền truy cập Gemini API. Vui lòng kiểm tra lại cấu hình trong file .env.");
+                    throw new BadRequestException("Không thể xác thực dịch vụ AI Coach.");
                 }
-
-                // Nếu model từ chối thinkingConfig với HTTP 400 INVALID_ARGUMENT, thử lại ngay bằng cấu hình chuẩn không có thinkingConfig
-                if (status == 400 && useFastThinkingFirst) {
-                    try {
-                        JsonNode retryRes = postGenerateContent(url, apiKey, bodyStandard);
-                        String text = extractText(retryRes);
-                        if (StringUtils.hasText(text)) {
-                            return text.trim();
-                        }
-                    } catch (RestClientResponseException retryEx) {
-                        ex = retryEx;
-                        status = retryEx.getStatusCode().value();
-                        detail = retryEx.getResponseBodyAsString();
-                    } catch (RestClientException retryConnEx) {
-                        lastException = retryConnEx;
-                        log.warn("Gemini API retry connection error on model {}: {}", model, retryConnEx.getMessage());
-                        continue;
-                    }
+                // Only retry fast configuration errors. Never cycle through models on outages or quota limits.
+                boolean canRetry = attempt == 0 && System.nanoTime() - started < RETRY_WINDOW.toNanos();
+                if (canRetry && status == 400 && useThinkingOption
+                        && detail.toLowerCase(Locale.ROOT).contains("thinking")) {
+                    thinkingOptionRejected = true;
+                    useThinkingOption = false;
+                    continue;
                 }
-
-                lastException = ex;
-                lastStatusCode = status;
-                lastErrorDetail = detail;
-                log.warn("Gemini API HTTP {} on model {}: {}", lastStatusCode, model, detail);
+                if (canRetry && status == 404 && baseUrl.equals(DEFAULT_BASE_URL)) {
+                    model = configuredModel.equals("gemini-flash-lite-latest")
+                            ? "gemini-flash-latest" : "gemini-flash-lite-latest";
+                    useThinkingOption = false;
+                    continue;
+                }
+                log.warn("AI Coach provider returned HTTP {} for model {}", status, model);
+                break;
             } catch (RestClientException ex) {
-                lastException = ex;
-                log.warn("Gemini API connection error on model {}: {}", model, ex.getMessage());
+                log.warn("AI Coach provider unavailable for model {} ({})", model, ex.getClass().getSimpleName());
+                break;
             }
         }
-
-        log.error("All Gemini models failed. status={}, lastError={}",
-                lastStatusCode, lastException != null ? lastException.getMessage() : "unknown");
-
-        if (lastStatusCode == 404) {
-            throw new BadRequestException(
-                    "Model Gemini cấu hình (" + configuredModel
-                            + ") không hợp lệ hoặc không khả dụng cho API key hiện tại.");
-        }
-        if (lastStatusCode == 429) {
-            throw new BadRequestException(
-                    "Gemini API tạm thời vượt giới hạn tần suất (Quota 429). Vui lòng thử lại sau ít giây.");
-        }
-        if (lastStatusCode == 400) {
-            throw new BadRequestException(
-                    "Yêu cầu gửi tới Gemini API không hợp lệ (HTTP 400). Vui lòng kiểm tra GEMINI_API_KEY và GEMINI_API_MODEL trong .env.");
-        }
-        throw new BadRequestException("Không thể kết nối tới dịch vụ AI Coach lúc này. Vui lòng thử lại sau.");
+        throw new BadRequestException("Dịch vụ AI Coach tạm thời không khả dụng.");
     }
 
     /**
@@ -182,26 +130,11 @@ public class GeminiClient {
                     continue;
                 }
                 String role = msg.getSender() == ChatSender.USER ? "user" : "model";
-                String text = msg.getContent().trim();
-                if (turns.isEmpty() && "model".equals(role)) {
-                    continue;
-                }
-                if (!turns.isEmpty() && turns.getLast().role.equals(role)) {
-                    TurnEntry prev = turns.getLast();
-                    turns.set(turns.size() - 1, new TurnEntry(role, prev.text + "\n" + text));
-                } else {
-                    turns.add(new TurnEntry(role, text));
-                }
+                appendTurn(turns, role, msg.getContent().trim());
             }
         }
 
-        String promptText = latestPrompt != null ? latestPrompt.trim() : "";
-        if (!turns.isEmpty() && "user".equals(turns.getLast().role)) {
-            TurnEntry prev = turns.getLast();
-            turns.set(turns.size() - 1, new TurnEntry("user", prev.text + "\n" + promptText));
-        } else {
-            turns.add(new TurnEntry("user", promptText));
-        }
+        appendTurn(turns, "user", latestPrompt != null ? latestPrompt.trim() : "");
 
         List<Map<String, Object>> contents = new ArrayList<>(turns.size());
         for (TurnEntry turn : turns) {
@@ -213,41 +146,48 @@ public class GeminiClient {
         return contents;
     }
 
-    private static boolean supportsZeroThinkingBudget(String model) {
-        if (!StringUtils.hasText(model)) {
-            return false;
+    private static void appendTurn(List<TurnEntry> turns, String role, String text) {
+        if (turns.isEmpty() && "model".equals(role)) return;
+        if (!turns.isEmpty() && turns.getLast().role.equals(role)) {
+            turns.set(turns.size() - 1, new TurnEntry(role, turns.getLast().text + "\n" + text));
+        } else {
+            turns.add(new TurnEntry(role, text));
         }
-        String lower = model.toLowerCase(Locale.ROOT);
-        // Các dòng *-lite không chấp nhận thinkingBudget=0 (trả HTTP 400 INVALID_ARGUMENT)
-        return !lower.contains("lite");
     }
 
-    /**
-     * Nhúng câu hỏi với timeout cứng tối đa 500ms để không bao giờ chặn luồng chat.
-     */
+    private static Map<String, Object> fastThinkingConfig(String model) {
+        // Gemini 3 Flash uses a thinking level instead of the 2.5 token budget.
+        if (model.startsWith("gemini-3.6-flash") || model.startsWith("gemini-3-flash")) {
+            return Map.of("thinkingLevel", "MINIMAL");
+        }
+        return Map.of("thinkingBudget", 0);
+    }
+
     public float[] embedQueryFast(String text) {
         if (!StringUtils.hasText(text) || !isValidApiKeyConfigured()) {
             return new float[0];
         }
-        CompletableFuture<float[]> future = CompletableFuture.supplyAsync(
-                () -> executeEmbedRequest(text, fastEmbedRestClient),
-                EMBED_EXECUTOR
-        );
+        Future<float[]> future = EMBED_EXECUTOR.submit(() -> executeEmbedRequest(text, fastEmbedRestClient));
         try {
             return future.get(QUERY_EMBED_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-        } catch (Exception ex) {
+        } catch (InterruptedException ex) {
             future.cancel(true);
-            log.debug("Gemini fast query embed timeout/fallback (<= {}ms): {}", QUERY_EMBED_TIMEOUT_MS, ex.getMessage());
+            Thread.currentThread().interrupt();
+            return new float[0];
+        } catch (ExecutionException | TimeoutException ex) {
+            future.cancel(true);
+            log.debug("Query embedding unavailable ({})", ex.getClass().getSimpleName());
             return new float[0];
         }
     }
 
-    public float[] embedDocumentForCache(String text) {
-        return executeEmbedRequest(text, chatRestClient);
+    String embeddingModel() {
+        return normalizeModelName(StringUtils.hasText(geminiProperties.embeddingModel())
+                ? geminiProperties.embeddingModel() : DEFAULT_EMBEDDING_MODEL);
     }
 
-    public float[] embedText(String text) {
-        return embedQueryFast(text);
+    public float[] embedDocumentForCache(String text) {
+        return executeEmbedRequest(text, chatRestClient);
     }
 
     private float[] executeEmbedRequest(String text, RestClient client) {
@@ -256,12 +196,7 @@ public class GeminiClient {
         }
         String apiKey = geminiProperties.apiKey().trim();
         String baseUrl = resolveBaseUrl();
-        String embeddingModel = normalizeModelName(
-                StringUtils.hasText(geminiProperties.embeddingModel())
-                        ? geminiProperties.embeddingModel()
-                        : DEFAULT_EMBEDDING_MODEL
-        );
-
+        String embeddingModel = embeddingModel();
         String url = baseUrl + "/models/" + embeddingModel + ":embedContent";
         Map<String, Object> body = Map.of(
                 "model", "models/" + embeddingModel,
@@ -269,13 +204,7 @@ public class GeminiClient {
         );
 
         try {
-            JsonNode response = client.post()
-                    .uri(url)
-                    .header("x-goog-api-key", apiKey)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(body)
-                    .retrieve()
-                    .body(JsonNode.class);
+            JsonNode response = postJson(client, url, apiKey, body);
 
             if (response == null) {
                 return new float[0];
@@ -291,21 +220,20 @@ public class GeminiClient {
                 vector[i] = v;
                 normSq += (double) v * v;
             }
-            if (normSq > 0.0) {
-                float invNorm = (float) (1.0 / Math.sqrt(normSq));
-                for (int i = 0; i < vector.length; i++) {
-                    vector[i] *= invNorm;
-                }
+            if (normSq == 0.0 || !Double.isFinite(normSq)) return new float[0];
+            float invNorm = (float) (1.0 / Math.sqrt(normSq));
+            for (int i = 0; i < vector.length; i++) {
+                vector[i] *= invNorm;
             }
             return vector;
         } catch (Exception ex) {
-            log.debug("Gemini embedding fallback triggered ({}): {}", embeddingModel, ex.getMessage());
+            log.debug("Embedding unavailable for model {} ({})", embeddingModel, ex.getClass().getSimpleName());
             return new float[0];
         }
     }
 
-    private JsonNode postGenerateContent(String url, String apiKey, Map<String, Object> body) {
-        return chatRestClient.post()
+    private static JsonNode postJson(RestClient client, String url, String apiKey, Map<String, Object> body) {
+        return client.post()
                 .uri(url)
                 .header("x-goog-api-key", apiKey)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -321,7 +249,7 @@ public class GeminiClient {
         return geminiProperties.apiKey().trim();
     }
 
-    private boolean isValidApiKeyConfigured() {
+    public boolean isValidApiKeyConfigured() {
         if (geminiProperties == null || !StringUtils.hasText(geminiProperties.apiKey())) {
             return false;
         }
@@ -359,7 +287,9 @@ public class GeminiClient {
         if (!candidates.isArray() || candidates.isEmpty()) {
             return null;
         }
-        JsonNode parts = candidates.get(0).path("content").path("parts");
+        JsonNode candidate = candidates.get(0);
+        if (!"STOP".equals(candidate.path("finishReason").asString("STOP"))) return null;
+        JsonNode parts = candidate.path("content").path("parts");
         if (!parts.isArray() || parts.isEmpty()) {
             return null;
         }
@@ -376,10 +306,7 @@ public class GeminiClient {
                 sb.append(piece);
             }
         }
-        if (!sb.isEmpty()) {
-            return sb.toString();
-        }
-        return parts.get(0).path("text").asString(null);
+        return sb.isEmpty() ? null : sb.toString();
     }
 
     private record TurnEntry(String role, String text) {

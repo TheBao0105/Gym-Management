@@ -7,6 +7,8 @@ public record RevenueStatisticsResponse(
         BigDecimal totalRevenue,
         BigDecimal currentMonthRevenue,
         BigDecimal previousMonthRevenue,
+        BigDecimal totalReceived,
+        BigDecimal currentMonthReceived,
         long totalSuccessfulTransactions,
         List<MonthlyRevenueItem> monthlyBreakdown
 ) {
@@ -14,6 +16,7 @@ public record RevenueStatisticsResponse(
             int year,
             int month,
             BigDecimal revenue,
+            BigDecimal received,
             long transactionCount
     ) {
     }

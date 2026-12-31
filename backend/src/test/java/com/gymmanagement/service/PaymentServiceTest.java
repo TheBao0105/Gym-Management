@@ -1,12 +1,15 @@
 package com.gymmanagement.service;
 
-import com.gymmanagement.config.MbBankProperties;
 import com.gymmanagement.config.SepayProperties;
 import com.gymmanagement.config.SepayReconciliationProperties;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.ExpectedCount;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.test.web.client.response.MockRestResponseCreators;
+import org.springframework.web.client.RestClient;
 import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateDirectPaymentRequest;
 import com.gymmanagement.dto.request.CreateQrPaymentRequest;
-import com.gymmanagement.dto.request.RefundPaymentRequest;
 import com.gymmanagement.dto.response.PaymentResponse;
 import com.gymmanagement.entity.GymPackage;
 import com.gymmanagement.entity.Member;
@@ -17,6 +20,7 @@ import com.gymmanagement.enums.MembershipStatus;
 import com.gymmanagement.enums.PackageStatus;
 import com.gymmanagement.enums.PaymentMethod;
 import com.gymmanagement.enums.PaymentStatus;
+import com.gymmanagement.enums.WebhookResult;
 import com.gymmanagement.enums.Role;
 import com.gymmanagement.enums.UserStatus;
 import com.gymmanagement.exception.BadRequestException;
@@ -30,6 +34,8 @@ import com.gymmanagement.security.CustomUserDetails;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
+import org.springframework.mock.env.MockEnvironment;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
@@ -43,6 +49,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,6 +63,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -79,6 +88,70 @@ class PaymentServiceTest {
     private User otherMemberUser;
     private User employeeUser;
     private Membership pendingMembership;
+
+    @Test
+    void sepayModeSelectsOneDatabaseAndOneSigningSecretAcrossProfiles() {
+        for (String profile : List.of("dev", "prod", "live")) {
+            var test = settings(profile, "TEST");
+            assertThat(test.getProperty("spring.datasource.url")).isEqualTo("sandbox-db");
+            var live = settings(profile, "LIVE");
+            assertThat(live.getProperty("spring.datasource.url")).isEqualTo("live-db");
+            assertThat(live.getProperty("gym.sepay.account")).isEqualTo(SYNTHETIC_MB_ACC);
+            assertThat(live.getProperty("app.gemini.api-key")).isEqualTo("shared-test-key");
+        }
+        assertThat(settings("unknown", "TEST").getProperty("spring.datasource.url")).isNull();
+        var test = sepay(SepayProperties.Mode.TEST);
+        var live = sepay(SepayProperties.Mode.LIVE);
+        assertThat(test.webhookSecret()).isEqualTo("test-signing-key");
+        assertThat(live.webhookSecret()).isEqualTo("live-signing-key");
+        assertThat(test.toString()).doesNotContain("signing-key", SYNTHETIC_MB_ACC);
+        var env = new MockEnvironment().withProperty("GYM_SEPAY_TEST_API_TOKEN", "sandbox-token")
+                .withProperty("GYM_SEPAY_LIVE_API_TOKEN", "live-token");
+        assertThat(new SepayReconciliationProperties(test, env).enabled()).isFalse();
+        env.setProperty("GYM_SEPAY_RECONCILIATION_ENABLED", "true");
+        var sandbox = new SepayReconciliationProperties(test, env);
+        assertThat(sandbox.apiBaseUrl()).isEqualTo("https://userapi-sandbox.sepay.vn/v2");
+        assertThat(sandbox.apiToken()).isEqualTo("sandbox-token");
+        assertThat(new SepayReconciliationProperties(live, env).apiToken()).isEqualTo("live-token");
+    }
+
+    private MockEnvironment settings(String profile, String mode) {
+        var env = new MockEnvironment()
+                .withProperty("spring.config.location", "classpath:/application.properties")
+                .withProperty("DB_URL", "live-db")
+                .withProperty("GYM_TEST_DB_URL", "sandbox-db")
+                .withProperty("GYM_SEPAY_MODE", mode)
+                .withProperty("GEMINI_API_KEY", "shared-test-key")
+                .withProperty("GYM_SEPAY_ACCOUNT", SYNTHETIC_MB_ACC);
+        ConfigDataEnvironmentPostProcessor.applyTo(env, null, null, profile);
+        return env;
+    }
+
+    private SepayProperties sepay(SepayProperties.Mode mode) {
+        return new SepayProperties(mode, true, "MBBank", SYNTHETIC_MB_ACC, "", "test-signing-key", "live-signing-key");
+    }
+
+    @Test
+    void rejectsMissingOrSharedWebhookKeys() {
+        for (String key : List.of("", "your-hmac-key", "same-key", " key ")) {
+            assertThatThrownBy(() -> new SepayProperties(SepayProperties.Mode.TEST, true, "MBBank",
+                    SYNTHETIC_MB_ACC, "", key, "same-key")).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    void startupRejectsOverlappingPaymentDatabasesBeforeOpeningSqlConnections() {
+        var app = new org.springframework.boot.SpringApplication(PaymentServiceTest.class);
+        app.setWebApplicationType(org.springframework.boot.WebApplicationType.NONE);
+        app.setBannerMode(org.springframework.boot.Banner.Mode.OFF);
+        assertThatThrownBy(() -> {
+            try (var ignored = app.run("--gym.sepay.mode=TEST",
+                    "--spring.datasource.url=jdbc:sqlserver://127.0.0.1:1;databaseName=Gym;encrypt=true",
+                    "--gym.db.LIVE=jdbc:sqlserver://127.0.0.1:1;database=gym;encrypt=false")) {
+                throw new AssertionError("Expected an isolated database for each mode");
+            }
+        }).isInstanceOf(IllegalStateException.class).hasMessageContaining("GYM_TEST_DB_URL");
+    }
 
     @BeforeEach
     void setUp() {
@@ -139,8 +212,6 @@ class PaymentServiceTest {
         when(paymentRepository.existsByMembershipIdAndStatusIn(eq(50L), anyList())).thenReturn(false);
         when(vietQrService.getConfiguredBankCode()).thenReturn("MBBank");
         when(vietQrService.getConfiguredAccountNo()).thenReturn(SYNTHETIC_MB_ACC);
-        when(vietQrService.getConfiguredAccountName()).thenReturn("SYNTHETIC TEST HOLDER");
-        when(vietQrService.getExpiresMinutes()).thenReturn(15);
         when(paymentRepository.existsByPaymentCode(anyString())).thenReturn(false);
         when(paymentRepository.existsByTransferContentAndStatus(anyString(), eq(PaymentStatus.PENDING))).thenReturn(false);
         when(vietQrService.buildQrImageUrl(eq(2400000L), anyString()))
@@ -160,7 +231,7 @@ class PaymentServiceTest {
         assertThat(res.packageId()).isEqualTo(7L);
         assertThat(res.bankCode()).isEqualTo("MBBank");
         assertThat(res.bankAccountNo()).isEqualTo(SYNTHETIC_MB_ACC);
-        assertThat(res.bankAccountName()).isEqualTo("SYNTHETIC TEST HOLDER");
+        assertThat(res.bankAccountName()).isNull();
         assertThat(res.paymentCode()).startsWith("GYM").hasSize(15);
         assertThat(res.transferContent()).isEqualTo(res.paymentCode());
         assertThat(res.qrImageUrl())
@@ -174,34 +245,46 @@ class PaymentServiceTest {
 
     @Test
     void vietQrServiceBuildsOfficialSepayDynamicQrUrlOfflineAndRejectsMissingAccount() {
-        VietQrService qrSvc = new VietQrService(new MbBankProperties(
-                "MB_BANK", SYNTHETIC_MB_ACC, "TEST ACCOUNT NAME", "https://vietqr.app/img", "compact", 15));
-
+        VietQrService qrSvc = new VietQrService(sepay(SepayProperties.Mode.LIVE));
         String qrUrl = qrSvc.buildQrImageUrl(4900000L, "GYM7K8M9P2Q3R4S");
 
         assertThat(qrUrl).isEqualTo(
                 "https://vietqr.app/img?acc=" + SYNTHETIC_MB_ACC + "&bank=MBBank&amount=4900000&des=GYM7K8M9P2Q3R4S&template=compact");
 
-        VietQrService unconfiguredSvc = new VietQrService(new MbBankProperties(
-                "MBBank", "", "", "https://vietqr.app/img", "compact", 15));
-        assertThatThrownBy(() -> unconfiguredSvc.buildQrImageUrl(1000000L, "GYM123456789"))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessageContaining("MB_ACCOUNT_NUMBER");
+        for (String account : List.of("", "your-mb-bank-account-number")) {
+            assertThatThrownBy(() -> new SepayProperties(SepayProperties.Mode.LIVE, true, "MBBank",
+                    account, "", "", "live-key")).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("GYM_SEPAY_ACCOUNT");
+        }
+        var va = new VietQrService(new SepayProperties(SepayProperties.Mode.LIVE, true, "970422",
+                "0000 0000 0123", "VA123", "", "live-key"));
+        assertThat(va.getConfiguredBankCode()).isEqualTo("MBBank");
+        assertThat(va.getConfiguredAccountNo()).isEqualTo("VA123");
+        assertThat(va.buildQrImageUrl(1000L, "GYM123456789012")).contains("acc=VA123&bank=MBBank");
+    }
 
-        // Chấp nhận BIN 970422 chuẩn hóa về MBBank và tự loại bỏ khoảng trắng trong số tài khoản
-        VietQrService binConfiguredSvc = new VietQrService(new MbBankProperties(
-                "970422", "0000 0000 0123", "GYMPRO HOLDER", "https://vietqr.app/img", "compact", 15));
-        assertThat(binConfiguredSvc.getConfiguredBankCode()).isEqualTo("MBBank");
-        assertThat(binConfiguredSvc.getConfiguredAccountNo()).isEqualTo("000000000123");
-        assertThat(binConfiguredSvc.getConfiguredAccountName()).isEqualTo("GYMPRO HOLDER");
-
-        // Từ chối giá trị placeholder trong .env.example để không sinh QR sai tài khoản
-        VietQrService placeholderSvc = new VietQrService(new MbBankProperties(
-                "MBBank", "your-mb-bank-account-number", "YOUR MB BANK ACCOUNT NAME", "https://vietqr.app/img", "compact", 15));
-        assertThatThrownBy(placeholderSvc::getConfiguredAccountNo)
-                .isInstanceOf(BadRequestException.class)
-                .hasMessageContaining("MB_ACCOUNT_NUMBER");
-        assertThat(placeholderSvc.getConfiguredAccountName()).isNull();
+    @Test
+    void testModeNeverGeneratesOrReturnsStoredBankQrAndDisabledSePayRejectsNewPayments() {
+        var testQr = new VietQrService(sepay(SepayProperties.Mode.TEST));
+        assertThat(testQr.buildQrImageUrl(1000L, "GYM123456789012")).isNull();
+        var off = new VietQrService(new SepayProperties(SepayProperties.Mode.TEST, false, "MBBank", "", "", "", ""));
+        assertThatThrownBy(() -> off.buildQrImageUrl(1000L, "GYM123456789012"))
+                .isInstanceOf(BadRequestException.class);
+        setPrincipal(memberUser);
+        Payment pending = new Payment();
+        pending.setStatus(PaymentStatus.PENDING);
+        pending.setMethod(PaymentMethod.MB_BANK);
+        pending.setMember(pendingMembership.getMember());
+        pending.setMembership(pendingMembership);
+        pending.setQrCodeUrl("https://vietqr.app/img?acc=stored");
+        when(paymentRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(pending));
+        var reconciliation = mock(SepayReconciliationService.class);
+        for (var qr : List.of(testQr, off)) {
+            var service = new PaymentService(paymentRepository, membershipRepository, memberRepository, qr,
+                    reconciliation, Clock.system(PaymentService.DEFAULT_APP_ZONE));
+            assertThat(service.getPaymentById(100L).qrImageUrl()).isNull();
+        }
+        verify(reconciliation, never()).checkAndConfirmPendingPayment(pending);
     }
 
     @Test
@@ -216,13 +299,15 @@ class PaymentServiceTest {
         assertThat(clockAwareService.expireOverduePayments()).isEqualTo(2);
 
         PaymentService mockPaySvc = mock(PaymentService.class);
-        PaymentExpiryScheduler scheduler = new PaymentExpiryScheduler(mockPaySvc);
+        ActivityService activity = mock(ActivityService.class);
+        PaymentExpiryScheduler scheduler = new PaymentExpiryScheduler(mockPaySvc, activity);
         when(mockPaySvc.expireOverduePayments()).thenReturn(1);
-        assertThatCode(scheduler::expireOverduePaymentsOnStartup).doesNotThrowAnyException();
+        assertThatCode(scheduler::expireOverduePayments).doesNotThrowAnyException();
         verify(mockPaySvc).expireOverduePayments();
+        verify(activity).changed();
 
         doThrow(new RuntimeException("Transient DB error")).when(mockPaySvc).expireOverduePayments();
-        assertThatCode(scheduler::expireOverduePaymentsOnStartup).doesNotThrowAnyException();
+        assertThatCode(scheduler::expireOverduePayments).doesNotThrowAnyException();
     }
 
     @Test
@@ -268,6 +353,48 @@ class PaymentServiceTest {
     }
 
     @Test
+    void pendingQrIsHiddenWhileBankEvidenceNeedsReview() {
+        when(vietQrService.canDisplayQr()).thenReturn(true);
+        setPrincipal(memberUser);
+        Payment payment = new Payment();
+        payment.setId(100L);
+        payment.setMember(pendingMembership.getMember());
+        payment.setMembership(pendingMembership);
+        payment.setStatus(PaymentStatus.PENDING);
+        payment.setMethod(PaymentMethod.MB_BANK);
+        payment.setQrCodeUrl("https://example.org/qr");
+        when(paymentRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(payment));
+
+        assertThat(paymentService.getPaymentById(100L).qrImageUrl()).isEqualTo(payment.getQrCodeUrl());
+        payment.setReviewLogCount(1);
+        var disputed = paymentService.getPaymentById(100L);
+        assertThat(disputed.needsReview()).isTrue();
+        assertThat(disputed.qrImageUrl()).isNull();
+        assertThat(payment.getQrCodeUrl()).isNotNull();
+
+        payment.setReviewLogCount(0);
+        pendingMembership.setOrderExpiresAt(LocalDateTime.of(2000, 1, 1, 0, 0));
+        assertThat(paymentService.getPaymentById(100L).qrImageUrl()).isNull();
+    }
+
+    @Test
+    void cannotCancelPendingPaymentWithUnresolvedBankNotification() {
+        setPrincipal(memberUser);
+        Payment payment = new Payment();
+        payment.setId(100L);
+        payment.setMember(pendingMembership.getMember());
+        payment.setMembership(pendingMembership);
+        payment.setStatus(PaymentStatus.PENDING);
+        payment.setReviewLogCount(1);
+        when(paymentRepository.findMembershipIdById(100L)).thenReturn(Optional.of(50L));
+        when(membershipRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(pendingMembership));
+        when(paymentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(payment));
+        assertThatThrownBy(() -> paymentService.cancelPayment(100L, new CancelRequest("Cancel")))
+                .isInstanceOf(ConflictException.class);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PENDING);
+    }
+
+    @Test
     void cancelPendingPaymentMarksFailed() {
         setPrincipal(memberUser);
         Payment payment = new Payment();
@@ -290,39 +417,40 @@ class PaymentServiceTest {
     }
 
     @Test
-    void refundExceedingAmountThrowsBadRequest() {
-        Payment payment = new Payment();
-        payment.setId(100L);
-        payment.setMember(pendingMembership.getMember());
-        payment.setMembership(pendingMembership);
-        payment.setAmount(2400000L);
-        payment.setStatus(PaymentStatus.SUCCESS);
+    void statusCheckSeesSettlementByAnotherWorkerEvenWhenApiSearchReturnsNothing() {
+        setPrincipal(memberUser);
+        var reconciliation = mock(SepayReconciliationService.class);
+        when(reconciliation.isConfiguredAndEnabled()).thenReturn(true);
+        var service = new PaymentService(paymentRepository, membershipRepository, memberRepository,
+                vietQrService, reconciliation, Clock.system(PaymentService.DEFAULT_APP_ZONE));
+        var pending = new Payment();
+        pending.setMember(pendingMembership.getMember());
+        pending.setStatus(PaymentStatus.PENDING);
+        var settled = new Payment();
+        settled.setMember(pendingMembership.getMember());
+        settled.setMembership(pendingMembership);
+        settled.setStatus(PaymentStatus.SUCCESS);
+        when(paymentRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(pending)).thenReturn(Optional.of(settled));
 
-        when(paymentRepository.findMembershipIdById(100L)).thenReturn(Optional.of(50L));
-        when(membershipRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(pendingMembership));
-        when(paymentRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(payment));
-
-        assertThatThrownBy(() -> paymentService.refundPayment(100L, new RefundPaymentRequest(
-                new BigDecimal("3000000"), "Sai", false
-        ))).isInstanceOf(BadRequestException.class);
-
-        InOrder lockOrder = inOrder(membershipRepository, paymentRepository);
-        lockOrder.verify(membershipRepository).findByIdForUpdate(50L);
-        lockOrder.verify(paymentRepository).findByIdForUpdate(100L);
+        assertThat(service.getPaymentById(100L).status()).isEqualTo(PaymentStatus.SUCCESS);
+        verify(reconciliation).checkAndConfirmPendingPayment(pending);
     }
 
     @Test
     void getPaymentByIdActivelyPollsSepayApiV2WithFallbackAndConfirmsSuccess() throws Exception {
         setPrincipal(memberUser);
 
-        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress(0), 0);
-        java.util.List<String> requestedQueries = new java.util.concurrent.CopyOnWriteArrayList<>();
-        java.util.List<String> authHeaders = new java.util.concurrent.CopyOnWriteArrayList<>();
+        var builder = RestClient.builder();
+        var server = MockRestServiceServer.bindTo(builder).build();
+        String baseUrl = "https://sepay.test/v2";
+        var requestedQueries = new ArrayList<String>();
+        var authHeaders = new ArrayList<String>();
 
-        server.createContext("/v2/transactions", exchange -> {
-            requestedQueries.add(exchange.getRequestURI().getQuery());
-            authHeaders.add(exchange.getRequestHeaders().getFirst("Authorization"));
-            String query = exchange.getRequestURI().getQuery();
+        server.expect(ExpectedCount.twice(), request ->
+                assertThat(request.getURI().getPath()).isEqualTo("/v2/transactions")).andRespond(request -> {
+            String query = request.getURI().getQuery();
+            requestedQueries.add(query);
+            authHeaders.add(request.getHeaders().getFirst("Authorization"));
             String json;
             if (query != null && query.contains("q=")) {
                 // Giả lập lần 1 tìm theo q không ra do ngân hàng chèn khoảng trắng/gạch ngang vào nội dung CK
@@ -346,62 +474,92 @@ class PaymentServiceTest {
                         }
                         """;
             }
-            byte[] bytes = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-            exchange.sendResponseHeaders(200, bytes.length);
-            try (java.io.OutputStream os = exchange.getResponseBody()) {
-                os.write(bytes);
-            }
+            return MockRestResponseCreators.withSuccess(json, MediaType.APPLICATION_JSON).createResponse(request);
         });
-        server.start();
 
-        try {
-            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/v2";
-            Payment payment = new Payment();
-            payment.setId(100L);
-            payment.setPaymentCode("GYMABC123456789");
-            payment.setTransferContent("GYMABC123456789");
-            payment.setBankAccountNo(SYNTHETIC_MB_ACC);
-            payment.setAmount(2400000L);
-            payment.setMethod(PaymentMethod.MB_BANK);
-            payment.setStatus(PaymentStatus.PENDING);
-            payment.setMember(pendingMembership.getMember());
-            payment.setMembership(pendingMembership);
-            payment.setGymPackage(pendingMembership.getGymPackage());
+        Payment payment = new Payment();
+        payment.setId(100L);
+        payment.setPaymentCode("GYMABC123456789");
+        payment.setTransferContent("GYMABC123456789");
+        payment.setBankAccountNo(SYNTHETIC_MB_ACC);
+        payment.setAmount(2400000L);
+        payment.setMethod(PaymentMethod.MB_BANK);
+        payment.setStatus(PaymentStatus.PENDING);
+        payment.setMember(pendingMembership.getMember());
+        payment.setMembership(pendingMembership);
+        payment.setGymPackage(pendingMembership.getGymPackage());
 
-            PaymentWebhookService webhookSvc = mock(PaymentWebhookService.class);
-            when(webhookSvc.resolveExpectedAccountForPayment(payment)).thenReturn(SYNTHETIC_MB_ACC);
-            when(webhookSvc.isTransactionIdAlreadyUsedOnOtherPayment("889911", 100L)).thenReturn(false);
-            when(webhookSvc.confirmPaymentFromSepayApi(
-                    eq(100L), eq("889911"), eq(SYNTHETIC_MB_ACC), any(), eq(2400000L), eq("FT26342001"), anyString()
-            )).thenAnswer(inv -> {
-                payment.setStatus(PaymentStatus.SUCCESS);
-                pendingMembership.setStatus(MembershipStatus.ACTIVE);
-                return true;
-            });
+        PaymentWebhookService webhookSvc = mock(PaymentWebhookService.class);
+        when(webhookSvc.processSepayApiTransfer(any())).thenAnswer(inv -> {
+            PaymentWebhookService.IncomingTransfer transfer = inv.getArgument(0);
+            assertThat(transfer.txId()).isEqualTo("889911");
+            assertThat(transfer.paymentCode()).isEqualTo(payment.getPaymentCode());
+            assertThat(transfer.accountNumber()).isEqualTo(SYNTHETIC_MB_ACC);
+            assertThat(transfer.transferAmount()).isEqualByComparingTo("2400000");
+            assertThat(transfer.referenceCode()).isEqualTo("FT26342001");
+            assertThat(transfer.transactionTime()).isEqualTo("2026-12-08T09:20:00");
+            payment.setStatus(PaymentStatus.SUCCESS);
+            pendingMembership.setStatus(MembershipStatus.ACTIVE);
+            return WebhookResult.PROCESSED;
+        });
 
-            SepayReconciliationService reconSvc = new SepayReconciliationService(
-                    new SepayReconciliationProperties(false, baseUrl, "test-sepay-bearer-token", "", 120),
-                    new SepayProperties("test-key"),
-                    webhookSvc
-            );
+        SepayReconciliationService reconSvc = new SepayReconciliationService(
+                new SepayReconciliationProperties(true, baseUrl, "test-sepay-bearer-token", "", 120),
+                webhookSvc, builder.build()
+        );
 
-            PaymentService svc = new PaymentService(
-                    paymentRepository, membershipRepository, memberRepository, vietQrService, reconSvc, Clock.system(PaymentService.DEFAULT_APP_ZONE)
-            );
-            when(paymentRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(payment));
+        PaymentService svc = new PaymentService(
+                paymentRepository, membershipRepository, memberRepository, vietQrService, reconSvc, Clock.system(PaymentService.DEFAULT_APP_ZONE)
+        );
+        when(paymentRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(payment));
 
-            PaymentResponse res = svc.getPaymentById(100L);
+        PaymentResponse res = svc.getPaymentById(100L);
 
-            assertThat(res.status()).isEqualTo(PaymentStatus.SUCCESS);
-            assertThat(res.membershipStatus()).isEqualTo(MembershipStatus.ACTIVE);
-            assertThat(authHeaders).containsOnly("Bearer test-sepay-bearer-token");
-            assertThat(requestedQueries).hasSize(2);
-            assertThat(requestedQueries.get(0)).contains("q=GYMABC123456789").contains("transfer_type=in");
-            assertThat(requestedQueries.get(1)).contains("per_page=20").contains("transfer_type=in");
-        } finally {
-            server.stop(0);
-        }
+        assertThat(res.status()).isEqualTo(PaymentStatus.SUCCESS);
+        assertThat(res.membershipStatus()).isEqualTo(MembershipStatus.ACTIVE);
+        assertThat(authHeaders).containsOnly("Bearer test-sepay-bearer-token");
+        assertThat(requestedQueries).hasSize(2);
+        assertThat(requestedQueries.get(0)).contains("q=GYMABC123456789").contains("transfer_type=in");
+        assertThat(requestedQueries.get(1)).contains("per_page=20").contains("transfer_type=in");
+        server.verify();
+    }
+
+    @Test
+    void scheduledReconciliationReadsAllPagesAndSkipsInvalidTransfers() throws Exception {
+        var builder = RestClient.builder();
+        var server = MockRestServiceServer.bindTo(builder).build();
+        String baseUrl = "https://sepay.test/v2";
+        var queries = new ArrayList<String>();
+        server.expect(ExpectedCount.twice(), request ->
+                assertThat(request.getURI().getPath()).isEqualTo("/v2/transactions")).andRespond(request -> {
+            queries.add(request.getURI().getQuery());
+            String rows = queries.size() == 1
+                    ? """
+                      {"id":"out","transfer_type":"out","code":"GYMABC123456789"},
+                      {"id":"bad","transfer_type":"in","code":"GYMABC123456789","amount_in":"invalid"}
+                      """
+                    : """
+                      {"id":"ok","transfer_type":"in","code":"GYMABC123456789","amount_in":2400000,
+                       "account_number":"000000000123","transaction_date":"2026-12-08 09:20:00"}
+                      """;
+            String response = """
+                    {"status":"success","meta":{"pagination":{"last_page":2}},"data":[%s]}
+                    """.formatted(rows);
+            return MockRestResponseCreators.withSuccess(response, MediaType.APPLICATION_JSON).createResponse(request);
+        });
+
+        PaymentWebhookService webhook = mock(PaymentWebhookService.class);
+        var reconciliation = new SepayReconciliationService(
+                new SepayReconciliationProperties(true, baseUrl, "test-token", "bank-id", 120),
+                webhook, builder.build());
+        reconciliation.runScheduledReconciliationIfEnabled();
+        assertThat(queries).hasSize(2);
+        assertThat(queries.getFirst()).contains("transaction_date_from=", "transaction_date_to=", "bank_account_id=bank-id");
+        assertThat(queries.getLast()).contains("&page=2");
+        var transfer = org.mockito.ArgumentCaptor.forClass(PaymentWebhookService.IncomingTransfer.class);
+        verify(webhook).processSepayApiTransfer(transfer.capture());
+        assertThat(transfer.getValue().txId()).isEqualTo("ok");
+        server.verify();
     }
 
     private void setPrincipal(User user) {

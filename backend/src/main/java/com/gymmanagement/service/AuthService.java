@@ -52,6 +52,39 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
     private final JwtProperties jwtProperties;
+    private final org.springframework.jdbc.core.JdbcTemplate db;
+
+    @Transactional
+    public String issueResetCode(long id) {
+        var user = userRepository.lockUser(id).orElseThrow(() -> new ResourceNotFoundException("Không có tài khoản"));
+        if (user.getStatus() != UserStatus.ACTIVE || user.getId().equals(SecurityUtils.getCurrentUserId())) {
+            throw new BadRequestException("Chỉ cấp mã cho tài khoản khác đang hoạt động");
+        }
+        String code = generateRandomToken(12);
+        db.update("DELETE FROM password_resets WHERE user_id=?", id);
+        db.update("INSERT INTO password_resets(user_id,issued_by,code_hash,expires_at) VALUES (?,?,?,?)",
+                id, SecurityUtils.getCurrentUserId(), passwordEncoder.encode(code), LocalDateTime.now().plusMinutes(10));
+        return code;
+    }
+
+    @Transactional
+    public boolean redeem(String email, String code, String password) {
+        var account = userRepository.findByEmailIgnoreCase(email.trim());
+        if (account.isEmpty()) return false;
+        var user = userRepository.lockUser(account.get().getId()).orElseThrow();
+        if (user.getStatus() != UserStatus.ACTIVE) return false;
+        var hashes = db.queryForList("""
+            SELECT code_hash FROM password_resets WITH (UPDLOCK)
+            WHERE user_id=? AND expires_at>? AND attempts<5
+            """, String.class, user.getId(), LocalDateTime.now());
+        if (hashes.isEmpty()) return false;
+        if (!passwordEncoder.matches(code.trim(), hashes.getFirst())) {
+            db.update("UPDATE password_resets SET attempts=attempts+1 WHERE user_id=?", user.getId());
+            return false;
+        }
+        replacePassword(user, password);
+        return true;
+    }
 
     @Transactional
     public AuthResponse login(LoginRequest request) {
@@ -82,19 +115,14 @@ public class AuthService {
             throw new ConflictException("Số điện thoại này đã được đăng ký");
         }
 
-        User user = new User();
-        user.setEmail(normalizedEmail);
-        user.setPasswordHash(passwordEncoder.encode(request.password()));
-        user.setFullName(request.fullName().trim());
-        user.setPhone(normalizedPhone);
-        user.setRole(Role.MEMBER);
-        user.setStatus(UserStatus.ACTIVE);
+        User user = new User(request.fullName().trim(), normalizedEmail, normalizedPhone,
+                passwordEncoder.encode(request.password()), Role.MEMBER);
         user = userRepository.save(user);
 
         Member member = new Member();
         member.setUser(user);
         member.setMemberCode(generateUniqueMemberCode());
-        member.setCheckinToken(generateUniqueCheckinToken());
+        member.setCheckinToken(MemberService.generateCheckinToken(memberRepository, null));
         member.setCheckinTokenRotatedAt(LocalDateTime.now());
         memberRepository.save(member);
 
@@ -150,9 +178,21 @@ public class AuthService {
     }
 
     @Transactional
+    public void setUserPassword(long id, String password) {
+        User user = userRepository.lockUser(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản"));
+        if (user.getRole() == Role.ADMIN || user.getId().equals(SecurityUtils.getCurrentUserId())) {
+            throw new ForbiddenException("Quản trị viên tự đổi mật khẩu trong hồ sơ cá nhân");
+        }
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new BadRequestException("Chỉ đặt mật khẩu cho tài khoản đang hoạt động");
+        }
+        replacePassword(user, password);
+    }
+
+    @Transactional
     public void changePassword(ChangePasswordRequest request) {
-        Long currentUserId = SecurityUtils.getCurrentUserId();
-        User user = userRepository.findById(currentUserId)
+        User user = userRepository.lockUser(SecurityUtils.getCurrentUserId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản"));
 
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
@@ -162,9 +202,13 @@ public class AuthService {
             throw new BadRequestException("Mật khẩu mới không được trùng mật khẩu hiện tại");
         }
 
-        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
-        userRepository.save(user);
-        refreshTokenRepository.revokeAllActiveByUserId(currentUserId, LocalDateTime.now());
+        replacePassword(user, request.newPassword());
+    }
+
+    private void replacePassword(User user, String password) {
+        user.setPasswordHash(passwordEncoder.encode(password));
+        db.update("DELETE FROM password_resets WHERE user_id=?", user.getId());
+        refreshTokenRepository.revokeAllActiveByUserId(user.getId(), LocalDateTime.now());
     }
 
     private AuthResponse issueTokens(User user, CustomUserDetails principal) {
@@ -215,14 +259,6 @@ public class AuthService {
             }
         }
         return "APX-" + System.currentTimeMillis() % 1_000_000;
-    }
-
-    private String generateUniqueCheckinToken() {
-        String token;
-        do {
-            token = generateRandomToken(32);
-        } while (memberRepository.existsByCheckinToken(token));
-        return token;
     }
 
     private static String generateRandomToken(int byteLength) {

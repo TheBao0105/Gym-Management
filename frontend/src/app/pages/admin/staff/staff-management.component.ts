@@ -1,7 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
@@ -10,9 +10,34 @@ import {
   EmployeeDto,
   EmployeeShift,
   EmployeeStatus,
-  GenderType
+  GenderType,
+  UserDto
 } from '../../../core/models/api.models';
-import { finalize } from 'rxjs';
+import { finalize, Subscription } from 'rxjs';
+
+const DEFAULT_EMPLOYEE_FORM: {
+  fullName: string;
+  email: string;
+  password: string;
+  phone: string;
+  position: string;
+  shift: EmployeeShift;
+  salary: number | null;
+  hireDate: string;
+  gender: GenderType | '';
+  address: string;
+} = {
+  fullName: '',
+  email: '',
+  password: '',
+  phone: '',
+  position: 'Lễ tân',
+  shift: 'FULL_TIME',
+  salary: null,
+  hireDate: '',
+  gender: '',
+  address: ''
+};
 
 @Component({
   selector: 'app-staff-management',
@@ -41,44 +66,35 @@ export class StaffManagementComponent implements OnInit {
 
   modalOpen = signal(false);
   editingEmployee = signal<EmployeeDto | null>(null);
+  readonly unlinkedAccounts = signal<UserDto[]>([]);
+  accountId: number | null = null;
   statusModalOpen = signal(false);
   selectedEmployee = signal<EmployeeDto | null>(null);
 
   nextStatus: EmployeeStatus = 'ACTIVE';
   lockUserAccount = true;
 
-  form: {
-    fullName: string;
-    email: string;
-    password: string;
-    phone: string;
-    position: string;
-    shift: EmployeeShift;
-    salary: number | null;
-    hireDate: string;
-    gender: GenderType | '';
-    address: string;
-  } = {
-    fullName: '',
-    email: '',
-    password: '',
-    phone: '',
-    position: 'Lễ tân',
-    shift: 'FULL_TIME',
-    salary: null,
-    hireDate: '',
-    gender: '',
-    address: ''
-  };
+  form = { ...DEFAULT_EMPLOYEE_FORM };
+
+  constructor() {
+    watchGymChanges(() => {
+      if (this.listRequest && !this.listRequest.closed) return false;
+      if (this.submitting() || this.modalOpen() || this.statusModalOpen()) return false;
+      return this.loadEmployees(true);
+    });
+  }
 
   ngOnInit(): void {
     this.loadEmployees();
   }
 
-  loadEmployees(): void {
-    this.loading.set(true);
+  private listRequest?: Subscription;
+
+  loadEmployees(quiet = false): void {
+    this.listRequest?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.listRequest = this.gymApi
       .getEmployees({
         keyword: this.keyword.trim() || undefined,
         status: this.statusFilter || undefined,
@@ -108,22 +124,27 @@ export class StaffManagementComponent implements OnInit {
 
   openCreateModal(): void {
     this.editingEmployee.set(null);
-    this.form = {
-      fullName: '',
-      email: '',
-      password: '',
-      phone: '',
-      position: this.i18n.t('employee.defaultReceptionist'),
-      shift: 'FULL_TIME',
-      salary: null,
-      hireDate: '',
-      gender: '',
-      address: ''
-    };
+    this.accountId = null;
+    this.unlinkedAccounts.set([]);
+    collectPages(page => this.gymApi.getUsers({ role: 'EMPLOYEE', status: 'ACTIVE', page, size: 100 })).subscribe({
+      next: users => this.unlinkedAccounts.set(users.filter(user => user.profileLinked === false)),
+      error: () => this.toast.error(this.i18n.t('employee.errorFallback'))
+    });
+    this.form = { ...DEFAULT_EMPLOYEE_FORM, position: this.i18n.t('employee.defaultReceptionist') };
     this.modalOpen.set(true);
   }
 
+  selectAccount(id: number | null): void {
+    const user = this.unlinkedAccounts().find(entry => entry.id === id);
+    this.accountId = user?.id ?? null;
+    this.form.fullName = user?.fullName ?? '';
+    this.form.email = user?.email ?? '';
+    this.form.phone = user?.phone ?? '';
+    this.form.password = '';
+  }
+
   openEditModal(e: EmployeeDto): void {
+    this.accountId = null;
     this.editingEmployee.set(e);
     this.form = {
       fullName: e.fullName,
@@ -160,36 +181,25 @@ export class StaffManagementComponent implements OnInit {
     }
 
     const editing = this.editingEmployee();
-    if (!editing && (!this.form.password || this.form.password.trim().length < 6)) {
+    if (!editing && !this.accountId && (!this.form.password || this.form.password.trim().length < 6)) {
       this.toast.warning(this.i18n.t('validation.invalidPasswordTitle'), this.i18n.t('validation.initPasswordMin6'));
       return;
     }
 
     this.submitting.set(true);
-    if (editing) {
-      this.gymApi
-        .updateEmployee(editing.id, {
+    const request = editing
+      ? this.gymApi.updateEmployee(editing.id, {
           fullName: this.form.fullName.trim(),
           phone: this.form.phone.trim() || null,
           position: this.form.position.trim() || null,
           shift: this.form.shift,
           salary: this.form.salary || null,
           hireDate: this.form.hireDate || null,
-          gender: (this.form.gender || null) as GenderType | null,
+          gender: this.form.gender || null,
           address: this.form.address.trim() || null
         })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: () => {
-            this.modalOpen.set(false);
-            this.toast.success(this.i18n.t('employee.toastUpdated'));
-            this.loadEmployees();
-          },
-          error: (err) => this.toast.error(this.i18n.t('notification.updateFailed'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
-        });
-    } else {
-      this.gymApi
-        .createEmployee({
+      : this.gymApi.createEmployee({
+          userId: this.accountId ?? undefined,
           fullName: this.form.fullName.trim(),
           email: this.form.email.trim(),
           password: this.form.password.trim() || undefined,
@@ -198,19 +208,21 @@ export class StaffManagementComponent implements OnInit {
           shift: this.form.shift,
           salary: this.form.salary || undefined,
           hireDate: this.form.hireDate || undefined,
-          gender: (this.form.gender || undefined) as GenderType | undefined,
+          gender: this.form.gender || undefined,
           address: this.form.address.trim() || undefined
-        })
-        .pipe(finalize(() => this.submitting.set(false)))
-        .subscribe({
-          next: () => {
-            this.modalOpen.set(false);
-            this.toast.success(this.i18n.t('employee.toastCreated'));
-            this.loadEmployees();
-          },
-          error: (err) => this.toast.error(this.i18n.t('employee.toastCreateError'), err?.error?.message || this.i18n.t('notification.checkDataRetry'))
         });
-    }
+
+    request.pipe(finalize(() => this.submitting.set(false))).subscribe({
+      next: () => {
+        this.modalOpen.set(false);
+        this.toast.success(this.i18n.t(editing ? 'employee.toastUpdated' : 'employee.toastCreated'));
+        this.loadEmployees();
+      },
+      error: err => this.toast.error(
+        this.i18n.t(editing ? 'notification.updateFailed' : 'employee.toastCreateError'),
+        err?.error?.message || this.i18n.t('notification.checkDataRetry')
+      )
+    });
   }
 
   submitStatusChange(): void {

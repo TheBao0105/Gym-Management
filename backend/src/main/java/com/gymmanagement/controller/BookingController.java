@@ -7,6 +7,7 @@ import com.gymmanagement.dto.response.ApiResponse;
 import com.gymmanagement.dto.response.BookingResponse;
 import com.gymmanagement.dto.response.PageResponse;
 import com.gymmanagement.enums.BookingStatus;
+import com.gymmanagement.service.ActivityService;
 import com.gymmanagement.service.BookingService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -17,6 +18,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/bookings")
 @RequiredArgsConstructor
@@ -24,6 +27,27 @@ import org.springframework.web.bind.annotation.*;
 public class BookingController {
 
     private final BookingService bookingService;
+    private final ActivityService activity;
+
+    @GetMapping("/waitlist")
+    @PreAuthorize("hasRole('MEMBER')")
+    public ApiResponse<List<Long>> myWaitlist() {
+        return ApiResponse.ok(activity.myWaitlist());
+    }
+
+    @PostMapping("/waitlist")
+    @PreAuthorize("hasRole('MEMBER')")
+    public ApiResponse<Void> joinWaitlist(@Valid @RequestBody CreateBookingRequest request) {
+        bookingService.joinWaitlist(request);
+        return ApiResponse.ok("Đã đăng ký nhận thông báo khi có chỗ.");
+    }
+
+    @DeleteMapping("/waitlist/{scheduleId}")
+    @PreAuthorize("hasRole('MEMBER')")
+    public ApiResponse<Void> leaveWaitlist(@PathVariable Long scheduleId) {
+        activity.leaveWaitlist(scheduleId);
+        return ApiResponse.ok("Đã rời danh sách chờ.");
+    }
 
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
@@ -32,6 +56,7 @@ public class BookingController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Long memberId,
             @RequestParam(required = false) Long scheduleId,
+            @RequestParam(defaultValue = "false") boolean awaitingAttendance,
             @RequestParam(required = false) BookingStatus status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
@@ -39,7 +64,7 @@ public class BookingController {
             @RequestParam(defaultValue = "desc") String sortDir
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
-                bookingService.getBookings(keyword, memberId, scheduleId, status, page, size, sortBy, sortDir)
+                bookingService.getBookings(keyword, memberId, scheduleId, status, awaitingAttendance, page, size, sortBy, sortDir)
         ));
     }
 

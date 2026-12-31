@@ -94,11 +94,12 @@
             <app-gp-icon name="revenue" [size]="19"></app-gp-icon>
           </span>
         </div>
-        <div class="gp-stat-value tabular-nums">{{ formatCompactVnd(adm.monthlyRevenue) }}</div>
+        <div class="gp-stat-value tabular-nums">{{ i18n.formatCurrencyVnd(adm.monthlyRevenue) }}</div>
+          <div class="gp-stat-sub tabular-nums">{{ 'statistics.netReceived' | t }} · {{ i18n.formatCurrencyVnd(adm.monthlyReceived) }}</div>
         <div class="gp-stat-foot">
           <span class="gp-stat-pill">{{ 'dashboard.thisMonth' | t }}</span>
           <span class="gp-stat-sub tabular-nums">
-            {{ 'dashboard.totalRevenueSub' | t: { amount: formatCompactVnd(adm.totalRevenue) } }}
+            {{ 'dashboard.totalRevenueSub' | t: { amount: i18n.formatCurrencyVnd(adm.totalRevenue) } }}
           </span>
         </div>
       </a>
@@ -399,8 +400,8 @@
         <div class="gp-sched-list" *ngIf="displayedSchedules().length">
           <div class="gp-sched-item" *ngFor="let s of displayedSchedules()">
             <div class="gp-sched-time tabular-nums">
-              <span class="gp-sched-start">{{ formatTime(s.startTime) }}</span>
-              <span class="gp-sched-end">{{ formatTime(s.endTime) }}</span>
+              <span class="gp-sched-start">{{ i18n.formatTime(s.startTime) }}</span>
+              <span class="gp-sched-end">{{ i18n.formatTime(s.endTime) }}</span>
               <span class="gp-sched-day" *ngIf="showingUpcomingFallback()">
                 {{ formatShortDate(s.startTime) }}
               </span>

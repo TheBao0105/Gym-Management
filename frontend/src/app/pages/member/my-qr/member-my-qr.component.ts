@@ -1,12 +1,13 @@
-import { Component, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
+import { I18nService } from '../../../core/services/i18n.service';
+import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { CheckInDto, MembershipDto, MyQrDto } from '../../../core/models/api.models';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
-import { forkJoin, finalize } from 'rxjs';
+import { forkJoin, finalize, of, Subscription, switchMap } from 'rxjs';
 
 @Component({
   selector: 'app-member-my-qr',
@@ -15,12 +16,14 @@ import { forkJoin, finalize } from 'rxjs';
   templateUrl: './member-my-qr.component.html',
   styleUrl: './member-my-qr.component.scss'
 })
-export class MemberMyQrComponent implements OnInit {
+export class MemberMyQrComponent implements OnInit, OnDestroy {
+  readonly i18n = inject(I18nService);
   private readonly gymApi = inject(GymApiService);
   readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
   private readonly platformId = inject(PLATFORM_ID);
 
+  private cardRequest?: Subscription;
   loading = signal(true);
   rotating = signal(false);
   error = signal<string | null>(null);
@@ -30,40 +33,55 @@ export class MemberMyQrComponent implements OnInit {
   latestFallbackMembership = signal<MembershipDto | null>(null);
   history = signal<CheckInDto[]>([]);
 
+  constructor() {
+    watchGymChanges(() => {
+      if (this.loading() || this.rotating()) return false;
+      return this.loadAll(true);
+    });
+  }
+
   ngOnInit(): void {
     this.loadAll();
   }
 
-  loadAll(): void {
-    this.loading.set(true);
+  ngOnDestroy(): void {
+    this.cardRequest?.unsubscribe();
+  }
+
+  loadAll(quiet = false): void {
+    if (this.rotating()) return;
+    this.cardRequest?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    forkJoin({
-      qr: this.gymApi.getMyQr(),
-      ms: this.gymApi.getMyMemberships({ page: 0, size: 10 }),
+    this.cardRequest = forkJoin({
+      qr: collectPages(page => this.gymApi.getMyMemberships({ page, size: 100 })).pipe(
+        switchMap(plans => {
+          this.resolveMembershipDisplay(plans);
+          return this.activeMembership() ? this.gymApi.getMyQr() : of(null);
+        })
+      ),
       chk: this.gymApi.getCheckInHistory({ page: 0, size: 10 })
     })
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
-        next: ({ qr, ms, chk }) => {
+        next: ({ qr, chk }) => {
           this.qrData.set(qr);
-          this.resolveMembershipDisplay(ms.content || []);
           this.history.set(chk.content || []);
         },
         error: (err) => {
-          this.error.set(err?.error?.message || 'Chỉ tài khoản hội viên mới có thẻ QR check-in.');
+          this.error.set(err?.error?.message || this.i18n.t('accessCard.aCheckInQRIsAvailableToMembersOn'));
         }
       });
   }
 
-  resolveMembershipDisplay(items: MembershipDto[], today: string = this.todayIsoDate()): void {
-    const validToday =
-      items.find(
+  resolveMembershipDisplay(items: MembershipDto[], today: string = this.i18n.todayIsoDate()): void {
+    const validToday = items.filter(
         (m) =>
           m.status === 'ACTIVE' &&
           m.validForUse &&
           (!m.endDate || m.endDate >= today) &&
           (!m.startDate || m.startDate <= today)
-      ) || null;
+      );
 
     const futureActive =
       items
@@ -71,11 +89,12 @@ export class MemberMyQrComponent implements OnInit {
         .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''))[0] || null;
 
     const fallback =
+      items.find(m => m.status === 'ACTIVE' && m.frozenUntil && m.frozenUntil >= today) ||
       items.find((m) => m.status === 'PENDING') ||
-      items.find((m) => m.status === 'EXPIRED' || (m.status === 'ACTIVE' && !!m.endDate && m.endDate < today)) ||
+      items.find(m => !!m.startDate && !!m.endDate && (m.status === 'EXPIRED' || (m.status === 'ACTIVE' && m.endDate < today))) ||
       null;
 
-    this.activeMembership.set(validToday);
+    this.activeMembership.set(validToday.find(m => !m.ptOnly) ?? validToday[0] ?? null);
     this.upcomingMembership.set(futureActive);
     this.latestFallbackMembership.set(fallback);
   }
@@ -83,38 +102,31 @@ export class MemberMyQrComponent implements OnInit {
   fallbackMembershipMessage(): string {
     const fb = this.latestFallbackMembership();
     if (!fb) {
-      return 'Chưa có gói tập đang hiệu lực.';
+      return this.i18n.t('accessCard.noActiveMembership');
     }
+    if (fb.status === 'ACTIVE' && fb.frozenUntil) {
+      return fb.packageName + ' · ' + this.i18n.t('memberPay.frozenUntil') + ' ' + this.i18n.formatDate(fb.frozenUntil);
+    }
+    if (fb.awaitingConfirmation) return this.i18n.t('memberPay.orderProposal') + ' · ' + fb.packageName;
     if (fb.status === 'PENDING') {
-      return `Gói ${fb.packageName} đang chờ thanh toán kích hoạt.`;
+      return this.i18n.t('accessCard.nameIsAwaitingPayment', {name: fb.packageName, date: fb.endDate || ''});
     }
-    return `Gói ${fb.packageName} đã hết hạn (${fb.endDate || ''}).`;
-  }
-
-  todayIsoDate(now: Date = new Date()): string {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Ho_Chi_Minh',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).formatToParts(now);
-    const year = parts.find((p) => p.type === 'year')?.value;
-    const month = parts.find((p) => p.type === 'month')?.value;
-    const day = parts.find((p) => p.type === 'day')?.value;
-    return `${year}-${month}-${day}`;
+    return this.i18n.t('accessCard.nameExpiredDate', {name: fb.packageName, date: fb.endDate || ''});
   }
 
   rotateQr(): void {
+    if (!this.activeMembership() || this.rotating() || this.loading()) return;
+    this.cardRequest?.unsubscribe();
     this.rotating.set(true);
-    this.gymApi
+    this.cardRequest = this.gymApi
       .rotateMyQr()
       .pipe(finalize(() => this.rotating.set(false)))
       .subscribe({
         next: (qr) => {
           this.qrData.set(qr);
-          this.toast.success('Đã làm mới mã QR', 'Mã QR cũ không còn hiệu lực.');
+          this.toast.success(this.i18n.t('accessCard.qRUpdated'), this.i18n.t('accessCard.yourPreviousQRIsNoLongerValid'));
         },
-        error: (err) => this.toast.error('Không thể làm mới QR', err?.error?.message || 'Vui lòng thử lại.')
+        error: (err) => this.toast.error(this.i18n.t('accessCard.couldNotRenewQR'), err?.error?.message || this.i18n.t('accessCard.pleaseRetry'))
       });
   }
 
@@ -126,7 +138,7 @@ export class MemberMyQrComponent implements OnInit {
 
   downloadQrPng(): void {
     const qr = this.qrData();
-    if (!qr || !isPlatformBrowser(this.platformId)) return;
+    if (!this.activeMembership() || !qr || !isPlatformBrowser(this.platformId)) return;
     const link = document.createElement('a');
     link.href = this.resolveQrSrc(qr.qrImageBase64);
     link.download = `GymPro-QR-${qr.memberCode}.png`;

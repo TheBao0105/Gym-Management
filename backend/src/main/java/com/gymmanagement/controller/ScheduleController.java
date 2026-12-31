@@ -2,10 +2,12 @@ package com.gymmanagement.controller;
 
 import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.ScheduleRequest;
+import com.gymmanagement.dto.request.WeeklyScheduleRequest;
 import com.gymmanagement.dto.response.ApiResponse;
 import com.gymmanagement.dto.response.PageResponse;
 import com.gymmanagement.dto.response.ScheduleResponse;
 import com.gymmanagement.enums.ScheduleStatus;
+import com.gymmanagement.enums.PackageCategory;
 import com.gymmanagement.service.ScheduleService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -18,6 +20,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @RestController
 @RequestMapping("/schedules")
@@ -35,6 +38,10 @@ public class ScheduleController {
             @RequestParam(required = false) Long roomId,
             @RequestParam(required = false) Long trainerId,
             @RequestParam(required = false) ScheduleStatus status,
+            @RequestParam(required = false) Boolean personalTraining,
+            @RequestParam(required = false) PackageCategory tier,
+            @RequestParam(required = false) Long packageId,
+            @RequestParam(defaultValue = "false") boolean availableOnly,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime fromTime,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime toTime,
             @RequestParam(defaultValue = "0") int page,
@@ -43,7 +50,8 @@ public class ScheduleController {
             @RequestParam(defaultValue = "asc") String sortDir
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
-                scheduleService.getSchedules(keyword, roomId, trainerId, status, fromTime, toTime, page, size, sortBy, sortDir)
+                scheduleService.getSchedules(keyword, roomId, trainerId, status, fromTime, toTime,
+                        personalTraining, availableOnly, tier, packageId, page, size, sortBy, sortDir)
         ));
     }
 
@@ -52,6 +60,14 @@ public class ScheduleController {
     @Operation(summary = "Xem chi tiết lịch tập")
     public ResponseEntity<ApiResponse<ScheduleResponse>> getScheduleById(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.ok(scheduleService.getScheduleById(id)));
+    }
+
+    @PostMapping("/weekly")
+    @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE')")
+    public ResponseEntity<ApiResponse<List<ScheduleResponse>>> createWeeklySchedules(
+            @Valid @RequestBody WeeklyScheduleRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Đã tạo lịch tập hằng tuần", scheduleService.createWeeklySchedules(request)));
     }
 
     @PostMapping
@@ -67,9 +83,10 @@ public class ScheduleController {
     @Operation(summary = "Cập nhật lịch tập")
     public ResponseEntity<ApiResponse<ScheduleResponse>> updateSchedule(
             @PathVariable Long id,
+            @RequestParam(defaultValue = "ONE") ScheduleService.Scope scope,
             @Valid @RequestBody ScheduleRequest request
     ) {
-        return ResponseEntity.ok(ApiResponse.ok("Cập nhật lịch tập thành công", scheduleService.updateSchedule(id, request)));
+        return ResponseEntity.ok(ApiResponse.ok("Cập nhật lịch tập thành công", scheduleService.edit(id, request, scope)));
     }
 
     @DeleteMapping("/{id}")

@@ -11,13 +11,14 @@ import org.springframework.security.core.userdetails.UserDetails;
 import java.util.Collection;
 import java.util.List;
 
-@Getter
 public class CustomUserDetails implements UserDetails {
 
+    @Getter
     private final Long id;
+    @Getter
     private final String email;
     private final String passwordHash;
-    private final String fullName;
+    @Getter
     private final Role role;
     private final UserStatus status;
     private final Collection<? extends GrantedAuthority> authorities;
@@ -26,10 +27,9 @@ public class CustomUserDetails implements UserDetails {
         this.id = user.getId();
         this.email = user.getEmail();
         this.passwordHash = user.getPasswordHash();
-        this.fullName = user.getFullName();
         this.role = user.getRole();
         this.status = user.getStatus();
-        this.authorities = List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
+        this.authorities = List.of(new SimpleGrantedAuthority("ROLE_" + role.name()));
     }
 
     @Override
@@ -48,18 +48,8 @@ public class CustomUserDetails implements UserDetails {
     }
 
     @Override
-    public boolean isAccountNonExpired() {
-        return true;
-    }
-
-    @Override
     public boolean isAccountNonLocked() {
         return status == UserStatus.ACTIVE;
-    }
-
-    @Override
-    public boolean isCredentialsNonExpired() {
-        return true;
     }
 
     @Override

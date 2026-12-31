@@ -30,12 +30,14 @@
       <div class="gp-card gp-kpi-card">
         <span class="gp-kpi-label">{{ 'statistics.totalRevenue' | t }}</span>
         <span class="gp-kpi-value tabular-nums">{{ rev.totalRevenue | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</span>
+        <span class="gp-kpi-meta">{{ 'statistics.netReceived' | t }} · {{ i18n.formatCurrencyVnd(rev.totalReceived) }}</span>
         <span class="gp-kpi-meta tabular-nums">{{ 'statistics.successfulTxCount' | t: { count: rev.totalSuccessfulTransactions } }}</span>
       </div>
 
       <div class="gp-card gp-kpi-card">
         <span class="gp-kpi-label">{{ 'statistics.currentMonthRevenue' | t }}</span>
         <span class="gp-kpi-value tabular-nums">{{ rev.currentMonthRevenue | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</span>
+        <span class="gp-kpi-meta">{{ 'statistics.netReceived' | t }} · {{ i18n.formatCurrencyVnd(rev.currentMonthReceived) }}</span>
         <span class="gp-kpi-meta tabular-nums">{{ 'statistics.prevMonthPrefix' | t }} {{ rev.previousMonthRevenue | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</span>
       </div>
 
@@ -51,6 +53,8 @@
         <span class="gp-kpi-meta tabular-nums">{{ 'statistics.inClubDeniedMeta' | t: { inClub: cs.currentlyCheckedIn, denied: cs.deniedToday } }}</span>
       </div>
     </div>
+
+    <p class="gp-cell-sub">{{ 'access.netNote' | t }}</p>
 
     <!-- Monthly Revenue Bar Chart -->
     <div class="gp-card gp-card-pad" style="margin-bottom: 20px;">
@@ -104,6 +108,14 @@
             <strong class="tabular-nums">{{ ms.pendingMemberships }}</strong>
           </div>
           <div class="gp-stat-item">
+            <span>{{ 'memberPay.awaitingConsent' | t }}</span>
+            <strong class="tabular-nums">{{ ms.awaitingConfirmation }}</strong>
+          </div>
+          <div class="gp-stat-item">
+            <span>{{ 'access.expiredOrders' | t }}</span>
+            <strong class="tabular-nums">{{ ms.expiredOrders }}</strong>
+          </div>
+          <div class="gp-stat-item">
             <span>{{ 'statistics.expiredMembershipsRow' | t }}</span>
             <strong class="tabular-nums">{{ ms.expiredMemberships }}</strong>
           </div>
@@ -139,5 +151,35 @@
         </div>
       </div>
     </div>
+    @if (operations(); as ops) {
+      <section class="gp-card gp-card-pad ops">
+        <div class="gp-page-header">
+          <div>
+            <h2>{{ 'statistics.performance' | t }}</h2>
+            <p>{{ ops.from | date:'dd/MM/yyyy' }} – {{ ops.through | date:'dd/MM/yyyy' }}</p>
+          </div>
+        </div>
+        <div class="metrics">
+          @for (m of metrics(); track m.label) {
+            <article>
+              <span>{{ ('statistics.' + m.label) | t }}</span>
+              <strong>{{ typeof m.value === 'number' ? i18n.formatCurrencyVnd(m.value) : m.value }}</strong>
+            </article>
+          }
+        </div>
+        <p>{{ 'statistics.periodNote' | t }}</p>
+        <div class="gp-table-wrap">
+          <table class="gp-table">
+            <thead><tr>@for (column of columns; track column) { <th>{{ ('statistics.' + column) | t }}</th> }</tr></thead>
+            <tbody>
+              @for (t of ops.trainers; track t.id) {
+                <tr><td>{{ t.name }}</td><td>{{ t.lessons }}</td><td>{{ t.attended }}</td><td>{{ t.absent }}</td>
+                <td>{{ t.sessionPay | number }}</td></tr>
+              } @empty { <tr><td colspan="5">—</td></tr> }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
   </ng-container>
 </div>

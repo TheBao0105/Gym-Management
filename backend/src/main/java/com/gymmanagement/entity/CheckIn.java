@@ -38,6 +38,9 @@ public class CheckIn {
     @Column(name = "check_out_time")
     private LocalDateTime checkOutTime;
 
+    private LocalDateTime workoutConfirmedAt;
+    private Long workoutConfirmedBy;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private CheckInMethod method;

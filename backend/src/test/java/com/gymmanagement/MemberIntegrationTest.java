@@ -203,6 +203,8 @@ class MemberIntegrationTest {
 
     @Test
     void getMembersAggregatesCurrentActiveAndTotalMembershipsAccurately() throws Exception {
+        long initialCount = memberRepository.searchMembers(null, null, null,
+                org.springframework.data.domain.PageRequest.of(0, 1)).getTotalElements();
         GymPackage pkg = new GymPackage();
         pkg.setCode("MEM-AGG-PKG");
         pkg.setName("Gói Kiểm Tra Tổng Hợp");
@@ -214,6 +216,7 @@ class MemberIntegrationTest {
 
         // Member 1: has 1 currently ACTIVE membership (startDate <= today <= endDate) + 1 EXPIRED membership
         User u1 = saveUser("agg.active@apex.gym", "0900000291", Role.MEMBER);
+        u1.setFullName("Phan Gia Bảo An");
         Member m1 = new Member();
         m1.setUser(u1);
         m1.setMemberCode("APX-AGG-ACT");
@@ -267,6 +270,37 @@ class MemberIntegrationTest {
         futureActive.setEndDate(LocalDate.now().plusDays(34));
         futureActive.setStatus(MembershipStatus.ACTIVE);
         membershipRepository.save(futureActive);
+
+        String ownerToken = jwtTokenProvider.generateAccessToken(new CustomUserDetails(u1));
+        mockMvc.perform(get("/members/me").header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(m1.getId()))
+                .andExpect(jsonPath("$.data.fullName").value("Phan Gia Bảo An"))
+                .andExpect(jsonPath("$.data.hasActiveMembership").value(true));
+
+        mockMvc.perform(get("/members").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(initialCount + 2));
+        for (String keyword : new String[]{"phan gia bảo an", "Phan Gia Bao An", "  PHAN   GIA  BA\u0309O AN "}) {
+            mockMvc.perform(get("/members")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .param("keyword", keyword).param("size", "1"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.totalElements").value(1))
+                    .andExpect(jsonPath("$.data.content[0].id").value(m1.getId()))
+                    .andExpect(jsonPath("$.data.content[0].hasActiveMembership").value(true));
+        }
+
+        mockMvc.perform(get("/memberships").header("Authorization", "Bearer " + employeeToken)
+                        .param("keyword", "phan gia bao an").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2))
+                .andExpect(jsonPath("$.data.content[0].memberId").value(m1.getId()));
+        mockMvc.perform(get("/users").header("Authorization", "Bearer " + adminToken)
+                        .param("keyword", "phan gia bao an"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].id").value(u1.getId()));
 
         mockMvc.perform(get("/members")
                         .header("Authorization", "Bearer " + employeeToken)

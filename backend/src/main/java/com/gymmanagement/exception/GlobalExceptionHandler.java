@@ -12,6 +12,8 @@ import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.LockedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -59,29 +61,47 @@ public class GlobalExceptionHandler {
                 .body(ErrorResponse.validation(firstMessage, request.getRequestURI(), fieldErrors));
     }
 
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorResponse> handleMissingParameter(MissingServletRequestParameterException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, "Bad Request", "Thiếu tham số " + ex.getParameterName(), request);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidParameter(MethodArgumentTypeMismatchException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, "Bad Request", "Tham số " + ex.getName() + " không hợp lệ", request);
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<ErrorResponse> handleUnreadable(HttpMessageNotReadableException ex, HttpServletRequest request) {
+    public ResponseEntity<ErrorResponse> handleUnreadable(HttpServletRequest request) {
         return build(HttpStatus.BAD_REQUEST, "Bad Request", "Dữ liệu JSON không hợp lệ", request);
     }
 
     @ExceptionHandler(BadCredentialsException.class)
-    public ResponseEntity<ErrorResponse> handleBadCredentials(BadCredentialsException ex, HttpServletRequest request) {
+    public ResponseEntity<ErrorResponse> handleBadCredentials(HttpServletRequest request) {
         return build(HttpStatus.UNAUTHORIZED, "Unauthorized", "Email hoặc mật khẩu không chính xác", request);
     }
 
     @ExceptionHandler({LockedException.class, DisabledException.class})
-    public ResponseEntity<ErrorResponse> handleLocked(AuthenticationException ex, HttpServletRequest request) {
+    public ResponseEntity<ErrorResponse> handleLocked(HttpServletRequest request) {
         return build(HttpStatus.FORBIDDEN, "Forbidden", "Tài khoản đã bị khóa hoặc vô hiệu hóa", request);
     }
 
     @ExceptionHandler(AuthenticationException.class)
-    public ResponseEntity<ErrorResponse> handleAuth(AuthenticationException ex, HttpServletRequest request) {
+    public ResponseEntity<ErrorResponse> handleAuth(HttpServletRequest request) {
         return build(HttpStatus.UNAUTHORIZED, "Unauthorized", "Xác thực thất bại", request);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
+    public ResponseEntity<ErrorResponse> handleAccessDenied(HttpServletRequest request) {
         return build(HttpStatus.FORBIDDEN, "Forbidden", "Bạn không có quyền truy cập chức năng này", request);
+    }
+
+    @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
+    public void disconnected() {
+        // The browser closed the stream. Its response can no longer carry a JSON error.
+        log.debug("Client disconnected from the asynchronous response");
     }
 
     @ExceptionHandler(Exception.class)

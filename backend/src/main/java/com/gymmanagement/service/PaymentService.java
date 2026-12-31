@@ -3,10 +3,8 @@ package com.gymmanagement.service;
 import com.gymmanagement.dto.request.CancelRequest;
 import com.gymmanagement.dto.request.CreateDirectPaymentRequest;
 import com.gymmanagement.dto.request.CreateQrPaymentRequest;
-import com.gymmanagement.dto.request.RefundPaymentRequest;
 import com.gymmanagement.dto.response.PageResponse;
 import com.gymmanagement.dto.response.PaymentResponse;
-import com.gymmanagement.entity.GymPackage;
 import com.gymmanagement.entity.Member;
 import com.gymmanagement.entity.Membership;
 import com.gymmanagement.entity.Payment;
@@ -31,14 +29,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
+
+import static com.gymmanagement.service.TextNormalizer.trimOrNull;
 
 @Service
 public class PaymentService {
@@ -48,6 +46,7 @@ public class PaymentService {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final String CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int RANDOM_CODE_LENGTH = 12;
+    private static final int QR_VALIDITY_MINUTES = 15;
     private static final String PROVIDER_SEPAY = "SEPAY";
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("id", "amount", "method", "status", "paidAt",
             "createdAt");
@@ -84,43 +83,34 @@ public class PaymentService {
         this(paymentRepository, membershipRepository, memberRepository, vietQrService, null, clock);
     }
 
-    public PaymentService(
-            PaymentRepository paymentRepository,
-            MembershipRepository membershipRepository,
-            MemberRepository memberRepository,
-            VietQrService vietQrService) {
-        this(paymentRepository, membershipRepository, memberRepository, vietQrService, null,
-                Clock.system(DEFAULT_APP_ZONE));
-    }
-
-    /**
-     * Tạo giao dịch Dynamic QR MB Bank (SePay) cho Membership đang PENDING.
-     * Backend tự tính số tiền từ Membership/GymPackage và sinh mã giao dịch duy
-     * nhất.
-     */
     @Transactional
     public PaymentResponse createQrPayment(CreateQrPaymentRequest request) {
         Membership membership = membershipRepository.findByIdForUpdate(request.membershipId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy Membership với id: " + request.membershipId()));
 
-        enforceMembershipOwnerIfMember(membership);
+        requireOwnership(membership.getMember(), "Bạn không có quyền thanh toán cho Membership của hội viên khác");
 
-        // Tự động đóng các giao dịch PENDING đã quá hạn của Membership này trước khi
-        // kiểm tra
         LocalDateTime now = currentDateTime();
+        if (membership.awaitingConfirmation()) {
+            throw new ConflictException("Hội viên chưa xác nhận đơn đăng ký hộ.");
+        }
+        if (membership.orderExpiredAt(now)) {
+            throw new ConflictException("Đơn đăng ký đã hết hạn.");
+        }
         paymentRepository.expireOverduePaymentsByMembershipId(membership.getId(), now);
 
-        validateMembershipPayable(membership);
+        validateMembershipPayable(membership, now);
 
         long amountVnd = resolveAuthoritativeAmountVnd(membership);
         String bankCode = vietQrService.getConfiguredBankCode();
         String bankAccountNo = vietQrService.getConfiguredAccountNo();
-        String bankAccountName = trimOrNull(vietQrService.getConfiguredAccountName());
         String paymentCode = generateUniquePaymentCode();
-        String transferContent = paymentCode;
-        LocalDateTime expiresAt = now.plusMinutes(vietQrService.getExpiresMinutes());
-        String qrUrl = vietQrService.buildQrImageUrl(amountVnd, transferContent);
+        LocalDateTime expiresAt = now.plusMinutes(QR_VALIDITY_MINUTES);
+        if (membership.getOrderExpiresAt() != null && membership.getOrderExpiresAt().isBefore(expiresAt)) {
+            expiresAt = membership.getOrderExpiresAt();
+        }
+        String qrUrl = vietQrService.buildQrImageUrl(amountVnd, paymentCode);
 
         Payment payment = new Payment();
         payment.setPaymentCode(paymentCode);
@@ -130,11 +120,9 @@ public class PaymentService {
         payment.setAmount(amountVnd);
         payment.setMethod(PaymentMethod.MB_BANK);
         payment.setProvider(PROVIDER_SEPAY);
-        payment.setStatus(PaymentStatus.PENDING);
-        payment.setTransferContent(transferContent);
+        payment.setTransferContent(paymentCode);
         payment.setBankCode(bankCode);
         payment.setBankAccountNo(bankAccountNo);
-        payment.setBankAccountName(bankAccountName);
         payment.setQrCodeUrl(qrUrl);
         payment.setExpiresAt(expiresAt);
         payment.setNotes(trimOrNull(request.notes()));
@@ -143,11 +131,7 @@ public class PaymentService {
         return PaymentResponse.from(saved, qrUrl);
     }
 
-    /**
-     * Hệ thống chỉ hỗ trợ duy nhất phương thức MB_BANK qua SePay Webhook.
-     * Chặn tạo giao dịch CASH / thanh toán trực tiếp mới để đảm bảo mọi gói tập chỉ
-     * kích hoạt khi có xác nhận ngân hàng.
-     */
+    // Giữ endpoint cũ để trả lỗi rõ ràng cho các ứng dụng còn gửi yêu cầu thu trực tiếp.
     @Transactional(readOnly = true)
     public PaymentResponse createDirectPayment(CreateDirectPaymentRequest request) {
         throw new BadRequestException(
@@ -155,25 +139,18 @@ public class PaymentService {
     }
 
     public PaymentResponse getPaymentById(Long id) {
-        Payment payment = paymentRepository.findByIdWithDetails(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch với id: " + id));
-
-        if (SecurityUtils.getCurrentUserRole() == Role.MEMBER) {
-            Long ownerUserId = payment.getMember().getUser().getId();
-            if (!ownerUserId.equals(SecurityUtils.getCurrentUserId())) {
-                throw new ForbiddenException("Bạn không có quyền xem giao dịch của hội viên khác");
-            }
-        }
+        Payment payment = findPaymentWithDetails(id);
+        requireOwnership(payment.getMember(), "Bạn không có quyền xem giao dịch của hội viên khác");
 
         if (payment.getStatus() == PaymentStatus.PENDING
-                && sepayReconciliationService != null
-                && sepayReconciliationService.hasValidApiToken()
-                && sepayReconciliationService.checkAndConfirmPendingPayment(payment)) {
-            payment = paymentRepository.findByIdWithDetails(id).orElse(payment);
+                && sepayReconciliationService != null && sepayReconciliationService.isConfiguredAndEnabled()) {
+            sepayReconciliationService.checkAndConfirmPendingPayment(payment);
+            // A webhook or scheduled reconciliation can settle the order while the API call is in flight.
+            payment = findPaymentWithDetails(id);
         }
 
         String qrUrl = resolveQrImageUrl(payment);
-        return PaymentResponse.from(payment, qrUrl);
+        return PaymentResponse.from(payment, qrUrl, SecurityUtils.getCurrentUserRole() == Role.ADMIN);
     }
 
     @Transactional(readOnly = true)
@@ -199,23 +176,27 @@ public class PaymentService {
         Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100),
                 Sort.by(direction, sortField));
 
-        String normalizedKeyword = StringUtils.hasText(keyword) ? keyword.trim() : null;
+        String normalizedKeyword = TextNormalizer.searchTerm(keyword);
+        boolean admin = SecurityUtils.getCurrentUserRole() == Role.ADMIN;
         Page<PaymentResponse> result = paymentRepository
                 .searchPayments(normalizedKeyword, effectiveMemberId, membershipId, method, status, pageable)
-                .map(p -> PaymentResponse.from(p, resolveQrImageUrl(p)));
+                .map(p -> PaymentResponse.from(p, resolveQrImageUrl(p), admin));
         return PageResponse.from(result);
     }
 
     private String resolveQrImageUrl(Payment payment) {
         boolean isQrMethod = payment.getMethod() == PaymentMethod.MB_BANK
                 || payment.getMethod() == PaymentMethod.VIETQR;
-        if (!isQrMethod || payment.getStatus() != PaymentStatus.PENDING) {
+        if (!vietQrService.canDisplayQr() || !isQrMethod || payment.getStatus() != PaymentStatus.PENDING || payment.needsReview()) {
             return null;
         }
-        if (payment.getExpiresAt() != null && !payment.getExpiresAt().isAfter(currentDateTime())) {
+        LocalDateTime now = currentDateTime();
+        if (payment.getExpiresAt() != null && !payment.getExpiresAt().isAfter(now)) {
             return null;
         }
-        if (payment.getMembership() != null && payment.getMembership().getStatus() != MembershipStatus.PENDING) {
+        Membership order = payment.getMembership();
+        if (order == null || order.getStatus() != MembershipStatus.PENDING || order.awaitingConfirmation()
+                || order.orderExpiredAt(now)) {
             return null;
         }
         if (StringUtils.hasText(payment.getQrCodeUrl())) {
@@ -226,22 +207,16 @@ public class PaymentService {
 
     @Transactional
     public PaymentResponse cancelPayment(Long id, CancelRequest request) {
-        Long membershipId = paymentRepository.findMembershipIdById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch với id: " + id));
-        membershipRepository.findByIdForUpdate(membershipId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy Membership với id: " + membershipId));
-        Payment payment = paymentRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch với id: " + id));
+        Payment payment = lockPayment(id);
 
-        if (SecurityUtils.getCurrentUserRole() == Role.MEMBER) {
-            Long ownerUserId = payment.getMember().getUser().getId();
-            if (!ownerUserId.equals(SecurityUtils.getCurrentUserId())) {
-                throw new ForbiddenException("Bạn không có quyền hủy giao dịch của hội viên khác");
-            }
-        }
+        requireOwnership(payment.getMember(), "Bạn không có quyền hủy giao dịch của hội viên khác");
 
         if (payment.getStatus() != PaymentStatus.PENDING) {
             throw new BadRequestException("Chỉ có thể hủy giao dịch đang ở trạng thái PENDING");
+        }
+
+        if (payment.needsReview()) {
+            throw new ConflictException("Giao dịch cần đối soát trước khi hủy.");
         }
 
         payment.setStatus(PaymentStatus.FAILED);
@@ -252,40 +227,26 @@ public class PaymentService {
         return PaymentResponse.from(paymentRepository.save(payment), null);
     }
 
-    @Transactional
-    public PaymentResponse refundPayment(Long id, RefundPaymentRequest request) {
+    public PaymentResponse reconcile(Long id) {
+        Payment payment = paymentRepository.findByIdWithDetails(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch"));
+        if (!sepayReconciliationService.isConfiguredAndEnabled()) {
+            throw new ConflictException("Đối soát qua API SePay đang tắt. Kiểm tra lịch sử webhook trên SePay.");
+        }
+        if (!sepayReconciliationService.checkReceipt(payment)) {
+            throw new ConflictException("Chưa tìm thấy giao dịch SePay hợp lệ. Giữ nguyên đơn và kiểm tra lại sao kê.");
+        }
+        return PaymentResponse.from(paymentRepository.findByIdWithDetails(id).orElseThrow(), null, true);
+    }
+
+    private Payment lockPayment(Long id) {
+        // Keep the same lock order as the payment webhook.
         Long membershipId = paymentRepository.findMembershipIdById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch với id: " + id));
-        Membership lockedMembership = membershipRepository.findByIdForUpdate(membershipId)
+        membershipRepository.findByIdForUpdate(membershipId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy Membership với id: " + membershipId));
-        Payment payment = paymentRepository.findByIdForUpdate(id)
+        return paymentRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch với id: " + id));
-
-        if (payment.getStatus() != PaymentStatus.SUCCESS) {
-            throw new BadRequestException("Chỉ có thể hoàn tiền cho giao dịch đã thành công (SUCCESS)");
-        }
-        long refundVnd = toVndLong(request.refundAmount());
-        if (refundVnd <= 0 || refundVnd > payment.getAmount()) {
-            throw new BadRequestException("Số tiền hoàn phải lớn hơn 0 và không vượt quá số tiền đã thanh toán");
-        }
-
-        LocalDateTime now = currentDateTime();
-        payment.setStatus(PaymentStatus.REFUNDED);
-        payment.setRefundAmount(refundVnd);
-        payment.setRefundedAt(now);
-        payment.setRefundReason(request.reason().trim());
-
-        Payment saved = paymentRepository.save(payment);
-
-        if (Boolean.TRUE.equals(request.cancelMembership())
-                && lockedMembership.getStatus() == MembershipStatus.ACTIVE) {
-            lockedMembership.setStatus(MembershipStatus.CANCELLED);
-            lockedMembership.setCancelledAt(now);
-            lockedMembership.setCancelReason("Hoàn tiền giao dịch " + payment.getPaymentCode());
-            membershipRepository.save(lockedMembership);
-        }
-
-        return PaymentResponse.from(saved, null);
     }
 
     @Transactional
@@ -298,36 +259,43 @@ public class PaymentService {
     }
 
     private long resolveAuthoritativeAmountVnd(Membership membership) {
-        BigDecimal authoritativePrice = membership.getPriceAtPurchase();
-        if (authoritativePrice == null) {
-            GymPackage pkg = membership.getGymPackage();
-            authoritativePrice = pkg != null ? pkg.getPrice() : null;
-        }
-        long amountVnd = toVndLong(authoritativePrice);
+        long amountVnd = membership.paymentAmountVnd();
         if (amountVnd <= 0) {
             throw new BadRequestException("Số tiền thanh toán của gói tập phải lớn hơn 0 VND");
         }
         return amountVnd;
     }
 
-    private void validateMembershipPayable(Membership membership) {
+    private void validateMembershipPayable(Membership membership, LocalDateTime now) {
+        if (!membership.getMember().canUseGym()) {
+            throw new ConflictException("Hồ sơ hoặc tài khoản hội viên không hoạt động, không thể tạo mã thanh toán.");
+        }
         if (membership.getStatus() != MembershipStatus.PENDING) {
             throw new BadRequestException("Chỉ có thể tạo thanh toán cho Membership đang ở trạng thái PENDING");
         }
+        if (membership.getUpgradeCredit() != null) {
+            throw new ConflictException(MembershipService.UPGRADE_CONFLICT);
+        }
+        if (!membershipRepository.findUnexpiredActiveByMemberId(membership.getMember().getId(), now.toLocalDate()).isEmpty()) {
+            throw new ConflictException(MembershipService.ACTIVE_PASS_CONFLICT);
+        }
         boolean hasOpenOrPaid = paymentRepository.existsByMembershipIdAndStatusIn(
                 membership.getId(),
-                List.of(PaymentStatus.PENDING, PaymentStatus.SUCCESS));
-        if (hasOpenOrPaid) {
+                List.of(PaymentStatus.PENDING, PaymentStatus.SUCCESS, PaymentStatus.REVIEW_REQUIRED, PaymentStatus.REFUND_PENDING));
+        if (hasOpenOrPaid || paymentRepository.countUnsettledReceipts(membership.getId()) > 0) {
             throw new ConflictException("Membership này đã có giao dịch đang chờ hoặc đã thanh toán thành công");
         }
     }
 
-    private void enforceMembershipOwnerIfMember(Membership membership) {
-        if (SecurityUtils.getCurrentUserRole() == Role.MEMBER) {
-            Long ownerUserId = membership.getMember().getUser().getId();
-            if (!ownerUserId.equals(SecurityUtils.getCurrentUserId())) {
-                throw new ForbiddenException("Bạn không có quyền thanh toán cho Membership của hội viên khác");
-            }
+    private Payment findPaymentWithDetails(Long id) {
+        return paymentRepository.findByIdWithDetails(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch với id: " + id));
+    }
+
+    private void requireOwnership(Member owner, String message) {
+        if (SecurityUtils.getCurrentUserRole() == Role.MEMBER
+                && !owner.getUser().getId().equals(SecurityUtils.getCurrentUserId())) {
+            throw new ForbiddenException(message);
         }
     }
 
@@ -346,14 +314,4 @@ public class PaymentService {
         throw new IllegalStateException("Không thể sinh mã thanh toán duy nhất, vui lòng thử lại");
     }
 
-    private static long toVndLong(BigDecimal value) {
-        if (value == null) {
-            return 0L;
-        }
-        return value.setScale(0, RoundingMode.HALF_UP).longValueExact();
-    }
-
-    private static String trimOrNull(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
-    }
 }

@@ -40,8 +40,6 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -62,6 +60,7 @@ class AuthServiceTest {
     @Mock
     private JwtProperties jwtProperties;
 
+    @Mock private org.springframework.jdbc.core.JdbcTemplate db;
     @InjectMocks
     private AuthService authService;
 
@@ -176,7 +175,7 @@ class AuthServiceTest {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities())
         );
-        when(userRepository.findById(10L)).thenReturn(Optional.of(memberUser));
+        when(userRepository.lockUser(10L)).thenReturn(Optional.of(memberUser));
         when(passwordEncoder.matches("wrong", "encoded-hash")).thenReturn(false);
 
         assertThatThrownBy(() -> authService.changePassword(new ChangePasswordRequest("wrong", "newPass123")))

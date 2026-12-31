@@ -53,20 +53,17 @@ public class GymPackage {
     private Integer ptSessionsIncluded = 0;
 
     @Column(name = "allow_sauna", nullable = false)
-    private boolean allowSauna = false;
-
-    @Column(name = "allow_guests", nullable = false)
-    private boolean allowGuests = false;
+    private boolean allowSauna;
 
     @Column(name = "is_popular", nullable = false)
-    private boolean popular = false;
+    private boolean popular;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private PackageStatus status = PackageStatus.ACTIVE;
 
     @Column(nullable = false)
-    private boolean deleted = false;
+    private boolean deleted;
 
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;

@@ -1,5 +1,6 @@
 package com.gymmanagement.dto.request;
 
+import com.gymmanagement.enums.Role;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -13,6 +14,10 @@ public record UpdateUserRequest(
         String phone,
 
         @Size(max = 500, message = "Avatar URL tối đa 500 ký tự")
-        String avatarUrl
+        String avatarUrl,
+        Role role
 ) {
+    public UpdateUserRequest(String fullName, String phone, String avatarUrl) {
+        this(fullName, phone, avatarUrl, null);
+    }
 }

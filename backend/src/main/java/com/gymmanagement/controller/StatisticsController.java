@@ -24,6 +24,12 @@ public class StatisticsController {
         return ResponseEntity.ok(ApiResponse.ok(statisticsService.getDashboard()));
     }
 
+    @GetMapping("/operations")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<StatisticsService.Operations> operations(@RequestParam(defaultValue="6") int months) {
+        return ApiResponse.ok(statisticsService.operations(months));
+    }
+
     @GetMapping("/revenue")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Thống kê doanh thu theo tháng (ADMIN)")

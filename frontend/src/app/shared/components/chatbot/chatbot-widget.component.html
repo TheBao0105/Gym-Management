@@ -39,14 +39,20 @@
       [class.row-bot]="msg.sender === 'bot'"
     >
       <div class="gp-bubble" [class.bubble-error]="msg.isError">
-        <div class="gp-bubble-text" [innerHTML]="formatMessage(msg.text)"></div>
+        <div class="gp-bubble-text" [innerHTML]="msg.html"></div>
+        <details class="gp-ai-sources" *ngIf="msg.sources?.length">
+          <summary>{{ 'aiCoach.sources' | t }} ({{ msg.sources?.length }})</summary>
+          <ul>
+            <li *ngFor="let source of msg.sources">{{ source }}</li>
+          </ul>
+        </details>
         <div class="gp-bubble-time tabular-nums">{{ msg.timestamp }}</div>
 
         <div class="gp-suggestions" *ngIf="msg.suggestions?.length">
           <button
             *ngFor="let sug of msg.suggestions"
             type="button"
-            class="gp-suggestion-btn"
+            class="gp-suggestion-btn" [disabled]="chatbot.busy()"
             (click)="sendSuggestion(sug)"
           >
             {{ sug }}
@@ -69,6 +75,7 @@
       type="text"
       class="gp-input"
       [(ngModel)]="inputText"
+      maxlength="2000"
       name="widgetChatInput"
       [placeholder]="'aiCoach.widgetInputPlaceholder' | t"
       autocomplete="off"
@@ -76,7 +83,7 @@
     <button
       type="submit"
       class="btn btn-primary btn-sm"
-      [disabled]="!inputText.trim() || chatbot.isTyping()"
+      [disabled]="!inputText.trim() || chatbot.busy()"
     >
       {{ 'aiCoach.sendShortBtn' | t }}
     </button>

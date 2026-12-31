@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { HttpClient, HttpParams, HttpEventType } from '@angular/common/http';
+import { Observable, filter, auditTime, retry, repeat, map, distinctUntilChanged } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
 export interface ApiResponse<T> {
@@ -35,6 +35,21 @@ export class ApiService {
 
   delete<T>(path: string): Observable<ApiResponse<T>> {
     return this.http.delete<ApiResponse<T>>(this.buildUrl(path));
+  }
+
+  changes() {
+    // Keep the authenticated HttpClient stream. A ready event also catches writes missed offline.
+    return this.http.get(this.buildUrl('/activity/events'), {
+      responseType: 'text', observe: 'events', reportProgress: true, headers: { Accept: 'text/event-stream' }
+    }).pipe(
+      map(event => event.type === HttpEventType.DownloadProgress ? event.partialText ?? '' : ''),
+      map(text => Math.max(text.lastIndexOf('data:ready'), text.lastIndexOf('data:refresh'))),
+      filter(position => position >= 0),
+      distinctUntilChanged(),
+      repeat({ delay: 500 }),
+      retry({ delay: 2000 }),
+      auditTime(120)
+    );
   }
 
   private buildUrl(path: string): string {

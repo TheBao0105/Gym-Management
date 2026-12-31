@@ -23,10 +23,12 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Set;
+
+import static com.gymmanagement.service.TextNormalizer.trimOrNull;
 
 @Service
 @RequiredArgsConstructor
@@ -37,6 +39,7 @@ public class UserService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
+    private final MemberService memberService;
 
     @Transactional(readOnly = true)
     public PageResponse<UserResponse> getUsers(
@@ -50,26 +53,26 @@ public class UserService {
     ) {
         String safeSort = ALLOWED_SORT_FIELDS.contains(sortBy) ? sortBy : "createdAt";
         Sort.Direction direction = "asc".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
-        int safePage = Math.max(page, 0);
-        int safeSize = Math.min(Math.max(size, 1), 100);
-        Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(direction, safeSort));
+        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100), Sort.by(direction, safeSort));
 
-        String normalizedKeyword = StringUtils.hasText(keyword) ? keyword.trim() : null;
-        Page<UserResponse> result = userRepository.searchUsers(normalizedKeyword, role, status, pageable)
-                .map(UserResponse::from);
-        return PageResponse.from(result);
+        String normalizedKeyword = TextNormalizer.searchTerm(keyword);
+        Page<User> users = userRepository.searchUsers(normalizedKeyword, role, status, pageable);
+        var staffIds = users.getContent().stream()
+                .filter(u -> u.getRole() == Role.EMPLOYEE || u.getRole() == Role.TRAINER).map(User::getId).toList();
+        Set<Long> linked = staffIds.isEmpty() ? Set.of() : userRepository.linkedStaffIds(staffIds);
+        return PageResponse.from(users.map(u -> UserResponse.from(u,
+                u.getRole() == Role.EMPLOYEE || u.getRole() == Role.TRAINER ? linked.contains(u.getId()) : null)));
     }
 
     @Transactional(readOnly = true)
     public UserResponse getUserById(Long id) {
-        User user = findUserOrThrow(id);
-        return UserResponse.from(user);
+        return UserResponse.from(findUserOrThrow(id));
     }
 
     @Transactional
     public UserResponse createUser(CreateUserRequest request) {
         String normalizedEmail = request.email().trim().toLowerCase();
-        String normalizedPhone = StringUtils.hasText(request.phone()) ? request.phone().trim() : null;
+        String normalizedPhone = trimOrNull(request.phone());
 
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ConflictException("Email này đã tồn tại trong hệ thống");
@@ -78,31 +81,28 @@ public class UserService {
             throw new ConflictException("Số điện thoại này đã tồn tại trong hệ thống");
         }
 
-        User user = new User();
-        user.setFullName(request.fullName().trim());
-        user.setEmail(normalizedEmail);
-        user.setPhone(normalizedPhone);
-        user.setPasswordHash(passwordEncoder.encode(request.password()));
-        user.setRole(request.role());
-        user.setStatus(UserStatus.ACTIVE);
+        User user = new User(request.fullName().trim(), normalizedEmail, normalizedPhone,
+                passwordEncoder.encode(request.password()), request.role());
 
-        return UserResponse.from(userRepository.save(user));
+        return saveAccountWithProfile(user);
     }
 
     @Transactional
     public UserResponse updateUser(Long id, UpdateUserRequest request) {
-        User user = findUserOrThrow(id);
-        String normalizedPhone = StringUtils.hasText(request.phone()) ? request.phone().trim() : null;
+        User user = lockUserOrThrow(id);
+        String normalizedPhone = trimOrNull(request.phone());
 
         if (normalizedPhone != null && userRepository.existsByPhoneAndIdNot(normalizedPhone, id)) {
             throw new ConflictException("Số điện thoại này đã được sử dụng bởi tài khoản khác");
         }
 
+        boolean changeRole = request.role() != null && request.role() != user.getRole();
+        if (changeRole) applyRoleChange(user, request.role());
         user.setFullName(request.fullName().trim());
         user.setPhone(normalizedPhone);
-        user.setAvatarUrl(StringUtils.hasText(request.avatarUrl()) ? request.avatarUrl().trim() : null);
+        user.setAvatarUrl(trimOrNull(request.avatarUrl()));
 
-        return UserResponse.from(userRepository.save(user));
+        return changeRole ? saveAccountWithProfile(user) : UserResponse.from(userRepository.save(user));
     }
 
     @Transactional
@@ -118,7 +118,7 @@ public class UserService {
         User saved = userRepository.save(user);
 
         if (request.status() == UserStatus.LOCKED) {
-            refreshTokenRepository.revokeAllActiveByUserId(id, LocalDateTime.now());
+            refreshTokenRepository.revokeAllActiveByUserId(id, LocalDateTime.now(MembershipService.DEFAULT_APP_ZONE));
         }
 
         return UserResponse.from(saved);
@@ -126,15 +126,50 @@ public class UserService {
 
     @Transactional
     public UserResponse updateUserRole(Long id, UpdateUserRoleRequest request) {
-        User user = findUserOrThrow(id);
-        Long currentUserId = SecurityUtils.getCurrentUserId();
+        User user = lockUserOrThrow(id);
+        if (request.role() == user.getRole()) return UserResponse.from(user);
+        applyRoleChange(user, request.role());
+        return saveAccountWithProfile(user);
+    }
 
-        if (id.equals(currentUserId) && request.role() != user.getRole()) {
+    private User lockUserOrThrow(Long id) {
+        return userRepository.lockUser(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản"));
+    }
+
+    private void applyRoleChange(User user, Role role) {
+        Long id = user.getId();
+        if (id.equals(SecurityUtils.getCurrentUserId())) {
             throw new BadRequestException("Không thể tự thay đổi vai trò của tài khoản đang đăng nhập");
         }
+        switch (user.getRole()) {
+            case TRAINER -> {
+                if (userRepository.linkedToTrainer(id)) {
+                    throw new ConflictException("Xử lý lịch đang mở và gỡ liên kết hồ sơ HLV trước khi đổi vai trò.");
+                }
+            }
+            case EMPLOYEE -> {
+                if (userRepository.hasCurrentEmployment(id)) {
+                    throw new ConflictException("Cần kết thúc hồ sơ nhân viên trước khi đổi vai trò.");
+                }
+            }
+            case MEMBER -> {
+                if (userRepository.hasOpenMemberWork(id, LocalDate.now(MembershipService.DEFAULT_APP_ZONE))) {
+                    throw new ConflictException("Hội viên còn gói, đơn đăng ký, buổi tập hoặc lượt check-in chưa kết thúc.");
+                }
+            }
+            case ADMIN -> { }
+        }
+        user.setRole(role);
+        refreshTokenRepository.revokeAllActiveByUserId(id, LocalDateTime.now(MembershipService.DEFAULT_APP_ZONE));
+    }
 
-        user.setRole(request.role());
-        return UserResponse.from(userRepository.save(user));
+    private UserResponse saveAccountWithProfile(User user) {
+        User saved = userRepository.save(user);
+        if (saved.getRole() == Role.MEMBER) {
+            memberService.ensureMemberProfile(saved);
+        }
+        return UserResponse.from(saved);
     }
 
     private User findUserOrThrow(Long id) {

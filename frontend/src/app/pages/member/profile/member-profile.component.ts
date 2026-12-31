@@ -1,11 +1,12 @@
+import { I18nService } from '../../../core/services/i18n.service';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { GenderType, MemberDto } from '../../../core/models/api.models';
-import { finalize } from 'rxjs';
+import { finalize, Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-member-profile',
@@ -15,6 +16,7 @@ import { finalize } from 'rxjs';
   styleUrl: './member-profile.component.scss'
 })
 export class MemberProfileComponent implements OnInit {
+  readonly i18n = inject(I18nService);
   private readonly gymApi = inject(GymApiService);
   private readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
@@ -55,18 +57,35 @@ export class MemberProfileComponent implements OnInit {
     confirmPassword: ''
   };
 
+  private profileRequest?: Subscription;
+  private originalForm = { ...this.form };
+
+  private editing(): boolean {
+    return (Object.keys(this.form) as (keyof typeof this.form)[])
+      .some(key => this.form[key] !== this.originalForm[key]);
+  }
+
+  constructor() {
+    watchGymChanges(() => {
+      if (this.savingProfile() || this.editing()) return;
+      if (this.profileRequest && !this.profileRequest.closed) return false;
+      return this.loadProfile(true);
+    });
+  }
+
   ngOnInit(): void {
     this.loadProfile();
   }
 
-  loadProfile(): void {
-    this.loading.set(true);
+  loadProfile(quiet = false): void {
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    this.gymApi
+    this.profileRequest = this.gymApi
       .getMyMemberProfile()
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
         next: (m) => {
+          if (quiet && (this.editing() || this.savingProfile())) return;
           this.profile.set(m);
           this.form = {
             fullName: m.fullName || '',
@@ -79,19 +98,21 @@ export class MemberProfileComponent implements OnInit {
             heightCm: m.heightCm,
             weightKg: m.weightKg
           };
+          this.originalForm = { ...this.form };
         },
         error: (err) => {
-          this.error.set(err?.error?.message || 'Không thể tải thông tin hội viên.');
+          this.error.set(err?.error?.message || this.i18n.t('profileForm.unableToLoadMemberDetails'));
         }
       });
   }
 
   saveProfile(): void {
     if (!this.form.fullName.trim()) {
-      this.toast.warning('Thiếu thông tin', 'Họ và tên không được để trống.');
+      this.toast.warning(this.i18n.t('profileForm.missingInformation'), this.i18n.t('profileForm.fullNameIsRequired'));
       return;
     }
 
+    this.profileRequest?.unsubscribe();
     this.savingProfile.set(true);
     this.gymApi
       .updateMyMemberProfile({
@@ -109,11 +130,12 @@ export class MemberProfileComponent implements OnInit {
       .subscribe({
         next: (updated) => {
           this.profile.set(updated);
+          this.originalForm = { ...this.form };
           this.auth.fetchMe().subscribe();
-          this.toast.success('Đã cập nhật hồ sơ', 'Thông tin cá nhân của bạn đã được lưu.');
+          this.toast.success(this.i18n.t('profileForm.profileUpdated'), this.i18n.t('profileForm.yourInformationHasBeenSaved'));
         },
         error: (err) => {
-          this.toast.error('Cập nhật thất bại', err?.error?.message || 'Vui lòng kiểm tra lại dữ liệu.');
+          this.toast.error(this.i18n.t('profileForm.updateFailed'), err?.error?.message || this.i18n.t('profileForm.pleaseCheckYourInformation'));
         }
       });
   }
@@ -121,15 +143,15 @@ export class MemberProfileComponent implements OnInit {
   submitChangePassword(): void {
     this.passwordError.set(null);
     if (!this.pwdForm.currentPassword || !this.pwdForm.newPassword) {
-      this.passwordError.set('Vui lòng nhập mật khẩu hiện tại và mật khẩu mới.');
+      this.passwordError.set(this.i18n.t('profileForm.enterYourCurrentAndNewPasswords'));
       return;
     }
     if (this.pwdForm.newPassword.length < 6) {
-      this.passwordError.set('Mật khẩu mới phải có ít nhất 6 ký tự.');
+      this.passwordError.set(this.i18n.t('profileForm.newPasswordMustBeAtLeastSixChara'));
       return;
     }
     if (this.pwdForm.newPassword !== this.pwdForm.confirmPassword) {
-      this.passwordError.set('Xác nhận mật khẩu mới không khớp.');
+      this.passwordError.set(this.i18n.t('profileForm.passwordConfirmationDoesNotMatch'));
       return;
     }
 
@@ -140,10 +162,10 @@ export class MemberProfileComponent implements OnInit {
       .subscribe({
         next: () => {
           this.pwdForm = { currentPassword: '', newPassword: '', confirmPassword: '' };
-          this.toast.success('Đổi mật khẩu thành công', 'Mật khẩu của bạn đã được cập nhật.');
+          this.toast.success(this.i18n.t('profileForm.passwordChanged'), this.i18n.t('profileForm.yourPasswordHasBeenUpdated'));
         },
         error: (err) => {
-          this.passwordError.set(err?.error?.message || 'Không thể đổi mật khẩu. Kiểm tra lại mật khẩu hiện tại.');
+          this.passwordError.set(err?.error?.message || this.i18n.t('profileForm.cannotChangePasswordCheckYourCur'));
         }
       });
   }

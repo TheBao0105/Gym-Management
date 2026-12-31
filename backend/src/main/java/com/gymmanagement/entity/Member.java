@@ -2,6 +2,8 @@ package com.gymmanagement.entity;
 
 import com.gymmanagement.enums.Gender;
 import com.gymmanagement.enums.MemberStatus;
+import com.gymmanagement.enums.Role;
+import com.gymmanagement.enums.UserStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -68,7 +70,12 @@ public class Member {
     private LocalDateTime checkinTokenRotatedAt;
 
     @Column(nullable = false)
-    private boolean deleted = false;
+    private boolean deleted;
+
+    public boolean canUseGym() {
+        return !deleted && status == MemberStatus.ACTIVE && user != null
+                && user.getStatus() == UserStatus.ACTIVE && user.getRole() == Role.MEMBER;
+    }
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

@@ -1,18 +1,11 @@
-export type UserRole = 'ADMIN' | 'EMPLOYEE' | 'MEMBER';
+export type UserRole = 'ADMIN' | 'EMPLOYEE' | 'MEMBER' | 'TRAINER';
 
 export interface User {
   id: string;
-  username: string;
   email: string;
   fullName: string;
   role: UserRole;
   phone: string;
-  avatar: string;
-  avatarUrl?: string;
-  status: 'ACTIVE' | 'LOCKED' | 'BLOCKED';
-  createdAt: string;
-  memberId?: string;
-  staffId?: string;
 }
 
 export interface PageResponse<T> {
@@ -30,7 +23,9 @@ export type GenderType = 'MALE' | 'FEMALE' | 'OTHER';
 export type EmployeeShift = 'MORNING' | 'AFTERNOON' | 'EVENING' | 'FULL_TIME';
 export type EmployeeStatus = 'ACTIVE' | 'ON_LEAVE' | 'TERMINATED';
 export type MemberStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
-export type PackageCategory = 'BASIC' | 'SILVER' | 'GOLD' | 'DIAMOND' | 'PT_ONLY';
+export type TrainerLevel = 'STANDARD' | 'ADVANCED' | 'PREMIUM';
+export type PackageCategory = 'SELF' | 'BASIC' | 'SILVER' | 'GOLD' | 'DIAMOND' | 'PT_ONLY' | 'STANDARD' | 'PREMIUM';
+export const PACKAGE_CATALOG: readonly PackageCategory[] = ['SELF', 'STANDARD', 'PREMIUM', 'PT_ONLY'];
 export type PackageStatus = 'ACTIVE' | 'INACTIVE';
 export type MembershipStatus = 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
 export type RoomType = 'GYM_FLOOR' | 'YOGA' | 'BOXING' | 'CYCLING' | 'SAUNA' | 'PT_VIP' | 'OTHER';
@@ -40,9 +35,9 @@ export type ScheduleStatus = 'SCHEDULED' | 'CANCELLED' | 'COMPLETED';
 export type ScheduleIntensity = 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME';
 export type BookingStatus = 'BOOKED' | 'CANCELLED' | 'COMPLETED' | 'NO_SHOW';
 export type PaymentMethod = 'MB_BANK' | 'CASH' | 'BANK_TRANSFER' | 'VIETQR';
-export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'EXPIRED' | 'REVIEW_REQUIRED' | 'REFUNDED';
+export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'EXPIRED' | 'REVIEW_REQUIRED' | 'REFUND_PENDING' | 'REFUNDED';
 export type CheckInMethod = 'QR' | 'MANUAL';
-export type CheckInStatus = 'CHECKED_IN' | 'CHECKED_OUT' | 'DENIED';
+export type CheckInStatus = 'CHECKED_IN' | 'CHECKED_OUT' | 'AUTO_CLOSED' | 'DENIED';
 
 export interface LinkedAccountInfo {
   userId: number;
@@ -52,6 +47,7 @@ export interface LinkedAccountInfo {
 }
 
 export interface UserDto {
+  profileLinked?: boolean | null;
   id: number;
   email: string;
   fullName: string;
@@ -85,6 +81,7 @@ export interface EmployeeDto {
 }
 
 export interface MemberDto {
+  eligible?: boolean;
   id: number;
   memberCode: string;
   fullName: string;
@@ -118,16 +115,40 @@ export interface PackageDto {
   durationDays: number;
   durationMonths: number;
   category: PackageCategory | null;
+  groupClasses?: boolean;
+  accessibleRooms?: string[];
+  accessibleTrainers?: { id: number; name: string; level: TrainerLevel }[];
   ptSessionsIncluded: number;
   allowSauna: boolean;
-  allowGuests: boolean;
   popular: boolean;
   status: PackageStatus;
   createdAt: string;
   updatedAt: string;
 }
 
+export type PublicPackage = Pick<PackageDto, 'id' | 'name' | 'description' | 'price' | 'durationDays' |
+  'category' | 'benefits' | 'ptSessionsIncluded' | 'groupClasses' | 'allowSauna'>;
+
+export function canBookWith(pass: MembershipDto | null): boolean {
+  return !!pass?.validForUse && (!!pass.groupClasses || (pass.ptSessionsRemaining ?? 0) > 0);
+}
+
 export interface MembershipDto {
+  upgradeCredit?: number | null;
+  cancellationRequestReason?: string | null;
+  frozenUntil?: string | null;
+  refundStatus?: 'REFUND_PENDING' | 'REFUNDED' | null;
+  cancellationRequestedAt?: string | null;
+  accessCategory?: PackageCategory | null;
+  createdByName?: string | null;
+  createdByRole?: UserRole | null;
+  awaitingConfirmation?: boolean;
+  memberConfirmedAt?: string | null;
+  orderExpiresAt?: string | null;
+  ptOnly?: boolean;
+  groupClasses?: boolean;
+  ptSessionsIncluded?: number;
+  ptSessionsRemaining?: number;
   id: number;
   memberId: number;
   memberCode: string;
@@ -167,6 +188,8 @@ export interface RoomDto {
 }
 
 export interface TrainerDto {
+  ptBookingReady?: boolean;
+  trainerLevel?: TrainerLevel;
   id: number;
   code: string;
   fullName: string;
@@ -177,7 +200,6 @@ export interface TrainerDto {
   certifications: string[];
   bio: string | null;
   experienceYears: number | null;
-  hourlyRate: number | null;
   avatarUrl: string | null;
   status: TrainerStatus;
   createdAt: string;
@@ -185,6 +207,7 @@ export interface TrainerDto {
 }
 
 export interface TrainerScheduleItemDto {
+  personalTraining?: boolean;
   scheduleId: number;
   title: string;
   roomName: string;
@@ -195,7 +218,26 @@ export interface TrainerScheduleItemDto {
   status: ScheduleStatus;
 }
 
+export interface ScheduleInput {
+  title: string;
+  category?: string;
+  intensity?: ScheduleIntensity;
+  description?: string;
+  roomId: number;
+  trainerId?: number | null;
+  startTime: string;
+  endTime: string;
+  capacity: number;
+  personalTraining?: boolean;
+}
+
 export interface ScheduleDto {
+  eligibleCategories?: PackageCategory[];
+  ptPackageIds?: number[] | null;
+  ptBookingReady?: boolean;
+  trainerLevel?: TrainerLevel | null;
+  seriesId?: string | null;
+  personalTraining?: boolean;
   id: number;
   title: string;
   category: string | null;
@@ -219,6 +261,18 @@ export interface ScheduleDto {
 }
 
 export interface BookingDto {
+  workoutConfirmed?: boolean;
+  packageId?: number | null;
+  membershipId?: number | null;
+  packageName?: string | null;
+  hasCheckIn?: boolean;
+  hasCheckOut?: boolean;
+  trainerId?: number | null;
+  ptReport?: BookingStatus | null;
+  missingPtTerms?: boolean;
+  memberCanCancel?: boolean;
+  latePtCancellation?: boolean;
+  personalTraining?: boolean;
   id: number;
   bookingCode: string;
   memberId: number;
@@ -238,7 +292,93 @@ export interface BookingDto {
   updatedAt: string;
 }
 
+export interface PtSettings {
+  userId: number | null;
+  sessionRate: number | null;
+}
+
+export interface PtAttendee {
+  workoutConfirmed?: boolean;
+  bookingId: number;
+  hasCheckIn?: boolean;
+  hasCheckOut?: boolean;
+  memberName: string;
+  memberCode: string;
+  status: BookingStatus;
+  report: BookingStatus | null;
+  reportedAt: string | null;
+  confirmedAt: string | null;
+  overrideReason: string | null;
+  sessionPay: number | null;
+  noShowPercent?: number | null;
+  missingPtTerms?: boolean;
+  legacyCommission: number | null;
+  payoutId: number | null;
+  packageId?: number | null;
+  packageName?: string | null;
+}
+
+export interface PtLesson {
+  id: number;
+  title: string;
+  roomName: string;
+  startTime: string;
+  endTime: string;
+  status: ScheduleStatus;
+  personalTraining: boolean;
+  capacity: number;
+  attendees: PtAttendee[];
+}
+
+export interface PtPackage {
+  id: number;
+  code: string;
+  name: string;
+  sessions: number;
+  durationDays: number;
+  assigned: boolean;
+}
+
+export interface PtOverview extends PtSettings {
+  allPackages: boolean;
+  packages: PtPackage[];
+  completed: number;
+  absent: number;
+  totalPay: number;
+  trainerId: number;
+  name: string;
+  lessons: PtLesson[];
+}
+
+export function qrDeadline(payment: PaymentDto): number {
+  const qr = payment.expiresAt ? Date.parse(payment.expiresAt) : Infinity;
+  const order = payment.orderExpiresAt ? Date.parse(payment.orderExpiresAt) : Infinity;
+  return Math.min(qr, order);
+}
+
+export function effectiveQrStatus(payment: PaymentDto): PaymentStatus {
+  if (payment.status !== 'PENDING') return payment.status;
+  if (payment.needsReview) return 'REVIEW_REQUIRED';
+  return qrDeadline(payment) > Date.now() ? 'PENDING' : 'EXPIRED';
+}
+
+export function canPayByQr(payment: PaymentDto): boolean {
+  return (payment.method === 'MB_BANK' || payment.method === 'VIETQR')
+    && payment.membershipStatus === 'PENDING' && effectiveQrStatus(payment) === 'PENDING';
+}
+
+export interface SepayStatus {
+  enabled: boolean;
+  mode: 'TEST' | 'LIVE';
+  reconciliationEnabled: boolean;
+}
+
 export interface PaymentDto {
+  adjustmentAmount?: number | null;
+  adjustmentNote?: string | null;
+  simulatedRefund?: boolean;
+  needsReview?: boolean;
+  orderExpiresAt?: string | null;
   id: number;
   paymentCode: string;
   membershipId: number;
@@ -262,9 +402,6 @@ export interface PaymentDto {
   providerTransactionId: string | null;
   bankReferenceCode?: string | null;
   receivedAmount: number | null;
-  refundAmount: number | null;
-  refundedAt: string | null;
-  refundReason: string | null;
   failureReason: string | null;
   notes: string | null;
   createdAt: string;
@@ -288,11 +425,35 @@ export interface MemberQrDto {
   rotatedAt: string | null;
 }
 
-export interface CheckInDto {
+export interface WorkoutSession {
   id: number;
+  title: string;
+  startTime: string;
+  endTime: string;
+}
+
+export interface CheckInMember {
   memberId: number;
   memberCode: string;
   memberName: string;
+  avatarUrl?: string | null;
+}
+
+export interface PendingPtSession {
+  bookingId: number;
+  title: string;
+  startTime: string;
+  endTime: string;
+  report: BookingStatus | null;
+}
+
+export interface CheckInDto extends CheckInMember {
+  openPtBooking?: boolean;
+  pendingPtSessions?: PendingPtSession[];
+  workoutConfirmedAt?: string | null;
+  id: number;
+  membershipEndDate?: string | null;
+  daysRemaining?: number | null;
   membershipId: number | null;
   packageName: string | null;
   bookingId: number | null;
@@ -309,6 +470,7 @@ export interface ChatMessageDto {
   id: number;
   sender: 'USER' | 'AI';
   content: string;
+  sources?: string[];
   createdAt: string;
 }
 
@@ -336,6 +498,7 @@ export interface DashboardStatisticsDto {
     expiredMemberships: number;
     totalRevenue: number;
     monthlyRevenue: number;
+  monthlyReceived: number;
     totalCheckIns: number;
     todayCheckIns: number;
     totalSchedules: number;
@@ -356,6 +519,9 @@ export interface DashboardStatisticsDto {
     memberCode: string;
     memberStatus: MemberStatus;
     activeMembership: MembershipDto | null;
+    pendingMembership?: MembershipDto | null;
+    paymentNeedsReview?: boolean;
+    hasExpiredPass?: boolean;
     upcomingBookingsCount: number;
     totalBookingsCount: number;
     totalPaidAmount: number;
@@ -368,11 +534,14 @@ export interface RevenueStatisticsDto {
   totalRevenue: number;
   currentMonthRevenue: number;
   previousMonthRevenue: number;
+  totalReceived: number;
+  currentMonthReceived: number;
   totalSuccessfulTransactions: number;
   monthlyBreakdown: {
     year: number;
     month: number;
     revenue: number;
+    received: number;
     transactionCount: number;
   }[];
 }
@@ -385,6 +554,8 @@ export interface MemberStatisticsDto {
   activeMemberships: number;
   expiredMemberships: number;
   pendingMemberships: number;
+  expiredOrders: number;
+  awaitingConfirmation: number;
   newMembersThisMonth: number;
 }
 

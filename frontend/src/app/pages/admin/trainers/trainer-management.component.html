@@ -74,7 +74,8 @@
           </tr>
         </thead>
         <tbody>
-          <tr *ngFor="let t of trainers()">
+          @for (t of trainers(); track t.id) {
+          <tr>
             <td class="mono">{{ t.code }}</td>
             <td>
               <div class="gp-cell-title">
@@ -90,8 +91,8 @@
               </div>
             </td>
             <td class="tabular-nums">
+              <span class="gp-badge gp-badge-info">{{ ('access.' + (t.trainerLevel || 'STANDARD')) | t }}</span>
               <div>{{ 'common.yearsExp' | t: { years: t.experienceYears ?? 0 } }}</div>
-              <div class="gp-cell-sub" *ngIf="t.hourlyRate">{{ t.hourlyRate | number:'1.0-0' }} {{ 'common.perHour' | t }}</div>
             </td>
             <td>
               <div class="tabular-nums">{{ t.phone || '—' }}</div>
@@ -118,6 +119,7 @@
               </div>
             </td>
           </tr>
+          }
         </tbody>
       </table>
     </div>
@@ -170,10 +172,13 @@
             <label class="gp-label">{{ 'trainer.expYearsLabel' | t }}</label>
             <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.experienceYears" name="experienceYears" min="0" />
           </div>
-
           <div class="gp-field">
-            <label class="gp-label">{{ 'trainer.hourlyRateLabel' | t }}</label>
-            <input type="number" class="gp-input tabular-nums" [(ngModel)]="form.hourlyRate" name="hourlyRate" min="0" />
+            <label class="gp-label">{{ 'access.level' | t }}</label>
+            <select class="gp-select" [(ngModel)]="form.trainerLevel" name="trainerLevel">
+              @for (level of ['STANDARD','ADVANCED','PREMIUM']; track level) {
+                <option [value]="level">{{ ('access.' + level) | t }}</option>
+              }
+            </select>
           </div>
 
           <div class="gp-field">
@@ -222,8 +227,8 @@
         <div class="gp-list" *ngIf="!loadingSchedules() && trainerSchedules().length > 0">
           <div class="gp-list-item" *ngFor="let s of trainerSchedules()">
             <div>
-              <div class="gp-cell-title">{{ s.title }}</div>
-              <div class="gp-cell-sub">{{ s.roomName }} · {{ formatDateTime(s.startTime) }} → {{ formatTime(s.endTime) }}</div>
+              <div class="gp-cell-title">{{ s.title }} <span *ngIf="s.personalTraining" class="gp-badge gp-badge-info">PT 1-1</span></div>
+              <div class="gp-cell-sub">{{ s.roomName }} · {{ i18n.formatDateTime(s.startTime) }} → {{ i18n.formatTime(s.endTime) }}</div>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <span class="gp-badge gp-badge-info tabular-nums">{{ s.bookedCount }}/{{ s.capacity }}</span>

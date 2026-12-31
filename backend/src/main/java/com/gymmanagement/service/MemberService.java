@@ -19,7 +19,6 @@ import com.gymmanagement.repository.MemberRepository;
 import com.gymmanagement.repository.RefreshTokenRepository;
 import com.gymmanagement.repository.UserRepository;
 import com.gymmanagement.security.SecurityUtils;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -30,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Base64;
@@ -38,10 +38,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import static com.gymmanagement.service.TextNormalizer.trimOrNull;
+
 @Service
 public class MemberService {
 
-    private static final String QR_PREFIX = "GYM_QR:";
+    static final String QR_PREFIX = "GYM_QR:";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final Map<String, String> SORT_FIELD_MAP = Map.of(
             "id", "id",
@@ -56,29 +58,22 @@ public class MemberService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final QrCodeService qrCodeService;
+    private final Clock clock;
 
-    @Autowired
     public MemberService(
             MemberRepository memberRepository,
             UserRepository userRepository,
             RefreshTokenRepository refreshTokenRepository,
             PasswordEncoder passwordEncoder,
-            QrCodeService qrCodeService
+            QrCodeService qrCodeService,
+            Clock clock
     ) {
         this.memberRepository = memberRepository;
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.qrCodeService = qrCodeService != null ? qrCodeService : new QrCodeService();
-    }
-
-    public MemberService(
-            MemberRepository memberRepository,
-            UserRepository userRepository,
-            RefreshTokenRepository refreshTokenRepository,
-            PasswordEncoder passwordEncoder
-    ) {
-        this(memberRepository, userRepository, refreshTokenRepository, passwordEncoder, new QrCodeService());
+        this.clock = clock != null ? clock : Clock.system(MembershipService.DEFAULT_APP_ZONE);
     }
 
     @Transactional(readOnly = true)
@@ -95,7 +90,7 @@ public class MemberService {
         Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100),
                 Sort.by(direction, sortField));
 
-        String normalizedKeyword = StringUtils.hasText(keyword) ? keyword.trim() : null;
+        String normalizedKeyword = TextNormalizer.searchTerm(keyword);
         Page<Member> memberPage = memberRepository.searchMembers(normalizedKeyword, status, gender, pageable);
         List<Long> memberIds = memberPage.getContent().stream()
                 .map(Member::getId)
@@ -104,7 +99,7 @@ public class MemberService {
 
         Map<Long, long[]> countsByMemberId = new HashMap<>();
         if (!memberIds.isEmpty()) {
-            List<Object[]> rows = memberRepository.summarizeMembershipsByMemberIds(memberIds, LocalDate.now());
+            List<Object[]> rows = memberRepository.summarizeMembershipsByMemberIds(memberIds, LocalDate.now(clock));
             if (rows != null) {
                 for (Object[] row : rows) {
                     Long mId = ((Number) row[0]).longValue();
@@ -126,26 +121,22 @@ public class MemberService {
 
     @Transactional(readOnly = true)
     public MemberResponse getMemberById(Long id) {
-        Member member = findMemberOrThrow(id);
-        return toDetailedResponse(member);
+        return toDetailedResponse(findMemberOrThrow(id));
     }
 
     @Transactional(readOnly = true)
     public MemberResponse getMyProfile() {
-        Long userId = SecurityUtils.getCurrentUserId();
-        Member member = memberRepository.findByUserIdWithUser(userId)
-                .orElseThrow(
-                        () -> new ResourceNotFoundException("Không tìm thấy hồ sơ hội viên cho tài khoản hiện tại"));
-        return toDetailedResponse(member);
+        return toDetailedResponse(currentMember());
     }
 
     @Transactional
     public MemberResponse updateMyProfile(UpdateMemberRequest request) {
-        Long userId = SecurityUtils.getCurrentUserId();
-        Member member = memberRepository.findByUserIdWithUser(userId)
-                .orElseThrow(
-                        () -> new ResourceNotFoundException("Không tìm thấy hồ sơ hội viên cho tài khoản hiện tại"));
-        return applyProfileUpdate(member, request);
+        return applyProfileUpdate(currentMember(), request);
+    }
+
+    private Member currentMember() {
+        return memberRepository.findByUserIdWithUser(SecurityUtils.getCurrentUserId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hồ sơ hội viên cho tài khoản hiện tại"));
     }
 
     @Transactional
@@ -153,9 +144,7 @@ public class MemberService {
         String memberCode = resolveMemberCode(request.memberCode());
         User user = resolveOrCreateMemberUser(request);
 
-        Member member = new Member();
-        member.setUser(user);
-        member.setMemberCode(memberCode);
+        Member member = newMember(user, memberCode);
         member.setGender(request.gender());
         member.setDateOfBirth(request.dateOfBirth());
         member.setAddress(trimOrNull(request.address()));
@@ -163,14 +152,26 @@ public class MemberService {
         member.setEmergencyContactPhone(trimOrNull(request.emergencyContactPhone()));
         member.setHeightCm(request.heightCm());
         member.setWeightKg(request.weightKg());
-        member.setJoinDate(request.joinDate() != null ? request.joinDate() : LocalDate.now());
-        member.setStatus(MemberStatus.ACTIVE);
+        member.setJoinDate(request.joinDate() != null ? request.joinDate() : LocalDate.now(clock));
         member.setNotes(trimOrNull(request.notes()));
-        member.setCheckinToken(generateUniqueCheckinToken());
-        member.setCheckinTokenRotatedAt(LocalDateTime.now());
 
         Member saved = memberRepository.save(member);
         return MemberResponse.from(saved, 0L, 0L);
+    }
+
+    void ensureMemberProfile(User user) {
+        if (!memberRepository.existsByUserId(user.getId())) {
+            memberRepository.save(newMember(user, resolveMemberCode(null)));
+        }
+    }
+
+    private Member newMember(User user, String memberCode) {
+        Member member = new Member();
+        member.setUser(user);
+        member.setMemberCode(memberCode);
+        member.setCheckinToken(generateCheckinToken(memberRepository, null));
+        member.setCheckinTokenRotatedAt(LocalDateTime.now(clock));
+        return member;
     }
 
     @Transactional
@@ -182,18 +183,22 @@ public class MemberService {
     @Transactional
     public MemberResponse updateMemberStatus(Long id, UpdateMemberStatusRequest request) {
         Member member = findMemberOrThrow(id);
-        User user = member.getUser();
+        User user = requireMemberAccount(member);
 
-        long activeMemberships = memberRepository.countActiveMemberships(id);
-        if (request.status() == MemberStatus.INACTIVE && activeMemberships > 0) {
-            throw new ConflictException("Hội viên đang có gói tập ACTIVE, không thể chuyển sang INACTIVE");
+        LocalDate today = LocalDate.now(clock);
+        if (request.status() == MemberStatus.INACTIVE && (memberRepository.countActiveMemberships(id, today) > 0
+                || memberRepository.hasScheduledMembership(id, today))) {
+            throw new ConflictException("Hội viên đang có gói còn hạn hoặc sắp bắt đầu, không thể chuyển sang INACTIVE");
         }
 
         member.setStatus(request.status());
         Member saved = memberRepository.save(member);
 
-        boolean shouldLock = request.status() == MemberStatus.SUSPENDED
-                && (request.lockUserAccount() == null || request.lockUserAccount());
+        boolean shouldLock = switch (request.status()) {
+            case SUSPENDED -> !Boolean.FALSE.equals(request.lockUserAccount());
+            case INACTIVE -> Boolean.TRUE.equals(request.lockUserAccount());
+            case ACTIVE -> false;
+        };
 
         if (shouldLock) {
             Long currentUserId = SecurityUtils.getCurrentUserId();
@@ -202,7 +207,7 @@ public class MemberService {
             }
             user.setStatus(UserStatus.LOCKED);
             userRepository.save(user);
-            refreshTokenRepository.revokeAllActiveByUserId(user.getId(), LocalDateTime.now());
+            refreshTokenRepository.revokeAllActiveByUserId(user.getId(), LocalDateTime.now(clock));
         } else if (request.status() == MemberStatus.ACTIVE && Boolean.FALSE.equals(request.lockUserAccount())) {
             user.setStatus(UserStatus.ACTIVE);
             userRepository.save(user);
@@ -212,7 +217,7 @@ public class MemberService {
     }
 
     private MemberResponse applyProfileUpdate(Member member, UpdateMemberRequest request) {
-        User user = member.getUser();
+        User user = requireMemberAccount(member);
         String normalizedPhone = trimOrNull(request.phone());
         if (normalizedPhone != null && userRepository.existsByPhoneAndIdNot(normalizedPhone, user.getId())) {
             throw new ConflictException("Số điện thoại này đã được sử dụng bởi tài khoản khác");
@@ -234,9 +239,17 @@ public class MemberService {
         return toDetailedResponse(memberRepository.save(member));
     }
 
+    private User requireMemberAccount(Member member) {
+        User user = member.getUser();
+        if (user.getRole() != Role.MEMBER) {
+            throw new ConflictException("Tài khoản đã đổi vai trò. Không thể cập nhật qua hồ sơ hội viên cũ.");
+        }
+        return user;
+    }
+
     private User resolveOrCreateMemberUser(CreateMemberRequest request) {
         if (request.userId() != null) {
-            User existing = userRepository.findById(request.userId())
+            User existing = userRepository.lockUser(request.userId())
                     .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản với id: " + request.userId()));
             if (existing.getRole() != Role.MEMBER) {
                 throw new BadRequestException("Chỉ được liên kết tài khoản có vai trò MEMBER");
@@ -261,13 +274,8 @@ public class MemberService {
             throw new ConflictException("Số điện thoại này đã tồn tại trong hệ thống");
         }
 
-        User newUser = new User();
-        newUser.setFullName(request.fullName().trim());
-        newUser.setEmail(normalizedEmail);
-        newUser.setPhone(normalizedPhone);
-        newUser.setPasswordHash(passwordEncoder.encode(request.password()));
-        newUser.setRole(Role.MEMBER);
-        newUser.setStatus(UserStatus.ACTIVE);
+        User newUser = new User(request.fullName().trim(), normalizedEmail, normalizedPhone,
+                passwordEncoder.encode(request.password()), Role.MEMBER);
         return userRepository.save(newUser);
     }
 
@@ -290,29 +298,24 @@ public class MemberService {
 
     @Transactional
     public MemberQrResponse getOrInitMemberQr(Long id) {
-        Member member = findMemberOrThrow(id);
-        if (!StringUtils.hasText(member.getCheckinToken())) {
-            Member locked = memberRepository.findByIdForUpdate(id).orElse(member);
-            if (!StringUtils.hasText(locked.getCheckinToken())) {
-                locked.setCheckinToken(generateUniqueCheckinToken(null));
-                locked.setCheckinTokenRotatedAt(LocalDateTime.now());
-                member = memberRepository.save(locked);
-            } else {
-                member = locked;
-            }
-        }
-        return toMemberQrResponse(member);
+        return memberQr(id, false);
     }
 
     @Transactional
     public MemberQrResponse generateMemberQr(Long id) {
-        Member existing = findMemberOrThrow(id);
-        Member locked = memberRepository.findByIdForUpdate(id).orElse(existing);
-        String previousToken = locked.getCheckinToken();
-        locked.setCheckinToken(generateUniqueCheckinToken(previousToken));
-        locked.setCheckinTokenRotatedAt(LocalDateTime.now());
-        Member saved = memberRepository.save(locked);
-        return toMemberQrResponse(saved);
+        return memberQr(id, true);
+    }
+
+    private MemberQrResponse memberQr(Long id, boolean rotate) {
+        Member member = memberRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hội viên với id: " + id));
+        requireMemberAccount(member);
+        if (rotate || !StringUtils.hasText(member.getCheckinToken())) {
+            member.setCheckinToken(generateCheckinToken(memberRepository, member.getCheckinToken()));
+            member.setCheckinTokenRotatedAt(LocalDateTime.now(clock));
+            memberRepository.save(member);
+        }
+        return toMemberQrResponse(member);
     }
 
     private MemberQrResponse toMemberQrResponse(Member member) {
@@ -330,18 +333,13 @@ public class MemberService {
         );
     }
 
-    private String generateUniqueCheckinToken() {
-        return generateUniqueCheckinToken(null);
-    }
-
-    private String generateUniqueCheckinToken(String excludeToken) {
+    static String generateCheckinToken(MemberRepository members, String previousToken) {
         String token;
         do {
             byte[] bytes = new byte[32];
             SECURE_RANDOM.nextBytes(bytes);
             token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        } while ((excludeToken != null && excludeToken.equals(token))
-                || memberRepository.existsByCheckinToken(token));
+        } while (token.equals(previousToken) || members.existsByCheckinToken(token));
         return token;
     }
 
@@ -351,12 +349,8 @@ public class MemberService {
     }
 
     private MemberResponse toDetailedResponse(Member member) {
-        long activeCount = memberRepository.countActiveMemberships(member.getId());
+        long activeCount = memberRepository.countActiveMemberships(member.getId(), LocalDate.now(clock));
         long totalCount = memberRepository.countTotalMemberships(member.getId());
         return MemberResponse.from(member, activeCount, totalCount);
-    }
-
-    private static String trimOrNull(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
     }
 }

@@ -22,10 +22,6 @@ public final class SecurityUtils {
         return getCurrentUser().getId();
     }
 
-    public static String getCurrentUserEmail() {
-        return getCurrentUser().getEmail();
-    }
-
     public static Role getCurrentUserRole() {
         return getCurrentUser().getRole();
     }

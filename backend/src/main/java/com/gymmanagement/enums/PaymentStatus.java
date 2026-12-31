@@ -6,5 +6,6 @@ public enum PaymentStatus {
     FAILED,
     EXPIRED,
     REVIEW_REQUIRED,
+    REFUND_PENDING,
     REFUNDED
 }

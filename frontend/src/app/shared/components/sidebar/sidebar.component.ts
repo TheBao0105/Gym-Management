@@ -1,27 +1,30 @@
-import { Component, inject, input, output } from '@angular/core';
+import { Component, computed, inject, input, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterLink, RouterLinkActive } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { GpIconComponent, GpIconName } from '../icon/gp-icon.component';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 
-interface NavItem {
+interface NavLink {
   labelKey: string;
   route: string;
-  icon: GpIconName;
-  adminOnly?: boolean;
 }
 
-interface NavGroup {
-  titleKey?: string;
-  items: NavItem[];
+interface NavItem extends NavLink {
+  icon: GpIconName;
+  mobileLabelKey?: string;
+  tabs?: NavLink[];
+}
+
+function section(labelKey: string, icon: GpIconName, tabs: NavLink[]): NavItem {
+  return { labelKey, icon, route: tabs[0].route, tabs };
 }
 
 @Component({
   selector: 'app-sidebar',
   standalone: true,
-  imports: [CommonModule, RouterLink, RouterLinkActive, GpIconComponent, TranslatePipe],
+  imports: [CommonModule, RouterLink, GpIconComponent, TranslatePipe],
   templateUrl: './sidebar.component.html',
   styleUrl: './sidebar.component.scss'
 })
@@ -32,47 +35,59 @@ export class SidebarComponent {
   mobileOpen = input<boolean>(false);
   closeMobile = output<void>();
 
-  readonly staffNavGroups: NavGroup[] = [
-    {
-      titleKey: 'navigation.groupMain',
-      items: [
-        { labelKey: 'navigation.overview', route: '/admin/dashboard', icon: 'overview' },
-        { labelKey: 'navigation.members', route: '/admin/members', icon: 'users' },
-        { labelKey: 'navigation.employees', route: '/admin/staff', icon: 'employees', adminOnly: true },
-        { labelKey: 'navigation.trainers', route: '/admin/trainers', icon: 'dumbbell' },
-        { labelKey: 'navigation.packages', route: '/admin/packages', icon: 'package' },
-        { labelKey: 'navigation.memberships', route: '/admin/memberships', icon: 'membership' },
-        { labelKey: 'navigation.payments', route: '/admin/payments', icon: 'payments' },
-        { labelKey: 'navigation.analytics', route: '/admin/reports', icon: 'analytics', adminOnly: true },
-        { labelKey: 'navigation.settings', route: '/admin/accounts', icon: 'settings', adminOnly: true }
-      ]
-    },
-    {
-      titleKey: 'navigation.groupOperations',
-      items: [
-        { labelKey: 'navigation.schedules', route: '/admin/schedule', icon: 'calendar' },
-        { labelKey: 'navigation.bookings', route: '/admin/bookings', icon: 'bookings' },
-        { labelKey: 'navigation.qrCheckin', route: '/admin/qr-checkin', icon: 'qr' },
-        { labelKey: 'navigation.rooms', route: '/admin/rooms', icon: 'rooms' },
-        { labelKey: 'navigation.aiCoach', route: '/ai-coach', icon: 'sparkles' }
-      ]
+  private readonly router = inject(Router);
+  readonly items = computed<NavItem[]>(() => {
+    const role = this.auth.userRole();
+    if (role === 'TRAINER') {
+      return [{ labelKey: 'navigation.teaching', route: '/trainer/dashboard', icon: 'calendar' }];
     }
-  ];
+    if (role === 'MEMBER') {
+      return [
+        { labelKey: 'navigation.portalHome', route: '/portal/dashboard', icon: 'home' },
+        { labelKey: 'navigation.portalBooking', route: '/portal/booking', icon: 'calendar', mobileLabelKey: 'navigation.mobileBooking' },
+        { labelKey: 'navigation.portalMyQr', route: '/portal/my-qr', icon: 'qr', mobileLabelKey: 'navigation.mobileQr' },
+        section('navigation.mySchedule', 'history', [
+          { labelKey: 'navigation.bookedSessions', route: '/portal/history' },
+          { labelKey: 'navigation.checkinHistory', route: '/portal/workout-history' }
+        ]),
+        { labelKey: 'navigation.mobilePackage', route: '/portal/payment', icon: 'payments' }
+      ];
+    }
+    if (role !== 'ADMIN' && role !== 'EMPLOYEE') return [];
 
-  readonly memberNavItems: NavItem[] = [
-    { labelKey: 'navigation.portalHome', route: '/portal/dashboard', icon: 'home' },
-    { labelKey: 'navigation.portalPayment', route: '/portal/payment', icon: 'payments' },
-    { labelKey: 'navigation.portalBooking', route: '/portal/booking', icon: 'calendar' },
-    { labelKey: 'navigation.portalHistory', route: '/portal/history', icon: 'history' },
-    { labelKey: 'workoutHistory.title', route: '/portal/workout-history', icon: 'history' },
-    { labelKey: 'navigation.portalMyQr', route: '/portal/my-qr', icon: 'qr' },
-    { labelKey: 'navigation.aiCoach', route: '/ai-coach', icon: 'sparkles' },
-    { labelKey: 'navigation.portalProfile', route: '/portal/profile', icon: 'user' }
-  ];
+    const trainers: NavItem = { labelKey: 'navigation.trainers', route: '/admin/trainers', icon: 'dumbbell' };
+    const rooms: NavItem = { labelKey: 'navigation.rooms', route: '/admin/rooms', icon: 'rooms' };
+    return [
+      { labelKey: 'navigation.overview', route: '/admin/dashboard', icon: 'overview' },
+      section('navigation.members', 'users', [
+        { labelKey: 'navigation.memberList', route: '/admin/members' },
+        { labelKey: 'navigation.memberships', route: '/admin/memberships' }
+      ]),
+      { labelKey: 'navigation.packages', route: '/admin/packages', icon: 'package' },
+      section('navigation.calendar', 'calendar', [
+        { labelKey: 'navigation.schedules', route: '/admin/schedule' },
+        { labelKey: 'navigation.bookings', route: '/admin/bookings' }
+      ]),
+      { labelKey: 'navigation.qrCheckin', route: '/admin/qr-checkin', icon: 'qr' },
+      { labelKey: 'navigation.payments', route: '/admin/payments', icon: 'payments' },
+      role === 'ADMIN' ? section('navigation.people', 'employees', [
+        { labelKey: 'navigation.employees', route: '/admin/staff' },
+        trainers,
+        { labelKey: 'navigation.payroll', route: '/admin/pt' }
+      ]) : trainers,
+      role === 'ADMIN' ? section('navigation.administration', 'settings', [
+        { labelKey: 'navigation.analytics', route: '/admin/reports' },
+        rooms,
+        { labelKey: 'navigation.settings', route: '/admin/accounts' }
+      ]) : rooms
+    ];
+  });
 
-  hasVisibleItems(group: NavGroup): boolean {
-    return group.items.some((i) => !i.adminOnly || this.auth.isAdmin());
-  }
+  readonly activeItem = computed(() => {
+    const url = this.router.lastSuccessfulNavigation()?.finalUrl?.toString() ?? this.router.url;
+    const path = url.split(/[?#]/, 1)[0];
+    return this.items().find(item => item.route === path || item.tabs?.some(tab => tab.route === path));
+  });
 
   userInitials(): string {
     const name = this.auth.currentUser()?.fullName || 'GP';
@@ -85,6 +100,7 @@ export class SidebarComponent {
     const role = this.auth.userRole();
     if (role === 'ADMIN') return this.i18n.t('common.roles.ADMIN');
     if (role === 'EMPLOYEE') return this.i18n.t('common.roles.staffOps');
+    if (role === 'TRAINER') return this.i18n.t('common.roles.TRAINER');
     return this.i18n.t('common.roles.gymMember');
   }
 }

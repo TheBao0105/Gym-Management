@@ -1,27 +1,40 @@
-import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
+import { I18nService } from '../../../core/services/i18n.service';
+import { Component, DestroyRef, OnDestroy, OnInit, PLATFORM_ID, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
-import { GymApiService } from '../../../core/services/gym-api.service';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
 import { ToastService } from '../../../core/services/toast.service';
+import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import {
+  canBookWith,
+  canPayByQr,
+  effectiveQrStatus,
   MembershipDto,
+  PACKAGE_CATALOG,
   PackageDto,
   PaymentDto,
-  PaymentMethod,
-  PaymentStatus
+  PaymentStatus,
+  qrDeadline
 } from '../../../core/models/api.models';
-import { Subscription, forkJoin, finalize } from 'rxjs';
+import { Subscription, forkJoin, finalize, timer } from 'rxjs';
 
 @Component({
   selector: 'app-member-payment',
+  host: { '(window:focus)': 'refreshOnReturn()' },
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, RouterLink, ConfirmDialogComponent],
   templateUrl: './member-payment.component.html',
   styleUrl: './member-payment.component.scss'
 })
 export class MemberPaymentComponent implements OnInit, OnDestroy {
+  readonly i18n = inject(I18nService);
   private readonly gymApi = inject(GymApiService);
+  readonly sepay = toSignal(this.gymApi.getSepayStatus());
+  private readonly historySize = 20;
   private readonly toast = inject(ToastService);
   private readonly platformId = inject(PLATFORM_ID);
+  private readonly destroyRef = inject(DestroyRef);
 
   loading = signal(true);
   error = signal<string | null>(null);
@@ -29,82 +42,218 @@ export class MemberPaymentComponent implements OnInit, OnDestroy {
   creatingQr = signal(false);
 
   packages = signal<PackageDto[]>([]);
+  readonly awaitingReview = computed(() => {
+    const pending = this.pendingMembership();
+    return !!pending && this.payments().some(p => p.membershipId === pending.id &&
+      (p.needsReview || p.status === 'REVIEW_REQUIRED' || p.status === 'REFUND_PENDING'));
+  });
+  private readonly query = inject(ActivatedRoute, { optional: true })?.snapshot.queryParamMap;
+  ptOnly = signal(this.query?.get('type') === 'pt');
+  selectedPlanId = signal(Number(this.query?.get('packageId')) || null);
+  readonly compatibleTiers = signal(this.query?.get('tiers')?.split(',') ?? null);
+  private readonly compatiblePackageIds = this.query?.get('packageIds')?.split(',').map(Number);
+  private readonly sessionType = this.query?.get('kind');
+  ptPasses = signal<MembershipDto[]>([]);
+  visiblePackages = computed(() => this.packages().filter(p => {
+    if (this.selectedPlanId()) return p.id === this.selectedPlanId();
+    if (this.ptOnly() && !p.ptSessionsIncluded) return false;
+    const tiers = this.compatibleTiers();
+    if (!tiers) return true;
+    if (this.sessionType === 'pt' && this.compatiblePackageIds && !this.compatiblePackageIds.includes(p.id)) return false;
+    return tiers.includes(p.category ?? 'BASIC') &&
+      (this.sessionType === 'pt' ? p.ptSessionsIncluded > 0 : !!p.groupClasses);
+  }));
+  readonly canBookWith = canBookWith;
+  private readonly confirmedPaymentId = signal<number | null>(null);
+  readonly purchasedPass = computed(() => {
+    const payment = this.payments().find(p => p.id === this.confirmedPaymentId());
+    if (!payment || payment.needsReview || payment.status !== 'SUCCESS') return null;
+    return this.memberships().find(m => m.id === payment.membershipId && m.status === 'ACTIVE' && m.validForUse) ?? null;
+  });
   memberships = signal<MembershipDto[]>([]);
   payments = signal<PaymentDto[]>([]);
 
   activeMembership = signal<MembershipDto | null>(null);
+  upcomingMembership = signal<MembershipDto | null>(null);
+  readonly displayedGymPass = computed(() => this.activeMembership() ?? this.upcomingMembership());
   pendingMembership = signal<MembershipDto | null>(null);
+  readonly hasUnexpiredPass = computed(() => {
+    const today = this.i18n.todayIsoDate();
+    return this.memberships().some(m => m.status === 'ACTIVE' &&
+      (m.validForUse || (m.endDate && m.endDate >= today) || (m.startDate && m.startDate > today)));
+  });
+  readonly canCollapseCatalog = computed(() => this.hasUnexpiredPass() || !!this.pendingMembership());
+  readonly catalogOpen = signal(!!this.selectedPlanId() || !!this.compatibleTiers() || this.ptOnly());
+  readonly paymentBlocked = computed(() => this.hasUnexpiredPass() || !!this.pendingMembership()?.upgradeCredit);
+  readonly review = signal<PackageDto | null>(null);
+  readonly cancelTarget = signal<MembershipDto | null>(null);
+  readonly purchaseMessage = computed(() => {
+    const plan = this.review();
+    if (!plan) return '';
+    return this.i18n.t('memberPay.purchaseDetails', {
+      name: plan.name, days: plan.durationDays, sessions: plan.ptSessionsIncluded || 0,
+      amount: this.i18n.formatCurrencyVnd(plan.price)
+    });
+  });
+
+  readonly cancelling = signal<MembershipDto | null>(null);
   activeQrPayment = signal<PaymentDto | null>(null);
   remainingSeconds = signal<number>(0);
 
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private countdownTimer: ReturnType<typeof setInterval> | null = null;
-  private pollSub: Subscription | null = null;
+  readonly trackedQr = signal<PaymentDto | null>(null);
+  private pollTimer?: Subscription;
+  private pollSub?: Subscription;
+  private manualCheckQueued = false;
+  private loadSub?: Subscription;
+
+  constructor() {
+    watchGymChanges(() => {
+      if (this.loading() || this.activeQrPayment() || this.trackedQr() || this.submitting() || this.creatingQr() ||
+          this.review() || this.cancelTarget() || this.cancelling()) return false;
+      return this.loadAll(true);
+    }, false);
+  }
 
   ngOnInit(): void {
     this.loadAll();
   }
 
   ngOnDestroy(): void {
+    this.loadSub?.unsubscribe();
     this.stopPolling();
   }
 
-  loadAll(): void {
-    this.loading.set(true);
+  refreshOnReturn(): void {
+    if (this.trackedQr()) this.checkQrNow();
+    else if (!this.loading() && !this.creatingQr() && !this.activeQrPayment()) this.loadAll(true);
+  }
+
+  loadAll(quiet = false): void {
+    this.loadSub?.unsubscribe();
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
-    forkJoin({
-      pkgs: this.gymApi.getPackages({ status: 'ACTIVE', page: 0, size: 50 }),
-      ms: this.gymApi.getMyMemberships({ page: 0, size: 20 }),
-      pay: this.gymApi.getPaymentHistory({ page: 0, size: 20 })
+    this.loadSub = forkJoin({
+      pkgs: collectPages(page => this.gymApi.getPackages({ status: 'ACTIVE', page, size: 100 })),
+      ms: collectPages(page => this.gymApi.getMyMemberships({ page, size: 100 })),
+      pay: this.gymApi.getPaymentHistory({ page: 0, size: this.historySize })
     })
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
-        next: ({ pkgs, ms, pay }) => {
-          this.packages.set(pkgs.content || []);
-          const list = ms.content || [];
-          const today = this.todayIsoDate();
+        next: ({ pkgs, ms: list, pay }) => {
+          this.packages.set(pkgs.sort((a, b) =>
+            PACKAGE_CATALOG.indexOf(a.category ?? 'SELF') - PACKAGE_CATALOG.indexOf(b.category ?? 'SELF')
+            || a.durationDays - b.durationDays || a.price - b.price
+          ));
+          const today = this.i18n.todayIsoDate();
           this.memberships.set(list);
-          this.activeMembership.set(
-            list.find((m) => m.status === 'ACTIVE' && m.validForUse) ||
-            list.find((m) => m.status === 'ACTIVE' && (!m.endDate || m.endDate >= today)) ||
-            null
-          );
+          this.ptPasses.set(list.filter(m => m.status === 'ACTIVE' && m.validForUse && m.ptSessionsIncluded));
+          const gymPasses = list.filter(m => !m.ptOnly && m.status === 'ACTIVE');
+          this.activeMembership.set(gymPasses.find(m => m.validForUse) ?? null);
+          this.upcomingMembership.set(gymPasses
+            .filter(m => !m.validForUse && m.startDate && m.startDate > today)
+            .sort((a, b) => a.startDate!.localeCompare(b.startDate!))[0] ?? null);
           this.pendingMembership.set(list.find((m) => m.status === 'PENDING') || null);
+          if (this.paymentBlocked()) this.activeQrPayment.set(null);
           this.payments.set(pay.content || []);
+          const pending = this.payments().find(p => this.canOpenQr(p));
+          if (pending) this.startPolling(pending);
+          else this.stopPolling();
         },
-        error: (err) => this.error.set(err?.error?.message || 'Không thể tải dữ liệu gói tập.')
+        error: (err) => this.error.set(err?.error?.message || this.i18n.t('memberPay.unableToLoadPackages'))
       });
   }
 
-  registerPackage(pkg: PackageDto): void {
+  packageKey(_index: number, plan: PackageDto): number { return plan.id; }
+
+  readonly plansById = computed(() => new Map(this.packages().map(plan => [plan.id, plan])));
+
+  coachParams(plan: PackageDto, coach: { id: number; name: string }, membershipId?: number) {
+    const filters = membershipId ? { membershipId, type: 'pt', available: true } : this.scheduleParams(plan, 'pt');
+    return { ...filters, trainerId: coach.id, trainerName: coach.name };
+  }
+
+  scheduleParams(plan: PackageDto, type: 'pt' | 'group') {
+    const owned = this.memberships().filter(m => m.packageId === plan.id && m.status === 'ACTIVE'
+      && (m.validForUse || (m.startDate && m.startDate > this.i18n.todayIsoDate())));
+    // A spent pass stays in booking mode so the catalog cannot show it as bookable again.
+    const pass = owned.find(m => m.validForUse && (type === 'pt' ? (m.ptSessionsRemaining ?? 0) > 0 : m.groupClasses))
+      ?? owned[0];
+    return pass
+      ? { membershipId: pass.id, type, available: true }
+      : { type, available: true, tier: plan.category, packageId: plan.id };
+  }
+
+  confirmPurchase(): void {
+    const plan = this.review();
+    if (!this.sepay()?.enabled || !plan || this.submitting()) return;
+    this.review.set(null);
+    if (this.hasUnexpiredPass() || this.pendingMembership()) return;
+    this.submitOrder(this.gymApi.createMembership({ packageId: plan.id, expectedPrice: plan.price }));
+  }
+
+  acceptOrder(ms: MembershipDto): void {
+    if (!this.sepay()?.enabled || this.paymentBlocked() || !ms.awaitingConfirmation || this.submitting() || this.awaitingReview()) return;
+    this.submitOrder(this.gymApi.confirmMembership(ms.id));
+  }
+
+  private submitOrder(request: ReturnType<GymApiService['createMembership']>): void {
     this.submitting.set(true);
-    this.gymApi
-      .createMembership({ packageId: pkg.id })
-      .pipe(finalize(() => this.submitting.set(false)))
+    request.pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.submitting.set(false)))
       .subscribe({
-        next: (ms) => {
-          this.payMembershipQr(ms);
-          this.loadAll();
+        next: order => {
+          this.pendingMembership.set(order);
+          if (!order.awaitingConfirmation) this.payMembershipQr(order);
         },
-        error: (err) => this.toast.error('Không thể đăng ký gói', err?.error?.message || 'Kiểm tra lại đơn hiện có.')
+        error: err => this.orderError(err)
       });
   }
 
-  renewActive(ms: MembershipDto): void {
+  requestCancellation(reason: string): void {
+    const pass = this.cancelTarget();
+    if (!pass || !reason.trim() || this.submitting()) return;
     this.submitting.set(true);
-    this.gymApi
-      .renewMembership(ms.id, { packageId: ms.packageId })
-      .pipe(finalize(() => this.submitting.set(false)))
+    this.gymApi.requestCancellation(pass.id, reason.trim())
+      .pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.submitting.set(false)))
       .subscribe({
-        next: (newMs) => {
-          this.payMembershipQr(newMs);
+        next: () => {
+          this.cancelTarget.set(null);
+          this.toast.success(this.i18n.t('memberPay.cancelWaiting'));
           this.loadAll();
         },
-        error: (err) => this.toast.error('Gia hạn thất bại', err?.error?.message || 'Không thể tạo đơn gia hạn.')
+        error: err => {
+          this.cancelTarget.set(null);
+          this.orderError(err);
+        }
       });
+  }
+
+  cancelOrder(): void {
+    const order = this.cancelling();
+    if (!order || this.submitting() || this.awaitingReview()) return;
+    this.submitting.set(true);
+    this.gymApi.cancelMembership(order.id, this.i18n.t(order.awaitingConfirmation ? 'memberPay.reject' : 'memberPay.cancelOrder'))
+      .pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.stopPolling();
+          this.activeQrPayment.set(null);
+          this.pendingMembership.set(null);
+          this.cancelling.set(null);
+          this.toast.success(this.i18n.t('memberPay.orderCancelled'));
+          this.loadAll();
+        },
+        error: err => this.orderError(err)
+      });
+  }
+
+  private orderError(err: { error?: { message?: string } }): void {
+    this.cancelling.set(null);
+    this.toast.error(err.error?.message || this.i18n.t('memberPay.orderFailed'));
+    this.loadAll();
   }
 
   payMembershipQr(ms: MembershipDto): void {
+    if (!this.sepay()?.enabled || this.paymentBlocked() || ms.awaitingConfirmation || this.creatingQr() || this.awaitingReview()) return;
     const existingValidQr = this.payments().find(
       (p) => p.membershipId === ms.id && this.canOpenQr(p)
     );
@@ -116,130 +265,93 @@ export class MemberPaymentComponent implements OnInit, OnDestroy {
     this.creatingQr.set(true);
     this.gymApi
       .createQrPayment({ membershipId: ms.id })
-      .pipe(finalize(() => this.creatingQr.set(false)))
+      .pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.creatingQr.set(false)))
       .subscribe({
         next: (pay) => {
+          this.loadSub?.unsubscribe();
+          this.payments.update(history => [pay, ...history.filter(p => p.id !== pay.id)].slice(0, this.historySize));
           this.openQrModal(pay);
-          this.loadAll();
         },
-        error: (err) => this.toast.error('Không thể tạo VietQR', err?.error?.message || 'Thử lại sau.')
+        error: (err) => {
+          this.toast.error(this.i18n.t('memberPay.cannotGenerateVietQR'), err?.error?.message || this.i18n.t('memberPay.tryLater'));
+          this.loadAll();
+        }
       });
   }
 
-  isQrMethod(method: PaymentMethod | string | null | undefined): boolean {
-    return method === 'MB_BANK' || method === 'VIETQR';
-  }
-
-  isQrExpired(pay: PaymentDto | null | undefined, nowMs: number = Date.now()): boolean {
-    if (!pay || !pay.expiresAt) return false;
-    return new Date(pay.expiresAt).getTime() <= nowMs;
-  }
-
-  effectiveQrStatus(pay: PaymentDto): PaymentStatus {
-    if (pay.status === 'PENDING' && this.isQrExpired(pay)) {
-      return 'EXPIRED';
-    }
-    return pay.status;
-  }
+  readonly effectiveQrStatus = effectiveQrStatus;
 
   canOpenQr(pay: PaymentDto): boolean {
-    if (!pay || !this.isQrMethod(pay.method) || pay.status !== 'PENDING') return false;
-    if (pay.membershipStatus && pay.membershipStatus !== 'PENDING') return false;
-    if (this.isQrExpired(pay)) return false;
-    return true;
+    return !this.paymentBlocked() && !this.awaitingReview() && canPayByQr(pay);
   }
 
   openQrModal(pay: PaymentDto): void {
-    if (!this.canOpenQr(pay)) {
-      this.toast.warning('Giao dịch không khả dụng', 'Chỉ có thể mở mã VietQR cho giao dịch đang chờ thanh toán và còn hiệu lực.');
+    if (!this.sepay()?.enabled || !this.canOpenQr(pay)) {
+      this.toast.warning(this.i18n.t('memberPay.transactionUnavailable'), this.i18n.t('memberPay.onlyPendingPaymentsWithValidQRCo'));
       return;
     }
     this.activeQrPayment.set(pay);
     this.syncRemainingSeconds(pay);
-    this.startPolling();
-    this.startCountdown();
-    if (!pay.qrImageUrl) {
-      this.checkQrNow();
-    }
+    this.startPolling(pay);
+    if (this.sepay()?.mode === 'LIVE' && !pay.qrImageUrl) this.checkQrNow();
   }
 
   closeQrModal(): void {
-    this.stopPolling();
+    // The member may close the QR to switch to their banking app.
     this.activeQrPayment.set(null);
   }
 
   checkQrNow(manual = false): void {
-    const cur = this.activeQrPayment();
-    if (!cur) return;
-    if (this.pollSub) {
-      if (!manual) return;
-      this.pollSub.unsubscribe();
-      this.pollSub = null;
+    const payment = this.trackedQr();
+    if (!payment) return;
+    if (this.pollSub && !this.pollSub.closed) {
+      if (manual) this.manualCheckQueued = true;
+      return;
     }
-    this.pollSub = this.gymApi
-      .getPaymentById(cur.id)
-      .pipe(finalize(() => { this.pollSub = null; }))
-      .subscribe({
-        next: (fresh) => {
-          const statusStr = String(fresh.status);
-          if (statusStr === 'SUCCESS' || statusStr === 'PAID') {
-            this.closeQrModal();
-            this.toast.success('Thanh toán thành công', 'Gói tập của bạn đã được kích hoạt!');
-            this.loadAll();
-            return;
-          }
-          this.activeQrPayment.set(fresh);
-          this.syncRemainingSeconds(fresh);
-          if (fresh.status !== 'PENDING' || this.isQrExpired(fresh)) {
-            this.stopPolling();
-            this.loadAll();
-          } else if (manual) {
-            this.toast.info('Chưa nhận được tiền', 'Hệ thống đang tự động kiểm tra giao dịch mỗi 3 giây.');
-          }
+    this.pollSub = this.gymApi.getPaymentById(payment.id).pipe(
+      finalize(() => {
+        if (!this.manualCheckQueued || this.trackedQr()?.id !== payment.id) return;
+        this.manualCheckQueued = false;
+        this.checkQrNow(true);
+      })
+    ).subscribe({
+      next: fresh => {
+        if (fresh.id !== payment.id) return;
+        if (this.activeQrPayment()?.id === fresh.id) this.activeQrPayment.set(fresh);
+        if (this.canOpenQr(fresh)) {
+          this.trackedQr.set(fresh);
+          if (manual) this.toast.info(this.i18n.t('memberPay.paymentHasNotArrived'), this.i18n.t('memberPay.weWillContinueChecking'));
+          return;
         }
-      });
-  }
 
-  private startPolling(): void {
-    this.stopPolling();
-    if (!isPlatformBrowser(this.platformId)) return;
-    this.pollTimer = setInterval(() => {
-      const cur = this.activeQrPayment();
-      if (!cur || cur.status !== 'PENDING' || this.isQrExpired(cur)) {
         this.stopPolling();
-        if (cur && this.isQrExpired(cur)) {
+        if (fresh.status === 'SUCCESS' && !fresh.needsReview) {
+          this.confirmedPaymentId.set(fresh.id);
+          this.closeQrModal();
+          this.toast.success(this.i18n.t('memberPay.paymentSuccessfulText'), this.i18n.t('memberPay.yourPaymentWasRecorded'));
+        }
+        this.loadAll();
+      },
+      error: err => {
+        if (manual) this.toast.error(this.i18n.t('memberPay.unableToCheckTransaction'), err?.error?.message || this.i18n.t('memberPay.pleaseRetry'));
+        if (effectiveQrStatus(payment) === 'EXPIRED') {
+          this.stopPolling();
           this.loadAll();
         }
-        return;
       }
-      this.checkQrNow();
-    }, 3000);
+    });
   }
 
-  private startCountdown(): void {
-    if (this.countdownTimer) {
-      clearInterval(this.countdownTimer);
-      this.countdownTimer = null;
-    }
-    if (!isPlatformBrowser(this.platformId)) return;
-    this.countdownTimer = setInterval(() => {
-      const cur = this.activeQrPayment();
-      if (!cur || cur.status !== 'PENDING') {
-        if (this.countdownTimer) {
-          clearInterval(this.countdownTimer);
-          this.countdownTimer = null;
-        }
-        return;
-      }
-      this.syncRemainingSeconds(cur);
-      if (this.remainingSeconds() <= 0) {
-        if (this.countdownTimer) {
-          clearInterval(this.countdownTimer);
-          this.countdownTimer = null;
-        }
-        this.checkQrNow();
-      }
-    }, 1000);
+  private startPolling(payment: PaymentDto): void {
+    if (!isPlatformBrowser(this.platformId) || this.trackedQr()?.id === payment.id) return;
+    this.stopPolling();
+    this.trackedQr.set(payment);
+    this.pollTimer = timer(0, 1000).subscribe(tick => {
+      const current = this.trackedQr();
+      if (!current) return;
+      if (this.activeQrPayment()) this.syncRemainingSeconds(current);
+      if (tick % 3 === 0 || effectiveQrStatus(current) === 'EXPIRED') this.checkQrNow();
+    });
   }
 
   private syncRemainingSeconds(pay: PaymentDto | null): void {
@@ -247,7 +359,7 @@ export class MemberPaymentComponent implements OnInit, OnDestroy {
       this.remainingSeconds.set(0);
       return;
     }
-    const diffSec = Math.max(0, Math.floor((new Date(pay.expiresAt).getTime() - Date.now()) / 1000));
+    const diffSec = Math.max(0, Math.floor((qrDeadline(pay) - Date.now()) / 1000));
     this.remainingSeconds.set(diffSec);
   }
 
@@ -259,18 +371,10 @@ export class MemberPaymentComponent implements OnInit, OnDestroy {
   }
 
   private stopPolling(): void {
-    if (this.pollTimer) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
-    if (this.countdownTimer) {
-      clearInterval(this.countdownTimer);
-      this.countdownTimer = null;
-    }
-    if (this.pollSub) {
-      this.pollSub.unsubscribe();
-      this.pollSub = null;
-    }
+    this.manualCheckQueued = false;
+    this.pollTimer?.unsubscribe();
+    this.pollSub?.unsubscribe();
+    this.trackedQr.set(null);
   }
 
   bankDisplayName(bankCode?: string | null): string {
@@ -280,44 +384,11 @@ export class MemberPaymentComponent implements OnInit, OnDestroy {
     return bankCode;
   }
 
-  methodLabel(m: PaymentMethod): string {
-    if (m === 'MB_BANK') return 'MB Bank QR';
-    if (m === 'VIETQR') return 'VietQR';
-    if (m === 'CASH') return 'Tiền mặt';
-    if (m === 'BANK_TRANSFER') return 'Chuyển khoản';
-    return m;
-  }
-
-  statusLabel(s: PaymentStatus): string {
-    const map: Record<PaymentStatus, string> = {
-      SUCCESS: 'Thành công',
-      PENDING: 'Chờ thanh toán',
-      EXPIRED: 'Hết hạn',
-      FAILED: 'Thất bại',
-      REVIEW_REQUIRED: 'Cần đối soát',
-      REFUNDED: 'Đã hoàn tiền'
-    };
-    return map[s] || s;
-  }
-
   statusClass(s: PaymentStatus): string {
     if (s === 'SUCCESS') return 'gp-badge-success';
-    if (s === 'PENDING' || s === 'REVIEW_REQUIRED') return 'gp-badge-warning';
+    if (s === 'PENDING' || s === 'REVIEW_REQUIRED' || s === 'REFUND_PENDING') return 'gp-badge-warning';
     if (s === 'EXPIRED' || s === 'REFUNDED') return 'gp-badge-neutral';
     return 'gp-badge-danger';
-  }
-
-  private todayIsoDate(): string {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Ho_Chi_Minh',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).formatToParts(new Date());
-    const year = parts.find((p) => p.type === 'year')?.value;
-    const month = parts.find((p) => p.type === 'month')?.value;
-    const day = parts.find((p) => p.type === 'day')?.value;
-    return `${year}-${month}-${day}`;
   }
 
   formatDateTime(iso: string): string {

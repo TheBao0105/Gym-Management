@@ -2,7 +2,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule, formatDate } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { catchError, finalize, forkJoin, of } from 'rxjs';
-import { GymApiService, toLocalIsoDateTime } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges, toLocalIsoDateTime } from '../../../core/services/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { GpIconComponent } from '../../../shared/components/icon/gp-icon.component';
@@ -229,6 +229,13 @@ export class AdminDashboardComponent implements OnInit {
     return this.upcomingSchedules().slice(0, 5);
   });
 
+  constructor() {
+    watchGymChanges(() => {
+      if (this.loading()) return false;
+      return this.loadDashboardData(true);
+    });
+  }
+
   ngOnInit(): void {
     this.loadDashboardData();
   }
@@ -238,8 +245,8 @@ export class AdminDashboardComponent implements OnInit {
     this.hoveredGrowthIndex.set(null);
   }
 
-  loadDashboardData(): void {
-    this.loading.set(true);
+  loadDashboardData(quiet = false): void {
+    if (!quiet) this.loading.set(true);
     this.error.set(null);
 
     const now = new Date();
@@ -284,14 +291,6 @@ export class AdminDashboardComponent implements OnInit {
   capacityPct(s: ScheduleDto): number {
     if (!s.capacity || s.capacity <= 0) return 0;
     return Math.min(100, Math.round(((s.bookedCount || 0) / s.capacity) * 100));
-  }
-
-  formatCompactVnd(amount: number | null | undefined): string {
-    return this.i18n.formatCurrencyVnd(amount);
-  }
-
-  formatTime(iso: string): string {
-    return this.i18n.formatTime(iso);
   }
 
   formatShortDate(iso: string): string {

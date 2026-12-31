@@ -30,6 +30,9 @@ public class ChatMessage {
     @Column(nullable = false, columnDefinition = "NVARCHAR(MAX)")
     private String content;
 
+    @Column(columnDefinition = "NVARCHAR(MAX)")
+    private String sources;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

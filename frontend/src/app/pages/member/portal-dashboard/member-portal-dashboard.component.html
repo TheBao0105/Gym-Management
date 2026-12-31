@@ -13,24 +13,47 @@
   </div>
 
   <ng-container *ngIf="!loading() && !error() && stats()?.member as mem">
-    <!-- Expiring / No Package Warning Alert -->
-    <div class="gp-alert gp-alert-warning" *ngIf="!mem.activeMembership" style="margin-bottom: 18px;">
-      <div style="flex:1;">
-        <strong>{{ 'dashboard.portal.noPackageStrong' | t }}</strong>
-        {{ 'dashboard.portal.noPackageDesc' | t }}
+    @if (mem.pendingMembership; as order) {
+      <div class="gp-alert gp-alert-warning">
+        <div style="flex:1">
+          <strong>{{ (mem.paymentNeedsReview ? 'catalog.review' : order.awaitingConfirmation ? 'memberPay.orderProposal' : 'memberPay.pendingOrder') | t }}</strong>
+          {{ order.packageName }} · {{ i18n.formatCurrencyVnd(order.priceAtPurchase) }}
+          @if (mem.paymentNeedsReview) {
+            <p>{{ 'catalog.reviewHint' | t }}</p>
+          } @else if (order.awaitingConfirmation) {
+            <p>{{ 'memberPay.consentHint' | t }}</p>
+          }
+        </div>
+        <a routerLink="/portal/payment" class="btn btn-primary btn-sm">
+          {{ (mem.paymentNeedsReview || order.awaitingConfirmation ? 'memberPay.viewOrder' : 'catalog.resume') | t }}
+        </a>
       </div>
-      <a routerLink="/portal/payment" class="btn btn-primary btn-sm">{{ 'dashboard.portal.registerNow' | t }}</a>
-    </div>
-
-    <div class="gp-alert gp-alert-warning" *ngIf="mem.activeMembership && daysRemaining() !== null && daysRemaining()! <= 7" style="margin-bottom: 18px;">
-      <div style="flex:1;">
-        <strong>{{ 'dashboard.portal.expiringStrong' | t }}</strong>
-        {{ 'dashboard.portal.expiringPrefix' | t: { name: mem.activeMembership.packageName } }}
-        <strong class="tabular-nums">{{ daysRemaining() }}</strong>
-        {{ 'dashboard.portal.expiringSuffix' | t: { endDate: mem.activeMembership.endDate } }}
+    } @else if (!mem.activeMembership) {
+      <div class="gp-alert gp-alert-warning">
+        <div style="flex:1">
+          <strong>{{ (mem.hasExpiredPass ? 'catalog.expired' : 'dashboard.portal.noPackageStrong') | t }}</strong>
+          {{ 'catalog.activate' | t }}
+        </div>
+        <a routerLink="/portal/payment" class="btn btn-primary btn-sm">
+          {{ (mem.hasExpiredPass ? 'catalog.again' : 'dashboard.portal.registerNow') | t }}
+        </a>
       </div>
-      <a routerLink="/portal/payment" class="btn btn-primary btn-sm">{{ 'dashboard.portal.renewNow' | t }}</a>
-    </div>
+    } @else if (mem.activeMembership.frozenUntil && mem.activeMembership.frozenUntil >= i18n.todayIsoDate()) {
+      <div class="gp-alert gp-alert-info">
+        <p style="flex:1">{{ 'memberPay.frozenUntil' | t }} {{ i18n.formatDate(mem.activeMembership.frozenUntil) }}</p>
+        <a routerLink="/portal/payment" class="btn btn-secondary btn-sm">{{ 'catalog.details' | t }}</a>
+      </div>
+    } @else if (daysRemaining() !== null && daysRemaining()! <= 7) {
+      <div class="gp-alert gp-alert-warning">
+        <div style="flex:1">
+          <strong>{{ 'dashboard.portal.expiringStrong' | t }}</strong>
+          {{ 'dashboard.portal.expiringPrefix' | t: { name: mem.activeMembership.packageName } }}
+          <strong class="tabular-nums">{{ daysRemaining() }}</strong>
+          {{ 'dashboard.portal.expiringSuffix' | t: { endDate: mem.activeMembership.endDate } }}
+        </div>
+        <a routerLink="/packages" class="btn btn-secondary btn-sm">{{ 'catalog.plans' | t }}</a>
+      </div>
+    }
 
     <!-- Dark Hero Greeting Card (#101827) -->
     <section class="gp-hero-card">
@@ -45,14 +68,19 @@
           {{ 'dashboard.portal.currentPkgPrefix' | t }} <strong>{{ pkg.packageName }}</strong> · {{ 'dashboard.portal.validUntil' | t }}
           <strong class="tabular-nums">{{ pkg.endDate }}</strong>
         </p>
-        <p class="gp-hero-sub" *ngIf="!mem.activeMembership">
+        <p class="gp-hero-sub" *ngIf="!mem.activeMembership && !mem.pendingMembership">
           {{ 'dashboard.portal.heroReadyPrompt' | t }}
         </p>
       </div>
 
       <div class="gp-hero-actions">
-        <a routerLink="/portal/my-qr" class="btn btn-primary">{{ 'dashboard.portal.openQrBtn' | t }}</a>
-        <a routerLink="/portal/booking" class="btn gp-btn-dark-outline">{{ 'dashboard.portal.bookClassBtn' | t }}</a>
+        @if (mem.memberStatus === 'ACTIVE' && mem.activeMembership?.validForUse) {
+          <a routerLink="/portal/my-qr" class="btn btn-primary">{{ 'dashboard.portal.openQrBtn' | t }}</a>
+          @if (canBookWith(mem.activeMembership)) {
+            <a routerLink="/portal/booking" class="btn gp-btn-dark-outline">{{ 'catalog.book' | t }}</a>
+          }
+        }
+        <a routerLink="/ai-coach" class="btn gp-btn-dark-outline">{{ 'catalog.ask' | t }}</a>
       </div>
     </section>
 
@@ -72,7 +100,7 @@
         <span class="gp-kpi-meta tabular-nums" *ngIf="mem.activeMembership">
           {{ 'dashboard.portal.daysLeftMeta' | t: { days: daysRemaining() ?? '—' } }}
         </span>
-        <span class="gp-kpi-meta" *ngIf="!mem.activeMembership">{{ 'dashboard.portal.tapToRegisterMeta' | t }}</span>
+        <span class="gp-kpi-meta" *ngIf="!mem.activeMembership">{{ (mem.pendingMembership ? 'memberPay.viewOrder' : 'dashboard.portal.tapToRegisterMeta') | t }}</span>
       </div>
 
       <div class="gp-card gp-kpi-card">
@@ -93,7 +121,7 @@
 
         <div class="gp-empty-inline" *ngIf="!mem.upcomingBookings.length">
           <p>{{ 'dashboard.portal.noUpcomingClasses' | t }}</p>
-          <a routerLink="/portal/booking" class="btn btn-primary btn-sm" style="margin-top:10px;">{{ 'dashboard.portal.findClassBtn' | t }}</a>
+          <a *ngIf="canBookWith(mem.activeMembership)" routerLink="/portal/booking" class="btn btn-primary btn-sm" style="margin-top:10px;">{{ 'dashboard.portal.findClassBtn' | t }}</a>
         </div>
 
         <div class="gp-list" *ngIf="mem.upcomingBookings.length">
@@ -103,8 +131,8 @@
               <div class="gp-item-sub">{{ b.roomName }} · {{ 'dashboard.portal.coachPrefix' | t }} {{ b.trainerName || 'GymPro' }}</div>
             </div>
             <div class="gp-item-right tabular-nums">
-              <div>{{ formatDate(b.startTime) }}</div>
-              <div class="gp-item-sub">{{ formatTime(b.startTime) }} – {{ formatTime(b.endTime) }}</div>
+              <div>{{ i18n.formatDate(b.startTime) }}</div>
+              <div class="gp-item-sub">{{ i18n.formatTime(b.startTime) }} – {{ i18n.formatTime(b.endTime) }}</div>
             </div>
           </div>
         </div>
@@ -125,12 +153,12 @@
           <div class="gp-list-item" *ngFor="let p of mem.recentPayments">
             <div>
               <div class="gp-item-title">{{ p.packageName }}</div>
-              <div class="gp-item-sub mono">{{ p.paymentCode }} · {{ p.method }}</div>
+              <div class="gp-item-sub mono">{{ p.paymentCode }} · {{ i18n.paymentMethod(p) }}</div>
             </div>
             <div class="gp-item-right">
               <strong class="tabular-nums">{{ p.amount | number:'1.0-0' }} {{ 'common.currencySymbol' | t }}</strong>
               <span class="gp-badge" [ngClass]="p.status === 'SUCCESS' ? 'gp-badge-success' : 'gp-badge-warning'">
-                {{ p.status }}
+                  {{ i18n.paymentStatus(p.status, p.membershipStatus, p.simulatedRefund) }}
               </span>
             </div>
           </div>

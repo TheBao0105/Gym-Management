@@ -1,6 +1,6 @@
 import { Injectable, signal, computed, inject } from '@angular/core';
-import { Router } from '@angular/router';
-import { Observable, tap, map, catchError, throwError, finalize } from 'rxjs';
+import { ParamMap, Router } from '@angular/router';
+import { Observable, map, catchError, throwError, finalize } from 'rxjs';
 import { User, UserRole } from '../models/api.models';
 import { ApiService } from './api.service';
 import { StorageService } from './storage.service';
@@ -23,6 +23,16 @@ export interface AuthResponseDto {
   tokenType: string;
   expiresIn: number;
   user: UserSummaryDto;
+}
+
+type AuthTarget = { packageId: string; next?: never } | { next: 'ai-coach'; packageId?: never } | null;
+
+export function authTarget(params: ParamMap): AuthTarget {
+  const packageId = params.get('packageId');
+  if (packageId && /^[1-9]\d*$/.test(packageId) && Number.isSafeInteger(Number(packageId))) {
+    return { packageId };
+  }
+  return params.get('next') === 'ai-coach' ? { next: 'ai-coach' } : null;
 }
 
 export interface RegisterPayload {
@@ -49,8 +59,6 @@ export class AuthService {
   isLoggedIn = computed(() => !!this.currentUser() && !!this.getAccessToken());
   userRole = computed<UserRole | null>(() => this.currentUser()?.role || null);
   isAdmin = computed(() => this.currentUser()?.role === 'ADMIN');
-  isEmployee = computed(() => this.currentUser()?.role === 'EMPLOYEE');
-  isStaff = this.isEmployee;
   isMember = computed(() => this.currentUser()?.role === 'MEMBER');
 
   constructor() {
@@ -67,6 +75,18 @@ export class AuthService {
     }
   }
 
+  resetPassword(email: string, code: string, password: string) {
+    return this.api.post<boolean>('/auth/reset-password', { email, code, password });
+  }
+
+  setUserPassword(id: number, newPassword: string): Observable<void> {
+    return this.api.put<void>('/auth/users/' + id + '/password', { newPassword }).pipe(map(() => undefined));
+  }
+
+  issueResetCode(id: number) {
+    return this.api.post<string>('/auth/reset-code/' + id);
+  }
+
   getAccessToken(): string | null {
     return this.storage.getItem(this.ACCESS_TOKEN_KEY);
   }
@@ -75,25 +95,15 @@ export class AuthService {
     return this.storage.getItem(this.REFRESH_TOKEN_KEY);
   }
 
-  login(email: string, password: string): Observable<User> {
+  login(email: string, password: string, target?: AuthTarget): Observable<User> {
     return this.api.post<AuthResponseDto>('/auth/login', { email: email.trim(), password }).pipe(
-      map(res => {
-        this.persistAuth(res.data);
-        const user = this.currentUser()!;
-        this.redirectByRole(user.role);
-        return user;
-      })
+      map(res => this.startSession(res.data, target))
     );
   }
 
-  register(payload: RegisterPayload): Observable<User> {
+  register(payload: RegisterPayload, target?: AuthTarget): Observable<User> {
     return this.api.post<AuthResponseDto>('/auth/register', payload).pipe(
-      map(res => {
-        this.persistAuth(res.data);
-        const user = this.currentUser()!;
-        this.redirectByRole(user.role);
-        return user;
-      })
+      map(res => this.startSession(res.data, target))
     );
   }
 
@@ -118,8 +128,10 @@ export class AuthService {
     return this.api.get<UserSummaryDto>('/auth/me').pipe(
       map(res => {
         const user = this.mapDtoToUser(res.data);
+        const previous = this.currentUser();
         this.currentUser.set(user);
         this.storage.setJson(this.USER_KEY, user);
+        if (previous && previous.id === user.id && previous.role !== user.role) this.redirectByRole(user.role);
         return user;
       })
     );
@@ -152,20 +164,33 @@ export class AuthService {
     this.router.navigate(['/login']);
   }
 
-  redirectByRole(role: UserRole): void {
-    if (role === 'MEMBER') {
+  redirectByRole(role: UserRole, target?: AuthTarget): void {
+    if (target?.next === 'ai-coach') {
+      this.router.navigate(['/ai-coach']);
+    } else if (role === 'MEMBER' && target?.packageId) {
+      this.router.navigate(['/portal/payment'], { queryParams: target });
+    } else if (role === 'MEMBER') {
       this.router.navigate(['/portal/dashboard']);
+    } else if (role === 'TRAINER') {
+      this.router.navigate(['/trainer/dashboard']);
     } else {
       this.router.navigate(['/admin/dashboard']);
     }
   }
 
-  private persistAuth(auth: AuthResponseDto): void {
+  private startSession(auth: AuthResponseDto, target?: AuthTarget): User {
+    const user = this.persistAuth(auth);
+    this.redirectByRole(user.role, target);
+    return user;
+  }
+
+  private persistAuth(auth: AuthResponseDto): User {
     const user = this.mapDtoToUser(auth.user);
     this.storage.setItem(this.ACCESS_TOKEN_KEY, auth.accessToken);
     this.storage.setItem(this.REFRESH_TOKEN_KEY, auth.refreshToken);
     this.storage.setJson(this.USER_KEY, user);
     this.currentUser.set(user);
+    return user;
   }
 
   private clearSessionStorage(): void {
@@ -175,26 +200,12 @@ export class AuthService {
   }
 
   private mapDtoToUser(dto: UserSummaryDto): User {
-    const initials = dto.fullName
-      .split(' ')
-      .filter(Boolean)
-      .map(part => part[0])
-      .join('')
-      .slice(0, 2)
-      .toUpperCase();
-
     return {
       id: String(dto.id),
-      username: dto.email.split('@')[0],
       email: dto.email,
       fullName: dto.fullName,
       role: dto.role,
-      phone: dto.phone ?? '',
-      avatar: initials || 'AG',
-      avatarUrl: dto.avatarUrl ?? undefined,
-      status: dto.status,
-      createdAt: dto.createdAt,
-      memberId: dto.memberId != null ? String(dto.memberId) : undefined
+      phone: dto.phone ?? ''
     };
   }
 }

@@ -58,24 +58,11 @@ export class ChatbotWidgetComponent implements OnDestroy {
   }
 
   sendCurrentMessage(): void {
-    if (!this.inputText.trim()) return;
-    this.chatbot.sendMessage(this.inputText);
-    this.inputText = '';
+    if (this.chatbot.sendMessage(this.inputText)) this.inputText = '';
   }
 
   sendSuggestion(sug: string): void {
     this.chatbot.sendMessage(sug);
-  }
-
-  formatMessage(raw: string): string {
-    const escaped = raw
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-    return escaped
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*(.+?)\*/g, '<em>$1</em>')
-      .replace(/\n/g, '<br>');
   }
 
   private scheduleScrollToBottom(): void {

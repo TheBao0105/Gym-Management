@@ -170,3 +170,10 @@
     padding: 4px;
   }
 }
+
+.inbox-btn { display:grid; place-items:center; position:relative; padding:7px; background:none;
+  color:#1766ad; border:1px solid #dce9fa; border-radius:50%; cursor:pointer; }
+.inbox-btn span { position:absolute; background:#c82947; color:white; border-radius:10px; padding:1px 5px; font-size:11px; right:-6px; top:-6px; }
+.notice { padding:12px; border-bottom:1px solid #dce9fa; overflow-wrap:anywhere; }
+.notice small { color:#536886; }
+.notice.unread { background:#eef6ff; font-weight:600; }

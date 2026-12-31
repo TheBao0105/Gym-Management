@@ -43,12 +43,14 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/sepay/webhook", "/payments/webhook/sepay").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/public/packages").permitAll()
                         .requestMatchers(
                                 "/health",
                                 "/auth/login",
+                                "/auth/reset-password",
                                 "/auth/register",
                                 "/auth/refresh",
-                                "/payments/webhook/**",
                                 "/v3/api-docs/**",
                                 "/swagger-ui/**",
                                 "/swagger-ui.html"

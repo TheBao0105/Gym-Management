@@ -1,11 +1,9 @@
-import { CommonModule } from '@angular/common';
 import { Component, inject } from '@angular/core';
 import { I18nService, SupportedLang } from '../../../core/services/i18n.service';
 
 @Component({
   selector: 'app-lang-switcher',
   standalone: true,
-  imports: [CommonModule],
   templateUrl: './lang-switcher.component.html',
   styleUrl: './lang-switcher.component.scss'
 })

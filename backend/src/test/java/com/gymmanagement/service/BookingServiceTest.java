@@ -16,11 +16,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.mockito.Spy;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -46,6 +48,10 @@ class BookingServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock private ActivityService activity;
+    @Mock private CheckInService checkIns;
+    @Mock private PaymentRepository payments;
+    @Spy private Clock clock = Clock.system(MembershipService.DEFAULT_APP_ZONE);
     @InjectMocks
     private BookingService bookingService;
 
@@ -81,6 +87,7 @@ class BookingServiceTest {
 
         activeMembership = new Membership();
         activeMembership.setId(50L);
+        activeMembership.setPackageName("Yoga Standard");
         activeMembership.setMember(member);
         activeMembership.setStatus(MembershipStatus.ACTIVE);
         activeMembership.setStartDate(LocalDate.now().minusDays(5));
@@ -94,8 +101,8 @@ class BookingServiceTest {
         futureSchedule.setId(20L);
         futureSchedule.setTitle("Yoga Flow");
         futureSchedule.setRoom(room);
-        futureSchedule.setStartTime(LocalDateTime.now().plusDays(1));
-        futureSchedule.setEndTime(LocalDateTime.now().plusDays(1).plusHours(1));
+        futureSchedule.setStartTime(LocalDate.now(clock).plusDays(1).atTime(10, 0));
+        futureSchedule.setEndTime(futureSchedule.getStartTime().plusHours(1));
         futureSchedule.setCapacity(10);
         futureSchedule.setBookedCount(2);
         futureSchedule.setStatus(ScheduleStatus.SCHEDULED);
@@ -109,8 +116,8 @@ class BookingServiceTest {
     @Test
     void createBookingSuccessIncrementsBookedCount() {
         setPrincipal(memberUser);
-        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
-        when(membershipRepository.findActiveByMemberId(eq(10L), any(LocalDate.class)))
+        mockBookingMember();
+        when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any(LocalDate.class)))
                 .thenReturn(List.of(activeMembership));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
         when(bookingRepository.existsActiveBookingForMemberAndSchedule(10L, 20L)).thenReturn(false);
@@ -126,16 +133,74 @@ class BookingServiceTest {
         BookingResponse res = bookingService.createBooking(new CreateBookingRequest(null, 20L, "Xin chỗ đầu"));
 
         assertThat(res.id()).isEqualTo(100L);
+        assertThat(res.membershipId()).isEqualTo(50L);
+        assertThat(res.packageName()).isEqualTo("Yoga Standard");
+        assertThat(res.hasCheckIn()).isFalse();
+        assertThat(res.createdAt()).isBefore(futureSchedule.getStartTime());
         assertThat(res.status()).isEqualTo(BookingStatus.BOOKED);
         assertThat(futureSchedule.getBookedCount()).isEqualTo(3);
         verify(scheduleRepository).save(futureSchedule);
     }
 
     @Test
+    void premiumSnapshotsRateWithoutPayingAtBooking() {
+        setPrincipal(memberUser);
+        mockBookingMember();
+        Trainer trainer = new Trainer();
+        trainer.setId(7L);
+        futureSchedule.setTrainer(trainer);
+        futureSchedule.setPersonalTraining(true);
+        futureSchedule.getRoom().setRoomType(RoomType.GYM_FLOOR);
+        activeMembership.setAccessCategory(PackageCategory.PREMIUM);
+        activeMembership.setPtSessionsIncluded(1);
+        when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any())).thenReturn(List.of(activeMembership));
+        when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
+        var request = new CreateBookingRequest(null, 20L, null);
+        assertThatThrownBy(() -> bookingService.createBooking(request)).isInstanceOf(ConflictException.class);
+        assertThat(futureSchedule.getBookedCount()).isEqualTo(2);
+        trainer.setSessionRate(125000L);
+        assertThatThrownBy(() -> bookingService.createBooking(request)).isInstanceOf(ConflictException.class);
+        trainer.setUserId(34L);
+        trainer.setActiveLoginCount(1);
+        assertThatThrownBy(() -> bookingService.createBooking(request)).isInstanceOf(ConflictException.class);
+        assertThat(futureSchedule.getBookedCount()).isEqualTo(2);
+        when(payments.hasConfirmedPayment(50L)).thenReturn(true);
+        GymPackage purchased = new GymPackage();
+        purchased.setId(31L);
+        activeMembership.setGymPackage(purchased);
+        trainer.setAllPtPackages(false);
+        trainer.getPtPackageIds().add(32L);
+        assertThatThrownBy(() -> bookingService.createBooking(request)).isInstanceOf(BadRequestException.class);
+        assertThat(futureSchedule.getBookedCount()).isEqualTo(2);
+        trainer.getPtPackageIds().add(31L);
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
+        bookingService.createBooking(request);
+        var captured = org.mockito.ArgumentCaptor.forClass(Booking.class);
+        verify(bookingRepository).save(captured.capture());
+        var booked = captured.getValue();
+        trainer.setSessionRate(200000L);
+        assertThat(booked.getPtSessionRate()).isEqualTo(125000L);
+        assertThat(booked.getPtTrainerId()).isEqualTo(7L);
+        assertThat(booked.getPtCommission()).isNull();
+        assertThat(booked.earnedSessionPay()).isNull();
+    }
+
+    @Test
+    void tierPermissionsKeepLegacyBasicAndRemoveTrainerLevelLimitForPremium() {
+        assertThat(PackageCategory.SELF.permits(RoomType.GYM_FLOOR, false, null)).isFalse();
+        assertThat(PackageCategory.BASIC.permits(RoomType.GYM_FLOOR, true, TrainerLevel.STANDARD)).isTrue();
+        assertThat(PackageCategory.STANDARD.permits(RoomType.YOGA, false, null)).isTrue();
+        assertThat(PackageCategory.STANDARD.permits(RoomType.YOGA, true, TrainerLevel.STANDARD)).isFalse();
+        for (var level : TrainerLevel.values()) {
+            assertThat(PackageCategory.PREMIUM.permits(RoomType.PT_VIP, true, level)).isTrue();
+        }
+    }
+
+    @Test
     void createBookingThrowsWhenNoActiveMembership() {
         setPrincipal(memberUser);
-        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
-        when(membershipRepository.findActiveByMemberId(eq(10L), any(LocalDate.class))).thenReturn(List.of());
+        mockBookingMember();
+        when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any(LocalDate.class))).thenReturn(List.of());
 
         assertThatThrownBy(() -> bookingService.createBooking(new CreateBookingRequest(null, 20L, null)))
                 .isInstanceOf(BadRequestException.class);
@@ -145,8 +210,8 @@ class BookingServiceTest {
     void createBookingThrowsWhenMembershipExpiresBeforeScheduleDate() {
         setPrincipal(memberUser);
         activeMembership.setEndDate(LocalDate.now());
-        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
-        when(membershipRepository.findActiveByMemberId(eq(10L), any(LocalDate.class)))
+        mockBookingMember();
+        when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any(LocalDate.class)))
                 .thenReturn(List.of(activeMembership));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
 
@@ -164,7 +229,7 @@ class BookingServiceTest {
         futureOnly.setStartDate(LocalDate.now().plusDays(15));
         futureOnly.setEndDate(LocalDate.now().plusDays(45));
 
-        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
+        mockBookingMember();
         when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any(LocalDate.class)))
                 .thenReturn(List.of(futureOnly));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
@@ -191,7 +256,7 @@ class BookingServiceTest {
         futureSchedule.setStartTime(oldEnd.plusDays(5).atTime(18, 0));
         futureSchedule.setEndTime(oldEnd.plusDays(5).atTime(19, 0));
 
-        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
+        mockBookingMember();
         when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any(LocalDate.class)))
                 .thenReturn(List.of(renewedNextMonth, activeMembership));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
@@ -205,6 +270,8 @@ class BookingServiceTest {
             return b;
         });
 
+        assertThatThrownBy(() -> bookingService.createBooking(new CreateBookingRequest(null, 20L, null, activeMembership.getId())))
+                .isInstanceOf(BadRequestException.class);
         BookingResponse res = bookingService.createBooking(new CreateBookingRequest(null, 20L, "Đặt lịch tháng sau"));
 
         assertThat(res.id()).isEqualTo(105L);
@@ -215,8 +282,8 @@ class BookingServiceTest {
     void createBookingThrowsWhenScheduleFull() {
         setPrincipal(memberUser);
         futureSchedule.setBookedCount(10);
-        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
-        when(membershipRepository.findActiveByMemberId(eq(10L), any(LocalDate.class)))
+        mockBookingMember();
+        when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any(LocalDate.class)))
                 .thenReturn(List.of(activeMembership));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
         when(bookingRepository.existsActiveBookingForMemberAndSchedule(10L, 20L)).thenReturn(false);
@@ -229,8 +296,8 @@ class BookingServiceTest {
     @Test
     void createBookingThrowsWhenDuplicateBooking() {
         setPrincipal(memberUser);
-        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
-        when(membershipRepository.findActiveByMemberId(eq(10L), any(LocalDate.class)))
+        mockBookingMember();
+        when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any(LocalDate.class)))
                 .thenReturn(List.of(activeMembership));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
         when(bookingRepository.existsActiveBookingForMemberAndSchedule(10L, 20L)).thenReturn(true);
@@ -242,8 +309,8 @@ class BookingServiceTest {
     @Test
     void createBookingThrowsWhenOverlappingTimeBooking() {
         setPrincipal(memberUser);
-        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
-        when(membershipRepository.findActiveByMemberId(eq(10L), any(LocalDate.class)))
+        mockBookingMember();
+        when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any(LocalDate.class)))
                 .thenReturn(List.of(activeMembership));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
         when(bookingRepository.existsActiveBookingForMemberAndSchedule(10L, 20L)).thenReturn(false);
@@ -263,14 +330,62 @@ class BookingServiceTest {
         booking.setSchedule(futureSchedule);
         booking.setStatus(BookingStatus.BOOKED);
 
-        when(bookingRepository.findByIdWithDetails(80L)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByIdForUpdate(80L)).thenReturn(Optional.of(booking));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
         when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        assertThat(booking.memberCanCancel(LocalDateTime.now(clock))).isTrue();
         BookingResponse res = bookingService.cancelBooking(80L, new CancelRequest("Bận việc"));
 
         assertThat(res.status()).isEqualTo(BookingStatus.CANCELLED);
+        assertThat(res.memberCanCancel()).isFalse();
         assertThat(futureSchedule.getBookedCount()).isEqualTo(1);
+        verify(activity).openClassSeat(futureSchedule);
+    }
+
+    @Test
+    void latePtCancellationRetainsOneCreditAndReleasesOnlyTheSeat() {
+        setPrincipal(memberUser);
+        futureSchedule.setPersonalTraining(true);
+        futureSchedule.setCapacity(1);
+        futureSchedule.setBookedCount(1);
+        var now = LocalDateTime.now(clock);
+        futureSchedule.setStartTime(now.plusHours(2));
+        Booking booking = new Booking();
+        booking.setId(80L);
+        booking.setMember(member);
+        booking.setSchedule(futureSchedule);
+        booking.setPtMembership(activeMembership);
+        assertThat(booking.costsPtSession(now.minusSeconds(1))).isFalse();
+        assertThat(booking.costsPtSession(now)).isTrue();
+        assertThat(booking.memberCanCancel(now.plusHours(2))).isFalse();
+        when(bookingRepository.findByIdForUpdate(80L)).thenReturn(Optional.of(booking));
+        when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
+        when(bookingRepository.save(booking)).thenReturn(booking);
+        var result = bookingService.cancelBooking(80L, null);
+        assertThat(result.latePtCancellation()).isTrue();
+        assertThat(result.status()).isEqualTo(BookingStatus.CANCELLED);
+        assertThat(futureSchedule.getBookedCount()).isZero();
+        assertThat(booking.earnedSessionPay()).isNull();
+        assertThatThrownBy(() -> bookingService.cancelBooking(80L, null)).isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    void fullGroupWaitlistChecksThePassAndDoesNotMakeABooking() {
+        setPrincipal(memberUser);
+        futureSchedule.setBookedCount(futureSchedule.getCapacity());
+        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
+        when(memberRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(member));
+        when(membershipRepository.findUnexpiredActiveByMemberId(eq(10L), any())).thenReturn(List.of(activeMembership));
+        when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
+        var request = new CreateBookingRequest(null, 20L, null);
+        bookingService.joinWaitlist(request);
+        verify(activity).waitForClass(20L, 10L);
+        verify(bookingRepository, org.mockito.Mockito.never()).save(any());
+        futureSchedule.setBookedCount(0);
+        assertThatThrownBy(() -> bookingService.joinWaitlist(request)).isInstanceOf(ConflictException.class);
+        activeMembership.setFrozenUntil(futureSchedule.getStartTime().toLocalDate());
+        assertThatThrownBy(() -> bookingService.joinWaitlist(request)).isInstanceOf(BadRequestException.class);
     }
 
     @Test
@@ -283,9 +398,10 @@ class BookingServiceTest {
         booking.setSchedule(futureSchedule);
         booking.setStatus(BookingStatus.BOOKED);
 
-        when(bookingRepository.findByIdWithDetails(80L)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByIdForUpdate(80L)).thenReturn(Optional.of(booking));
         when(scheduleRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(futureSchedule));
 
+        assertThat(booking.memberCanCancel(LocalDateTime.now(clock))).isFalse();
         assertThatThrownBy(() -> bookingService.cancelBooking(80L, new CancelRequest("Muộn")))
                 .isInstanceOf(BadRequestException.class);
     }
@@ -308,11 +424,26 @@ class BookingServiceTest {
         booking.setSchedule(futureSchedule);
         booking.setStatus(BookingStatus.BOOKED);
 
-        when(bookingRepository.findByIdWithDetails(80L)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByIdForUpdate(80L)).thenReturn(Optional.of(booking));
         when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        for (BookingStatus early : List.of(BookingStatus.COMPLETED, BookingStatus.NO_SHOW)) {
+            assertThatThrownBy(() -> bookingService.updateBookingStatus(80L, new UpdateBookingStatusRequest(early)))
+                    .isInstanceOf(BadRequestException.class);
+        }
+        futureSchedule.setStartTime(LocalDateTime.now().minusHours(2));
+        futureSchedule.setEndTime(LocalDateTime.now().minusHours(1));
+        when(checkIns.verifyAttendance(booking, BookingStatus.COMPLETED)).thenReturn(CheckInStatus.CHECKED_OUT);
         BookingResponse res = bookingService.updateBookingStatus(80L, new UpdateBookingStatusRequest(BookingStatus.COMPLETED));
+        verify(checkIns).verifyAttendance(booking, BookingStatus.COMPLETED);
+        assertThat(res.hasCheckIn()).isTrue();
+        assertThat(res.hasCheckOut()).isTrue();
         assertThat(res.status()).isEqualTo(BookingStatus.COMPLETED);
+    }
+
+    private void mockBookingMember() {
+        when(memberRepository.findByUserIdWithUser(3L)).thenReturn(Optional.of(member));
+        when(memberRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(member));
     }
 
     private void setPrincipal(User user) {

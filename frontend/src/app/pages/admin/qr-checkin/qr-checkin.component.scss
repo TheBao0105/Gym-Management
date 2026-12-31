@@ -108,6 +108,41 @@
 }
 .gp-result-banner h4 { font-size: 1.05rem; font-weight: 700; margin-bottom: 4px; }
 .gp-result-banner p { font-size: 0.85rem; }
+.member-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 10px 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.member-photo {
+  width: min(32%, 96px);
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+.missing-photo {
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  background: rgb(255 255 255 / 60%);
+  border: 1px dashed currentColor;
+  text-align: center;
+  font-size: 0.8rem;
+}
+.remaining-days { font-weight: 700; }
+.manual-preview { border-color: var(--gp-border); color: var(--gp-heading); }
+.identity-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 16px 0;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.identity-check input { width: 18px; height: 18px; flex-shrink: 0; }
 @media (max-width: 1024px) {
   .gp-checkin-grid { grid-template-columns: 1fr; }
 }

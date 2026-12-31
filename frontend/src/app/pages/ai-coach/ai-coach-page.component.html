@@ -8,7 +8,7 @@
       type="button"
       class="btn btn-secondary btn-sm"
       (click)="clearConfirmOpen.set(true)"
-      [disabled]="chatbot.isLoadingHistory() || chatbot.isTyping()"
+      [disabled]="chatbot.busy()"
     >
       {{ 'aiCoach.clearHistoryBtn' | t }}
     </button>
@@ -33,14 +33,20 @@
       >
         <div class="gp-msg-avatar" *ngIf="msg.sender === 'bot'">AI</div>
         <div class="gp-msg-bubble" [class.is-error]="msg.isError">
-          <div class="gp-msg-text" [innerHTML]="formatMessage(msg.text)"></div>
+          <div class="gp-msg-text" [innerHTML]="msg.html"></div>
+          <details class="gp-ai-sources" *ngIf="msg.sources?.length">
+            <summary>{{ 'aiCoach.sources' | t }} ({{ msg.sources?.length }})</summary>
+            <ul>
+              <li *ngFor="let source of msg.sources">{{ source }}</li>
+            </ul>
+          </details>
           <div class="gp-msg-time tabular-nums">{{ msg.timestamp }}</div>
 
           <div class="gp-msg-suggestions" *ngIf="msg.suggestions?.length">
             <button
               *ngFor="let sug of msg.suggestions"
               type="button"
-              class="gp-sug-chip"
+              class="gp-sug-chip" [disabled]="chatbot.busy()"
               (click)="sendPrompt(sug)"
             >
               {{ sug }}
@@ -62,6 +68,7 @@
         type="text"
         class="gp-input"
         [(ngModel)]="promptText"
+        maxlength="2000"
         name="aiPromptInput"
         [placeholder]="'aiCoach.pageInputPlaceholder' | t"
         autocomplete="off"
@@ -69,7 +76,7 @@
       <button
         type="submit"
         class="btn btn-primary"
-        [disabled]="!promptText.trim() || chatbot.isTyping()"
+        [disabled]="!promptText.trim() || chatbot.busy()"
       >
         {{ (chatbot.isTyping() ? 'aiCoach.replyingBtn' : 'aiCoach.sendQuestionBtn') | t }}
       </button>

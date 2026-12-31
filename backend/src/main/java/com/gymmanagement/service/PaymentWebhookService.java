@@ -1,20 +1,18 @@
 package com.gymmanagement.service;
 
-import com.gymmanagement.config.MbBankProperties;
 import com.gymmanagement.config.SepayProperties;
-import com.gymmanagement.config.VietQrProperties;
 import com.gymmanagement.dto.request.SepayWebhookRequest;
 import com.gymmanagement.dto.response.WebhookProcessResponse;
 import com.gymmanagement.entity.Membership;
 import com.gymmanagement.entity.Payment;
 import com.gymmanagement.entity.PaymentWebhookLog;
 import com.gymmanagement.enums.MembershipStatus;
+import com.gymmanagement.enums.PaymentMethod;
 import com.gymmanagement.enums.PaymentStatus;
 import com.gymmanagement.enums.WebhookResult;
 import com.gymmanagement.repository.PaymentRepository;
 import com.gymmanagement.repository.PaymentWebhookLogRepository;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -22,64 +20,56 @@ import tools.jackson.databind.ObjectMapper;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Xử lý Webhook thông báo giao dịch MB Bank từ SePay.
- * - Bước 1: Kiểm tra chữ ký HMAC-SHA256 trên rawBody gốc: sha256=HMAC_SHA256("{timestamp}.{rawBody}", secret)
- * - Bước 2: Chống Replay Attack kết hợp hỗ trợ SePay Auto-Retry (Fibonacci 8 lần ~33 phút giữ nguyên timestamp gốc):
- *     + Tương lai > 60s hoặc quá khứ > maxRetryWindowSeconds (40 phút): từ chối ngay (REPLAY_REJECTED).
- *     + Cửa sổ tức thời (<= 5 phút): chấp nhận, chống trùng bằng txId + khóa bi quan.
- *     + Cửa sổ retry (5 phút < tuổi <= 40 phút): CHỈ chấp nhận nếu HMAC hợp lệ VÀ txId chưa từng được ghi nhận
- *       trước đó (nếu txId đã xử lý mà bị phát lại sau 5 phút -> từ chối REPLAY_REJECTED) VÀ timestamp không cũ hơn
- *       thời điểm tạo đơn Payment.
- * - Bước 3: Lưu trạng thái chi tiết vào payment_webhook_logs & trả {"success": true} để SePay dừng retry.
+ * Xác thực webhook trên nội dung gốc trước khi đọc JSON. Webhook và đối soát qua API
+ * dùng chung quy trình kiểm tra giao dịch và kích hoạt gói.
  */
 @Service
 @Slf4j
 public class PaymentWebhookService {
 
     private static final String PROVIDER_SEPAY = "SEPAY";
+    private static final String SEPAY_API_V2 = "SEPAY_API_V2";
     private static final ZoneId DEFAULT_APP_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String HMAC_ALGORITHM = "HmacSHA256";
     private static final String SIGNATURE_PREFIX = "sha256=";
-    private static final long DEFAULT_TOLERANCE_SECONDS = 300L;
-    private static final long DEFAULT_MAX_RETRY_SECONDS = 2400L;
-    private static final long DEFAULT_FUTURE_SKEW_SECONDS = 60L;
-    private static final Pattern PAYMENT_CODE_PATTERN = Pattern.compile("(?<![A-Z0-9])(GYM[A-Z0-9]{6,24})(?![A-Z0-9])", Pattern.CASE_INSENSITIVE);
+    private static final long TOLERANCE_SECONDS = 300L;
+    private static final long MAX_RETRY_SECONDS = 2400L;
+    private static final long FUTURE_SKEW_SECONDS = 60L;
+    private static final Pattern PAYMENT_CODE_PATTERN = Pattern.compile(
+            "(?<![A-Z0-9])GYM(?:(?:[\\s_-]*[A-Z0-9]){12}|[A-Z0-9]{6,24})(?![A-Z0-9])", Pattern.CASE_INSENSITIVE);
 
     private final SepayProperties sepayProperties;
-    private final MbBankProperties mbBankProperties;
-    private final VietQrProperties vietQrProperties;
     private final PaymentRepository paymentRepository;
     private final PaymentWebhookLogRepository webhookLogRepository;
     private final MembershipService membershipService;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final ActivityService activity;
 
-    @Autowired
     public PaymentWebhookService(
             SepayProperties sepayProperties,
-            MbBankProperties mbBankProperties,
-            VietQrProperties vietQrProperties,
             PaymentRepository paymentRepository,
             PaymentWebhookLogRepository webhookLogRepository,
             MembershipService membershipService,
             ObjectMapper objectMapper,
-            Clock clock
+            Clock clock, ActivityService activity
     ) {
+        this.activity = activity;
         this.sepayProperties = sepayProperties;
-        this.mbBankProperties = mbBankProperties;
-        this.vietQrProperties = vietQrProperties;
         this.paymentRepository = paymentRepository;
         this.webhookLogRepository = webhookLogRepository;
         this.membershipService = membershipService;
@@ -87,49 +77,22 @@ public class PaymentWebhookService {
         this.clock = clock != null ? clock : Clock.system(DEFAULT_APP_ZONE);
     }
 
-    public PaymentWebhookService(
-            SepayProperties sepayProperties,
-            MbBankProperties mbBankProperties,
-            VietQrProperties vietQrProperties,
-            PaymentRepository paymentRepository,
-            PaymentWebhookLogRepository webhookLogRepository,
-            MembershipService membershipService,
-            ObjectMapper objectMapper
-    ) {
-        this(sepayProperties, mbBankProperties, vietQrProperties, paymentRepository, webhookLogRepository,
-                membershipService, objectMapper, Clock.system(DEFAULT_APP_ZONE));
-    }
-
-    public PaymentWebhookService(
-            SepayProperties sepayProperties,
-            VietQrProperties vietQrProperties,
-            PaymentRepository paymentRepository,
-            PaymentWebhookLogRepository webhookLogRepository,
-            MembershipService membershipService,
-            ObjectMapper objectMapper
-    ) {
-        this(sepayProperties, null, vietQrProperties, paymentRepository, webhookLogRepository, membershipService, objectMapper);
-    }
-
     @Transactional
     public WebhookProcessResponse handleSepayWebhook(
             String rawBody,
             String signatureHeader,
-            String timestampHeader,
-            String authorizationHeader
+            String timestampHeader
     ) {
         String safeRawBody = rawBody != null ? rawBody : "";
         Long parsedTimestamp = parseTimestampSeconds(timestampHeader);
 
-        // 1. Xác thực chữ ký HMAC-SHA256 & khung thời gian trên rawBody nguyên bản
-        AuthVerification authResult = verifyAuthentication(safeRawBody, signatureHeader, timestampHeader, parsedTimestamp, authorizationHeader);
+        AuthVerification authResult = verifyAuthentication(safeRawBody, signatureHeader, parsedTimestamp);
         if (!authResult.authenticated()) {
             log.warn("Rejected SePay webhook: reason={}", authResult.reason());
             saveLog(null, safeRawBody, signatureHeader, parsedTimestamp, false, authResult.result(), authResult.reason(), null);
             return new WebhookProcessResponse(false, authResult.result(), authResult.userMessage(), null);
         }
 
-        // 2. Parse JSON sau khi chữ ký trên rawBody đã được xác minh hợp lệ
         if (!StringUtils.hasText(safeRawBody)) {
             saveLog(null, "{}", signatureHeader, parsedTimestamp, true, WebhookResult.ERROR, "Empty webhook body", null);
             return new WebhookProcessResponse(false, WebhookResult.ERROR, "Payload webhook trống", null);
@@ -145,20 +108,17 @@ public class PaymentWebhookService {
             return new WebhookProcessResponse(false, WebhookResult.ERROR, "Định dạng JSON webhook không hợp lệ", null);
         }
 
-        String txId = payload != null && payload.id() != null ? String.valueOf(payload.id()) : null;
-        if (payload == null || !StringUtils.hasText(txId)) {
+        if (payload == null || payload.id() == null || payload.id() <= 0) {
             saveLog(null, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.ERROR,
                     "Missing webhook transaction id", null);
             return new WebhookProcessResponse(false, WebhookResult.ERROR, "Payload webhook thiếu mã giao dịch id", null);
         }
 
-        // 3. Kiểm tra chống Replay nghiêm ngặt khi request rơi vào cửa sổ Retry muộn (> 5 phút):
-        // Nếu txId đã từng được xác thực và ghi nhận trước đó, mọi gói tin phát lại với timestamp cũ > 5 phút đều bị chặn!
-        boolean alreadySeenInAuditLog = webhookLogRepository
-                .existsByProviderAndProviderTransactionIdAndAuthenticatedTrue(PROVIDER_SEPAY, txId);
-        Optional<Payment> existingByTx = findExistingByTransactionId(txId);
-
-        if (authResult.delayedRetry() && (existingByTx.isPresent() || alreadySeenInAuditLog)) {
+        String txId = String.valueOf(payload.id());
+        Optional<Payment> existingByTx = paymentRepository.findByProviderTransactionId(txId);
+        // Nhật ký có thể đã ghi nhận webhook hợp lệ dù mã giao dịch chưa được gắn với thanh toán.
+        if (authResult.delayedRetry() && (existingByTx.isPresent() || webhookLogRepository
+                .existsByProviderAndProviderTransactionIdAndAuthenticatedTrue(PROVIDER_SEPAY, txId))) {
             String msg = "Replay rejected: delayed timestamp (> tolerance) for already-processed txId=" + txId;
             log.warn(msg);
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, false, WebhookResult.REPLAY_REJECTED,
@@ -167,14 +127,13 @@ public class PaymentWebhookService {
                     "Từ chối gói tin phát lại quá hạn cho giao dịch đã xử lý", null);
         }
 
-        // 4. Chỉ xử lý giao dịch tiền vào (transferType = "in")
+        // Never feed debits to the membership activation path.
         if (!"in".equalsIgnoreCase(payload.transferType())) {
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.IGNORED,
                     "Ignored outgoing/other transferType=" + payload.transferType(), null);
             return new WebhookProcessResponse(true, WebhookResult.IGNORED, "Bỏ qua giao dịch không phải tiền vào", null);
         }
 
-        // 5. Kiểm tra trùng lặp sớm trong cửa sổ tức thời (<= 5 phút)
         if (existingByTx.isPresent()) {
             Payment p = existingByTx.get();
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.DUPLICATE,
@@ -182,8 +141,7 @@ public class PaymentWebhookService {
             return new WebhookProcessResponse(true, WebhookResult.DUPLICATE, "Giao dịch đã được xử lý trước đó", p.getPaymentCode());
         }
 
-        // 6. Bóc tách mã thanh toán từ code/content/description
-        String paymentCode = extractPaymentCode(payload);
+        String paymentCode = extractPaymentCode(payload.code(), payload.content(), payload.description());
         if (paymentCode == null) {
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.PAYMENT_NOT_FOUND,
                     "Anomaly: no payment code found in transfer content/code", null);
@@ -191,17 +149,45 @@ public class PaymentWebhookService {
                     "Giao dịch bất thường: không tìm thấy mã thanh toán trong nội dung chuyển khoản", null);
         }
 
-        // 7. Chuẩn hóa thứ tự khóa chống Deadlock: khóa Membership trước, khóa Payment sau
-        Optional<Long> targetMembershipId = paymentRepository.findMembershipIdByPaymentCode(paymentCode);
-        if (targetMembershipId.isEmpty() && paymentCode.length() > 15 && paymentCode.startsWith("GYM")) {
-            String trimmed15Code = paymentCode.substring(0, 15);
-            Optional<Long> fallbackMembershipId = paymentRepository.findMembershipIdByPaymentCode(trimmed15Code);
-            if (fallbackMembershipId.isPresent()) {
-                paymentCode = trimmed15Code;
-                targetMembershipId = fallbackMembershipId;
-            }
+        if (!sepayProperties.bank().equalsIgnoreCase(payload.gateway())) {
+            saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.ACCOUNT_MISMATCH,
+                    "Unexpected bank", null);
+            return new WebhookProcessResponse(true, WebhookResult.ACCOUNT_MISMATCH, "Ngân hàng không khớp", paymentCode);
         }
+        IncomingTransfer transfer = new IncomingTransfer(txId, paymentCode, payload.accountNumber(),
+                payload.subAccount(), payload.transferAmount(), payload.referenceCode(), bankTime(payload.transactionDate()), safeRawBody);
+        return processTransfer(transfer, signatureHeader, parsedTimestamp, authResult.delayedRetry(), false);
+    }
+
+    record IncomingTransfer(String txId, String paymentCode, String accountNumber, String subAccount,
+                            BigDecimal transferAmount, String referenceCode, LocalDateTime transactionTime,
+                            String rawBody) {}
+
+    @Transactional
+    public WebhookResult processSepayApiTransfer(IncomingTransfer transfer) {
+        if (!sepayProperties.enabled() || transfer == null || !StringUtils.hasText(transfer.txId()) || !StringUtils.hasText(transfer.paymentCode())) {
+            return WebhookResult.IGNORED;
+        }
+        WebhookResult result = processTransfer(transfer, SEPAY_API_V2, clock.instant().getEpochSecond(), false, true).result();
+        // Reconciliation can run from a scheduled job or GET, outside the write interceptor.
+        if (activity != null && (result == WebhookResult.PROCESSED || result == WebhookResult.REVIEW_REQUIRED
+                || result == WebhookResult.AMOUNT_MISMATCH)) {
+            activity.changed();
+        }
+        return result;
+    }
+
+    private WebhookProcessResponse processTransfer(IncomingTransfer payload, String signatureHeader,
+                                                   Long parsedTimestamp, boolean delayedRetry, boolean fromApi) {
+        String txId = payload.txId();
+        String paymentCode = payload.paymentCode();
+        String safeRawBody = payload.rawBody();
+        // Cả hai nguồn đều khóa Membership trước Payment và xác nhận trong cùng giao dịch.
+        Optional<Long> targetMembershipId = paymentRepository.findMembershipIdByPaymentCode(paymentCode);
         if (targetMembershipId.isEmpty()) {
+            if (fromApi) {
+                return new WebhookProcessResponse(false, WebhookResult.PAYMENT_NOT_FOUND, "Không tìm thấy đơn", paymentCode);
+            }
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.PAYMENT_NOT_FOUND,
                     "Anomaly: payment code not found in database: " + paymentCode, null);
             return new WebhookProcessResponse(true, WebhookResult.PAYMENT_NOT_FOUND,
@@ -218,12 +204,22 @@ public class PaymentWebhookService {
         }
 
         Payment lockedPayment = lockedOpt.get();
-        if (lockedMembership == null) {
-            lockedMembership = lockedPayment.getMembership();
+        if (lockedMembership == null || !lockedMembership.getId().equals(lockedPayment.getMembership().getId())) {
+            throw new IllegalStateException("Không thể khóa gói đăng ký của giao dịch");
+        }
+        if (lockedPayment.getMethod() != PaymentMethod.MB_BANK) {
+            saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.IGNORED,
+                    "Payment method is not MB Bank", lockedPayment);
+            return new WebhookProcessResponse(true, WebhookResult.IGNORED, "Không phải QR MB Bank", paymentCode);
+        }
+        boolean sameReference = StringUtils.hasText(payload.referenceCode())
+                && payload.referenceCode().trim().equalsIgnoreCase(lockedPayment.getBankReferenceCode());
+        if (fromApi && (txId.equals(lockedPayment.getProviderTransactionId()) || sameReference)) {
+            return new WebhookProcessResponse(true, WebhookResult.DUPLICATE, "Giao dịch đã ghi nhận", paymentCode);
         }
 
-        // Nếu là retry muộn (> 5 phút), kiểm tra thêm: timestamp gốc của SePay không thể cũ hơn thời điểm tạo đơn Payment!
-        if (authResult.delayedRetry() && parsedTimestamp != null && lockedPayment.getCreatedAt() != null) {
+        // Chấp nhận sai lệch đồng hồ tối đa một phút so với thời điểm tạo giao dịch.
+        if (delayedRetry && parsedTimestamp != null && lockedPayment.getCreatedAt() != null) {
             long orderCreatedEpoch = lockedPayment.getCreatedAt()
                     .atZone(clock.getZone())
                     .toEpochSecond();
@@ -236,13 +232,13 @@ public class PaymentWebhookService {
             }
         }
 
-        // Kiểm tra lại txId sau khi giành được khóa bi quan (trường hợp luồng song song vừa commit trước đó)
+        // Một giao dịch khác có thể đã ghi nhận mã này trong lúc luồng hiện tại chờ khóa.
         if (txId.equals(lockedPayment.getProviderTransactionId())) {
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.DUPLICATE,
                     "Concurrent duplicate transaction already processed", lockedPayment);
             return new WebhookProcessResponse(true, WebhookResult.DUPLICATE, "Giao dịch đã được xử lý trước đó", paymentCode);
         }
-        Optional<Payment> concurrentTxOwner = findExistingByTransactionId(txId);
+        Optional<Payment> concurrentTxOwner = paymentRepository.findByProviderTransactionId(txId);
         if (concurrentTxOwner.isPresent()) {
             Payment owner = concurrentTxOwner.get();
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.DUPLICATE,
@@ -250,46 +246,65 @@ public class PaymentWebhookService {
             return new WebhookProcessResponse(true, WebhookResult.DUPLICATE, "Giao dịch ngân hàng đã được ghi nhận trước đó", owner.getPaymentCode());
         }
 
-        // 8. Đối chiếu số tài khoản MB Bank nhận tiền (che số tài khoản trong log)
-        String expectedAccountNo = normalizeAccountForCompare(resolveExpectedAccountNo(lockedPayment));
+        String expectedAccountNo = sepayProperties.account();
+        String orderRecipient = normalizeAccountForCompare(lockedPayment.getBankAccountNo());
         String incomingAccountNo = normalizeAccountForCompare(payload.accountNumber());
-        String incomingSubAccount = normalizeAccountForCompare(payload.subAccount());
-        if (StringUtils.hasText(expectedAccountNo)
-                && StringUtils.hasText(incomingAccountNo)
-                && !expectedAccountNo.equals(incomingAccountNo)
-                && (!StringUtils.hasText(incomingSubAccount) || !expectedAccountNo.equals(incomingSubAccount))) {
+        String incomingVa = StringUtils.hasText(payload.subAccount()) ? payload.subAccount().strip() : "";
+        if (!expectedAccountNo.equals(incomingAccountNo) || !sepayProperties.va().equals(incomingVa)
+                || (orderRecipient != null && !sepayProperties.recipient().equals(orderRecipient))) {
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.ACCOUNT_MISMATCH,
                     "Account mismatch: expected " + maskAccount(expectedAccountNo) + ", got " + maskAccount(payload.accountNumber()),
                     lockedPayment);
             return new WebhookProcessResponse(true, WebhookResult.ACCOUNT_MISMATCH, "Số tài khoản nhận tiền không khớp", paymentCode);
         }
 
-        // 9. Payment đã SUCCESS trước đó -> tuyệt đối không xử lý lại hoặc kích hoạt Membership lần 2
-        if (lockedPayment.getStatus() == PaymentStatus.SUCCESS) {
+        // SePay API v2 và webhook có thể dùng các ID khác nhau cho cùng một giao dịch ngân hàng.
+        if (StringUtils.hasText(payload.referenceCode())
+                && paymentRepository.existsByBankAccountNoAndBankReferenceCodeAndIdNot(
+                        lockedPayment.getBankAccountNo(), payload.referenceCode().trim(), lockedPayment.getId())) {
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.DUPLICATE,
-                    "Payment already SUCCESS; ignoring secondary/duplicate transfer txId=" + txId, lockedPayment);
-            return new WebhookProcessResponse(true, WebhookResult.DUPLICATE, "Đơn thanh toán đã hoàn tất trước đó", paymentCode);
+                    "Bank reference already recorded on another payment", lockedPayment);
+            return new WebhookProcessResponse(true, WebhookResult.DUPLICATE, "Mã tham chiếu đã được ghi nhận", paymentCode);
         }
 
-        Long transferVnd = payload.transferAmount() != null ? payload.transferAmount().longValue() : null;
-        boolean hasFraction = payload.transferAmount() != null
-                && payload.transferAmount().stripTrailingZeros().scale() > 0;
+        if (lockedPayment.getStatus() == PaymentStatus.SUCCESS
+                || lockedPayment.getStatus() == PaymentStatus.REFUND_PENDING
+                || lockedPayment.getStatus() == PaymentStatus.REFUNDED) {
+            if (!sameReference && !webhookLogRepository.existsByPaymentIdAndProviderTransactionIdAndAuthenticatedTrueAndResult(
+                    lockedPayment.getId(), txId, WebhookResult.REVIEW_REQUIRED)) {
+                saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.REVIEW_REQUIRED,
+                        "Additional transfer on settled order · " + payload.transferAmount(), lockedPayment);
+                if (activity != null) activity.notifyAdmins("Đối soát khoản chuyển thêm cho " + paymentCode
+                        + " · " + payload.transferAmount() + " VND · " + txId);
+                return new WebhookProcessResponse(true, WebhookResult.REVIEW_REQUIRED, "Cần đối soát khoản chuyển thêm", paymentCode);
+            }
+            if (!fromApi) saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.DUPLICATE,
+                    "Transfer already recorded", lockedPayment);
+            return new WebhookProcessResponse(true, WebhookResult.DUPLICATE, "Giao dịch đã ghi nhận", paymentCode);
+        }
+
+        Long transferVnd = exactVnd(payload.transferAmount());
         LocalDateTime now = LocalDateTime.now(clock);
 
-        // Lưu ý quan trọng cho Retry hợp lệ: nếu SePay ký giao dịch lúc QR CÒN HẠN (signedTime <= expiresAt),
-        // nhưng do đứt mạng nên bản retry đến lúc đồng hồ đã qua expiresAt, đánh giá hạn dựa trên thời điểm giao dịch thực (signedTime)!
-        LocalDateTime effectivePaidTime = (authResult.delayedRetry() && parsedTimestamp != null)
-                ? LocalDateTime.ofInstant(Instant.ofEpochSecond(parsedTimestamp), clock.getZone())
-                : now;
+        LocalDateTime effectivePaidTime = payload.transactionTime();
+        if (lockedPayment.getExpiresAt() == null || lockedPayment.getCreatedAt() == null
+                || effectivePaidTime == null || effectivePaidTime.isAfter(now)
+                || beforeRequest(effectivePaidTime, lockedPayment.getCreatedAt(), payload.referenceCode())) {
+            if (!webhookLogRepository.existsByPaymentIdAndProviderTransactionIdAndAuthenticatedTrueAndResult(
+                    lockedPayment.getId(), txId, WebhookResult.REVIEW_REQUIRED)) {
+                saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.REVIEW_REQUIRED,
+                        "Invalid or missing bank transaction time or payment window", lockedPayment);
+            }
+            return new WebhookProcessResponse(false, WebhookResult.IGNORED, "Cần kiểm tra thời gian giao dịch", paymentCode);
+        }
 
-        // 10. Payment đã bị hủy (FAILED) hoặc không còn ở trạng thái chờ thanh toán (REVIEW_REQUIRED, REFUNDED...)
         if (lockedPayment.getStatus() != PaymentStatus.PENDING && lockedPayment.getStatus() != PaymentStatus.EXPIRED) {
             if (lockedPayment.getStatus() == PaymentStatus.FAILED) {
-                MembershipStatus msStatus = lockedMembership != null ? lockedMembership.getStatus() : null;
+                MembershipStatus msStatus = lockedMembership.getStatus();
                 String failReason = msStatus != null && msStatus != MembershipStatus.PENDING
                         ? "Nhận được tiền chuyển khoản sau khi gói đăng ký (Membership) đã ở trạng thái " + msStatus + " – cần kiểm tra/đối soát"
                         : "Nhận được tiền chuyển khoản cho giao dịch đã hủy/thất bại – cần kiểm tra/đối soát";
-                markPaymentReviewRequired(lockedPayment, txId, payload.referenceCode(), transferVnd, failReason);
+                markPaymentReviewRequired(lockedPayment, payload, transferVnd, failReason);
                 saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.REVIEW_REQUIRED,
                         "Transfer received for FAILED/cancelled payment; marked REVIEW_REQUIRED", lockedPayment);
                 return new WebhookProcessResponse(true, WebhookResult.REVIEW_REQUIRED,
@@ -298,7 +313,7 @@ public class PaymentWebhookService {
 
             if (lockedPayment.getStatus() == PaymentStatus.REVIEW_REQUIRED) {
                 if (!StringUtils.hasText(lockedPayment.getProviderTransactionId())) {
-                    markPaymentReviewRequired(lockedPayment, txId, payload.referenceCode(), transferVnd,
+                    markPaymentReviewRequired(lockedPayment, payload, transferVnd,
                             lockedPayment.getFailureReason() != null
                                     ? lockedPayment.getFailureReason()
                                     : "Giao dịch cần kiểm tra/đối soát thủ công");
@@ -315,12 +330,8 @@ public class PaymentWebhookService {
                     "Nhận được tiền cho giao dịch ở trạng thái " + lockedPayment.getStatus() + " (cần kiểm tra)", paymentCode);
         }
 
-        // 11. Giao dịch thực sự phát sinh sau khi Payment đã hết hạn -> chuyển sang REVIEW_REQUIRED
-        boolean isExpiredAtTransferTime = lockedPayment.getExpiresAt() != null
-                && effectivePaidTime.isAfter(lockedPayment.getExpiresAt());
-        boolean isExpiredWithoutValidRetry = lockedPayment.getStatus() == PaymentStatus.EXPIRED && !authResult.delayedRetry();
-        if (isExpiredAtTransferTime || isExpiredWithoutValidRetry) {
-            markPaymentReviewRequired(lockedPayment, txId, payload.referenceCode(), transferVnd,
+        if (effectivePaidTime.isAfter(lockedPayment.getExpiresAt())) {
+            markPaymentReviewRequired(lockedPayment, payload, transferVnd,
                     "Nhận được tiền chuyển khoản sau khi giao dịch QR đã hết hạn – cần kiểm tra/đối soát");
 
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.REVIEW_REQUIRED,
@@ -329,12 +340,10 @@ public class PaymentWebhookService {
                     "Giao dịch đến sau khi đã hết hạn thanh toán (chuyển sang cần kiểm tra)", paymentCode);
         }
 
-        // 12. Kiểm tra lại trạng thái Membership sau khi giữ khóa: nếu không còn PENDING (ví dụ CANCELLED), đưa vào REVIEW_REQUIRED, tuyệt đối không kích hoạt và không đánh dấu FAILED
-        if (lockedMembership != null
-                && lockedMembership.getStatus() != null
-                && lockedMembership.getStatus() != MembershipStatus.PENDING) {
+        if (lockedMembership.getStatus() != MembershipStatus.PENDING || lockedMembership.awaitingConfirmation()
+                || lockedMembership.orderExpiredAt(effectivePaidTime)) {
             MembershipStatus msStatus = lockedMembership.getStatus();
-            markPaymentReviewRequired(lockedPayment, txId, payload.referenceCode(), transferVnd,
+            markPaymentReviewRequired(lockedPayment, payload, transferVnd,
                     "Nhận được tiền chuyển khoản nhưng gói đăng ký (Membership) không ở trạng thái chờ thanh toán ("
                             + msStatus + ") – cần kiểm tra/đối soát");
             saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.REVIEW_REQUIRED,
@@ -344,9 +353,28 @@ public class PaymentWebhookService {
                     paymentCode);
         }
 
-        // 13. Sai số tiền chuyển khoản -> chuyển sang REVIEW_REQUIRED, không kích hoạt Membership
-        if (transferVnd == null || hasFraction || !transferVnd.equals(lockedPayment.getAmount())) {
-            markPaymentReviewRequired(lockedPayment, txId, payload.referenceCode(), transferVnd,
+        if (!lockedPayment.getMember().getId().equals(lockedMembership.getMember().getId())
+                || !lockedPayment.getGymPackage().getId().equals(lockedMembership.getGymPackage().getId())
+                || lockedPayment.getAmount() == null || lockedPayment.getAmount() != lockedMembership.paymentAmountVnd()) {
+            markPaymentReviewRequired(lockedPayment, payload, transferVnd,
+                    "Hội viên, gói tập hoặc giá đăng ký không khớp giao dịch. Cần đối soát.");
+            saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.REVIEW_REQUIRED,
+                    "Payment and membership details differ", lockedPayment);
+            return new WebhookProcessResponse(true, WebhookResult.REVIEW_REQUIRED,
+                    lockedPayment.getFailureReason(), paymentCode);
+        }
+
+        if (!lockedMembership.getMember().canUseGym()) {
+            markPaymentReviewRequired(lockedPayment, payload, transferVnd,
+                    "Đã nhận tiền khi hồ sơ hoặc tài khoản hội viên không hoạt động. Cần đối soát.");
+            saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.REVIEW_REQUIRED,
+                    "Member unavailable at settlement", lockedPayment);
+            return new WebhookProcessResponse(true, WebhookResult.REVIEW_REQUIRED,
+                    lockedPayment.getFailureReason(), paymentCode);
+        }
+
+        if (transferVnd == null || transferVnd <= 0 || !transferVnd.equals(lockedPayment.getAmount())) {
+            markPaymentReviewRequired(lockedPayment, payload, transferVnd,
                     "Sai số tiền chuyển khoản: nhận " + payload.transferAmount()
                             + " VND, yêu cầu " + lockedPayment.getAmount() + " VND");
 
@@ -356,9 +384,34 @@ public class PaymentWebhookService {
                     "Số tiền chuyển khoản không khớp (đã chuyển sang cần kiểm tra)", paymentCode);
         }
 
-        // 14. Hợp lệ 100%: cập nhật Payment SUCCESS & kích hoạt đăng ký / gia hạn Membership trong cùng Transaction
+        String conflict = membershipService.activationConflict(lockedMembership);
+        if (conflict != null) {
+            markPaymentReviewRequired(lockedPayment, payload, transferVnd, conflict);
+            saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.REVIEW_REQUIRED,
+                    conflict, lockedPayment);
+            return new WebhookProcessResponse(true, WebhookResult.REVIEW_REQUIRED, conflict, paymentCode);
+        }
+
+        // An earlier, on-time transfer can be discovered after a replacement QR was issued.
+        if (lockedPayment.getStatus() == PaymentStatus.EXPIRED) {
+            if (paymentRepository.existsByMembershipIdAndStatusIn(lockedMembership.getId(),
+                    java.util.List.of(PaymentStatus.SUCCESS, PaymentStatus.REFUND_PENDING, PaymentStatus.REVIEW_REQUIRED))) {
+                markPaymentReviewRequired(lockedPayment, payload, transferVnd,
+                        "Gói đã có giao dịch khác cần đối soát.");
+                saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.REVIEW_REQUIRED,
+                        "Another receipt exists for membership", lockedPayment);
+                return new WebhookProcessResponse(true, WebhookResult.REVIEW_REQUIRED,
+                        lockedPayment.getFailureReason(), paymentCode);
+            }
+            for (Payment replacement : paymentRepository.findByMembershipIdAndStatusForUpdate(
+                    lockedMembership.getId(), PaymentStatus.PENDING)) {
+                replacement.setStatus(PaymentStatus.EXPIRED);
+                replacement.setFailureReason("Gói đã được thanh toán bằng mã QR trước đó.");
+            }
+            paymentRepository.flush();
+        }
         lockedPayment.setStatus(PaymentStatus.SUCCESS);
-        lockedPayment.setPaidAt(now);
+        lockedPayment.setPaidAt(effectivePaidTime);
         lockedPayment.setProvider(PROVIDER_SEPAY);
         lockedPayment.setProviderTransactionId(txId);
         lockedPayment.setBankReferenceCode(payload.referenceCode());
@@ -366,124 +419,40 @@ public class PaymentWebhookService {
         lockedPayment.setFailureReason(null);
         paymentRepository.save(lockedPayment);
 
-        Long membershipIdToActivate = lockedMembership != null
-                ? lockedMembership.getId()
-                : lockedPayment.getMembership().getId();
-        membershipService.activateMembership(membershipIdToActivate);
+        membershipService.activateMembership(lockedMembership.getId());
 
-        String auditNote = authResult.delayedRetry()
-                ? "Payment confirmed via legitimate delayed SePay retry and membership activated"
-                : "Payment confirmed via MB Bank SePay webhook and membership activated";
+        String channel = fromApi ? "SePay API v2" : (delayedRetry ? "delayed SePay retry" : "MB Bank SePay webhook");
+        String auditNote = "Payment confirmed via " + channel + " and membership activated";
         saveLog(txId, safeRawBody, signatureHeader, parsedTimestamp, true, WebhookResult.PROCESSED,
                 auditNote, lockedPayment);
-        log.info("Processed SePay webhook txId={} for paymentCode={} (delayedRetry={})",
-                txId, paymentCode, authResult.delayedRetry());
+        log.info("Processed SePay transfer txId={} for paymentCode={} (delayedRetry={})",
+                txId, paymentCode, delayedRetry);
 
         return new WebhookProcessResponse(true, WebhookResult.PROCESSED,
                 "Thanh toán thành công và đã kích hoạt gói tập", paymentCode);
     }
 
-    /**
-     * Xác nhận giao dịch thành công từ đối soát chủ động SePay API v2 (hỗ trợ chạy trực tiếp trên localhost không cần ngrok).
-     * Khóa theo đúng thứ tự Membership -> Payment để chống xử lý trùng lặp và chống deadlock.
-     */
-    @Transactional
-    public boolean confirmPaymentFromSepayApi(
-            Long paymentId,
-            String txId,
-            String accountNumber,
-            String va,
-            long amountInVnd,
-            String referenceNumber,
-            String rawItemJson
-    ) {
-        if (paymentId == null || !StringUtils.hasText(txId)) {
-            return false;
+    private static LocalDateTime bankTime(String text) {
+        if (!StringUtils.hasText(text)) return null;
+        try {
+            return LocalDateTime.parse(text.trim(), SepayReconciliationService.BANK_TIME);
+        } catch (DateTimeParseException invalidTime) {
+            return null;
         }
-
-        Optional<Long> targetMembershipId = paymentRepository.findMembershipIdById(paymentId);
-        if (targetMembershipId.isEmpty()) {
-            return false;
-        }
-
-        Membership lockedMembership = membershipService.lockMembership(targetMembershipId.get()).orElse(null);
-        Optional<Payment> lockedOpt = paymentRepository.findByIdForUpdate(paymentId);
-        if (lockedOpt.isEmpty()) {
-            return false;
-        }
-
-        Payment lockedPayment = lockedOpt.get();
-        if (lockedMembership == null) {
-            lockedMembership = lockedPayment.getMembership();
-        }
-
-        if (lockedPayment.getStatus() == PaymentStatus.SUCCESS) {
-            return true;
-        }
-        if (lockedPayment.getStatus() != PaymentStatus.PENDING) {
-            return false;
-        }
-
-        Optional<Payment> concurrentTxOwner = findExistingByTransactionId(txId);
-        if (concurrentTxOwner.isPresent() && !concurrentTxOwner.get().getId().equals(lockedPayment.getId())) {
-            return false;
-        }
-
-        String expectedAccountNo = normalizeAccountForCompare(resolveExpectedAccountNo(lockedPayment));
-        String incomingAccountNo = normalizeAccountForCompare(accountNumber);
-        String incomingVa = normalizeAccountForCompare(va);
-        if (StringUtils.hasText(expectedAccountNo)
-                && (StringUtils.hasText(incomingAccountNo) || StringUtils.hasText(incomingVa))) {
-            boolean matchAcc = StringUtils.hasText(incomingAccountNo) && expectedAccountNo.equals(incomingAccountNo);
-            boolean matchVa = StringUtils.hasText(incomingVa) && expectedAccountNo.equals(incomingVa);
-            if (!matchAcc && !matchVa) {
-                return false;
-            }
-        }
-
-        if (amountInVnd < lockedPayment.getAmount()) {
-            return false;
-        }
-
-        if (lockedMembership != null
-                && lockedMembership.getStatus() != null
-                && lockedMembership.getStatus() != MembershipStatus.PENDING) {
-            return false;
-        }
-
-        LocalDateTime now = LocalDateTime.now(clock);
-        lockedPayment.setStatus(PaymentStatus.SUCCESS);
-        lockedPayment.setPaidAt(now);
-        lockedPayment.setProvider(PROVIDER_SEPAY);
-        lockedPayment.setProviderTransactionId(txId);
-        lockedPayment.setBankReferenceCode(referenceNumber);
-        lockedPayment.setReceivedAmount(amountInVnd);
-        lockedPayment.setFailureReason(null);
-        paymentRepository.save(lockedPayment);
-
-        Long membershipIdToActivate = lockedMembership != null
-                ? lockedMembership.getId()
-                : lockedPayment.getMembership().getId();
-        membershipService.activateMembership(membershipIdToActivate);
-
-        saveLog(txId, rawItemJson, "SEPAY_API_V2", clock.instant().getEpochSecond(), true,
-                WebhookResult.PROCESSED,
-                "Payment confirmed via SePay API v2 active check and membership activated", lockedPayment);
-        log.info("Confirmed payment via SePay API v2 txId={} for paymentCode={}", txId, lockedPayment.getPaymentCode());
-        return true;
     }
 
-    public boolean isTransactionIdAlreadyUsedOnOtherPayment(String txId, Long currentPaymentId) {
-        if (!StringUtils.hasText(txId)) {
-            return false;
-        }
-        return findExistingByTransactionId(txId)
-                .map(p -> !p.getId().equals(currentPaymentId))
-                .orElse(false);
+    // MB can report a whole minute (HH:mm:00). Only allow that same minute with a bank reference.
+    private static boolean beforeRequest(LocalDateTime transfer, LocalDateTime requested, String reference) {
+        if (!transfer.isBefore(requested.withNano(0))) return false;
+        return !StringUtils.hasText(reference) || !transfer.equals(requested.withSecond(0).withNano(0));
     }
 
-    public String resolveExpectedAccountForPayment(Payment payment) {
-        return normalizeAccountForCompare(resolveExpectedAccountNo(payment));
+    private static Long exactVnd(BigDecimal amount) {
+        try {
+            return amount == null ? null : amount.longValueExact();
+        } catch (ArithmeticException invalidAmount) {
+            return null;
+        }
     }
 
     /**
@@ -502,136 +471,25 @@ public class PaymentWebhookService {
         }
     }
 
-    private AuthVerification verifyAuthentication(
-            String rawBody,
-            String signatureHeader,
-            String timestampHeader,
-            Long parsedTimestamp,
-            String authorizationHeader
-    ) {
-        String configuredHmacSecret = sepayProperties != null ? sepayProperties.webhookSecret() : null;
-        String configuredApiKey = sepayProperties != null ? sepayProperties.webhookApiKey() : null;
-        boolean hasHmacSecret = isConfiguredSecret(configuredHmacSecret);
-        boolean hasApiKey = isConfiguredSecret(configuredApiKey);
-
-        // Nếu SePay gửi Authorization: Apikey <key> (không có X-SePay-Signature), cho phép xác thực bằng SEPAY_WEBHOOK_API_KEY
-        // (hoặc fallback sang SEPAY_WEBHOOK_SECRET nếu người dùng điền API key vào biến SEPAY_WEBHOOK_SECRET)
-        if (!StringUtils.hasText(signatureHeader) && StringUtils.hasText(authorizationHeader)) {
-            if (hasApiKey && isLegacyApiKeyValid(configuredApiKey, authorizationHeader)) {
-                return new AuthVerification(true, false, WebhookResult.PROCESSED, "SePay Apikey verified", null);
-            }
-            if (!hasApiKey && hasHmacSecret && isLegacyApiKeyValid(configuredHmacSecret, authorizationHeader)) {
-                return new AuthVerification(true, false, WebhookResult.PROCESSED, "SePay Apikey verified (secret fallback)", null);
-            }
+    private AuthVerification verifyAuthentication(String rawBody, String signature, Long timestamp) {
+        if (!sepayProperties.enabled() || timestamp == null || !StringUtils.hasText(signature)) {
+            return new AuthVerification(false, false, WebhookResult.UNAUTHORIZED,
+                    "SePay disabled or missing signature or timestamp", "Thiếu thông tin xác thực webhook");
+        }
+        String expected = computeSepaySignature(sepayProperties.webhookSecret(), timestamp, rawBody);
+        if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                signature.strip().getBytes(StandardCharsets.UTF_8))) {
+            return new AuthVerification(false, false, WebhookResult.UNAUTHORIZED,
+                    "HMAC-SHA256 signature mismatch", "Chữ ký xác thực webhook không hợp lệ");
         }
 
-        String effectiveHmacSecret = hasHmacSecret
-                ? configuredHmacSecret
-                : (StringUtils.hasText(signatureHeader) && hasApiKey ? configuredApiKey : null);
-
-        if (isConfiguredSecret(effectiveHmacSecret)) {
-            if (!StringUtils.hasText(signatureHeader) || !StringUtils.hasText(timestampHeader) || parsedTimestamp == null) {
-                return new AuthVerification(false, false, WebhookResult.UNAUTHORIZED,
-                        "Missing X-SePay-Signature or X-SePay-Timestamp header",
-                        "Thiếu chữ ký xác thực hoặc mốc thời gian webhook");
-            }
-
-            String trimmedSig = signatureHeader.trim();
-            if (!trimmedSig.regionMatches(true, 0, SIGNATURE_PREFIX, 0, SIGNATURE_PREFIX.length())) {
-                return new AuthVerification(false, false, WebhookResult.UNAUTHORIZED,
-                        "Invalid X-SePay-Signature format",
-                        "Định dạng chữ ký webhook không hợp lệ");
-            }
-
-            // BƯỚC 1: Luôn kiểm tra chữ ký mật mã HMAC-SHA256 TRƯỚC TIÊN để loại bỏ mọi webhook giả mạo
-            String normalizedProvided = SIGNATURE_PREFIX + trimmedSig.substring(SIGNATURE_PREFIX.length()).trim().toLowerCase();
-            String expected = computeSepaySignature(effectiveHmacSecret, parsedTimestamp, rawBody);
-
-            boolean validSignature = MessageDigest.isEqual(
-                    expected.getBytes(StandardCharsets.UTF_8),
-                    normalizedProvided.getBytes(StandardCharsets.UTF_8)
-            );
-            if (!validSignature) {
-                return new AuthVerification(false, false, WebhookResult.UNAUTHORIZED,
-                        "HMAC-SHA256 signature mismatch",
-                        "Chữ ký xác thực webhook không hợp lệ");
-            }
-
-            // BƯỚC 2: Kiểm tra cửa sổ thời gian 2 tầng (Fresh <= 300s, Controlled Retry <= 2400s cho Fibonacci retry SePay)
-            long tolerance = sepayProperties.timestampToleranceSeconds() > 0
-                    ? sepayProperties.timestampToleranceSeconds()
-                    : DEFAULT_TOLERANCE_SECONDS;
-            long maxRetryWindow = sepayProperties.maxRetryWindowSeconds() > 0
-                    ? sepayProperties.maxRetryWindowSeconds()
-                    : DEFAULT_MAX_RETRY_SECONDS;
-            long futureSkew = sepayProperties.futureSkewSeconds() > 0
-                    ? sepayProperties.futureSkewSeconds()
-                    : DEFAULT_FUTURE_SKEW_SECONDS;
-
-            long nowEpochSeconds = clock.instant().getEpochSecond();
-            long ageSeconds = nowEpochSeconds - parsedTimestamp;
-
-            if (ageSeconds < -futureSkew) {
-                return new AuthVerification(false, false, WebhookResult.REPLAY_REJECTED,
-                        "Webhook timestamp is in the future: skew=" + ageSeconds + "s",
-                        "Mốc thời gian webhook vượt quá thời gian máy chủ");
-            }
-            if (ageSeconds > maxRetryWindow) {
-                return new AuthVerification(false, false, WebhookResult.REPLAY_REJECTED,
-                        "Webhook timestamp older than max retry window (" + maxRetryWindow + "s): age=" + ageSeconds + "s",
-                        "Yêu cầu webhook đã quá thời hạn chấp nhận retry");
-            }
-
-            boolean isDelayedRetry = ageSeconds > tolerance;
-            return new AuthVerification(true, isDelayedRetry, WebhookResult.PROCESSED,
-                    isDelayedRetry ? "HMAC verified (within bounded retry window)" : "HMAC verified", null);
+        long ageSeconds = clock.instant().getEpochSecond() - timestamp;
+        if (ageSeconds < -FUTURE_SKEW_SECONDS || ageSeconds > MAX_RETRY_SECONDS) {
+            return new AuthVerification(false, false, WebhookResult.REPLAY_REJECTED,
+                    "Webhook timestamp outside retry window: age=" + ageSeconds + "s",
+                    "Mốc thời gian webhook nằm ngoài khoảng cho phép");
         }
-
-        // Fallback cho môi trường cấu hình xác thực SePay API Key (Header Authorization: Apikey <key>)
-        if (hasApiKey && isLegacyApiKeyValid(configuredApiKey, authorizationHeader)) {
-            return new AuthVerification(true, false, WebhookResult.PROCESSED, "SePay Apikey verified", null);
-        }
-
-        return new AuthVerification(false, false, WebhookResult.UNAUTHORIZED,
-                "Webhook secret not configured or invalid credentials",
-                "Xác thực webhook không hợp lệ");
-    }
-
-    private boolean isConfiguredSecret(String value) {
-        if (!StringUtils.hasText(value)) {
-            return false;
-        }
-        String lower = value.trim().toLowerCase();
-        return !lower.startsWith("your-") && !lower.startsWith("change-me");
-    }
-
-    private boolean isLegacyApiKeyValid(String configuredKey, String authorizationHeader) {
-        if (!StringUtils.hasText(authorizationHeader) || !StringUtils.hasText(configuredKey)) {
-            return false;
-        }
-        String normalizedExpected = extractRawApiKey(configuredKey);
-        String providedKey = extractRawApiKey(authorizationHeader);
-        if (!StringUtils.hasText(normalizedExpected) || !StringUtils.hasText(providedKey)) {
-            return false;
-        }
-        return MessageDigest.isEqual(
-                normalizedExpected.getBytes(StandardCharsets.UTF_8),
-                providedKey.getBytes(StandardCharsets.UTF_8)
-        );
-    }
-
-    private static String extractRawApiKey(String raw) {
-        String trimmed = raw.trim();
-        if (trimmed.regionMatches(true, 0, "Apikey ", 0, 7)) {
-            return trimmed.substring(7).trim();
-        }
-        if (trimmed.regionMatches(true, 0, "Api-Key ", 0, 8)) {
-            return trimmed.substring(8).trim();
-        }
-        if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return trimmed.substring(7).trim();
-        }
-        return trimmed;
+        return new AuthVerification(true, ageSeconds > TOLERANCE_SECONDS, WebhookResult.PROCESSED, null, null);
     }
 
     private static String normalizeAccountForCompare(String raw) {
@@ -639,27 +497,6 @@ public class PaymentWebhookService {
             return null;
         }
         return raw.trim().replaceAll("[\\s-]+", "");
-    }
-
-    private Optional<Payment> findExistingByTransactionId(String txId) {
-        Optional<Payment> byTx = paymentRepository.findByProviderTransactionId(txId);
-        if (byTx.isPresent()) {
-            return byTx;
-        }
-        return paymentRepository.findByProviderAndProviderTransactionId(PROVIDER_SEPAY, txId);
-    }
-
-    private String resolveExpectedAccountNo(Payment lockedPayment) {
-        if (mbBankProperties != null && isConfiguredSecret(mbBankProperties.accountNumber())) {
-            return mbBankProperties.accountNumber().trim();
-        }
-        if (StringUtils.hasText(lockedPayment.getBankAccountNo())) {
-            return lockedPayment.getBankAccountNo().trim();
-        }
-        if (vietQrProperties != null && isConfiguredSecret(vietQrProperties.accountNo())) {
-            return vietQrProperties.accountNo().trim();
-        }
-        return null;
     }
 
     private static String maskAccount(String accountNo) {
@@ -674,49 +511,33 @@ public class PaymentWebhookService {
     }
 
     private Long parseTimestampSeconds(String timestampHeader) {
-        if (!StringUtils.hasText(timestampHeader)) {
-            return null;
-        }
-        try {
-            return Long.parseLong(timestampHeader.trim());
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        return timestampHeader != null && timestampHeader.matches("[0-9]{10}") ? Long.valueOf(timestampHeader) : null;
     }
 
-    private String extractPaymentCode(SepayWebhookRequest payload) {
-        if (StringUtils.hasText(payload.code())) {
-            String candidate = payload.code().trim().toUpperCase();
-            if (candidate.startsWith("GYM")) {
-                return candidate;
+    static String extractPaymentCode(String... fields) {
+        String code = null;
+        for (String field : fields) {
+            if (!StringUtils.hasText(field)) {
+                continue;
+            }
+            Matcher matcher = PAYMENT_CODE_PATTERN.matcher(field);
+            while (matcher.find()) {
+                String candidate = matcher.group().replaceAll("[\\s_-]", "").toUpperCase(Locale.ROOT);
+                if (code != null && !code.equals(candidate)) {
+                    return null;
+                }
+                code = candidate;
             }
         }
-        if (StringUtils.hasText(payload.content())) {
-            Matcher matcher = PAYMENT_CODE_PATTERN.matcher(payload.content());
-            if (matcher.find()) {
-                return matcher.group(1).toUpperCase();
-            }
-        }
-        if (StringUtils.hasText(payload.description())) {
-            Matcher matcher = PAYMENT_CODE_PATTERN.matcher(payload.description());
-            if (matcher.find()) {
-                return matcher.group(1).toUpperCase();
-            }
-        }
-        return null;
+        return code;
     }
 
-    private void markPaymentReviewRequired(
-            Payment lockedPayment,
-            String txId,
-            String referenceCode,
-            Long receivedAmount,
-            String failureReason
-    ) {
+    private void markPaymentReviewRequired(Payment lockedPayment, IncomingTransfer transfer,
+                                           Long receivedAmount, String failureReason) {
         lockedPayment.setStatus(PaymentStatus.REVIEW_REQUIRED);
         lockedPayment.setProvider(PROVIDER_SEPAY);
-        lockedPayment.setProviderTransactionId(txId);
-        lockedPayment.setBankReferenceCode(referenceCode);
+        lockedPayment.setProviderTransactionId(transfer.txId());
+        lockedPayment.setBankReferenceCode(transfer.referenceCode());
         lockedPayment.setReceivedAmount(receivedAmount);
         lockedPayment.setFailureReason(failureReason);
         paymentRepository.save(lockedPayment);

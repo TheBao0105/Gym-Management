@@ -19,14 +19,20 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/packages")
 @RequiredArgsConstructor
 @Tag(name = "Gym Packages", description = "Quản lý mẫu gói tập phòng Gym")
 public class PackageController {
 
     private final PackageService packageService;
 
-    @GetMapping
+    @GetMapping("/public/packages")
+    @Operation(summary = "Danh sách gói đang mở bán cho khách chưa đăng nhập")
+    public ResponseEntity<ApiResponse<PageResponse<PackageResponse.Offer>>> publicPackages(
+            @RequestParam(defaultValue = "0") int page) {
+        return ResponseEntity.ok(ApiResponse.ok(packageService.getPublicPackages(page)));
+    }
+
+    @GetMapping("/packages")
     @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE', 'MEMBER')")
     @Operation(summary = "Danh sách gói tập có tìm kiếm, lọc và phân trang")
     public ResponseEntity<ApiResponse<PageResponse<PackageResponse>>> getPackages(
@@ -43,14 +49,14 @@ public class PackageController {
         ));
     }
 
-    @GetMapping("/{id}")
+    @GetMapping("/packages/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'EMPLOYEE', 'MEMBER')")
     @Operation(summary = "Xem chi tiết gói tập")
     public ResponseEntity<ApiResponse<PackageResponse>> getPackageById(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.ok(packageService.getPackageById(id)));
     }
 
-    @PostMapping
+    @PostMapping("/packages")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Tạo gói tập mới (ADMIN)")
     public ResponseEntity<ApiResponse<PackageResponse>> createPackage(@Valid @RequestBody CreatePackageRequest request) {
@@ -58,7 +64,7 @@ public class PackageController {
                 .body(ApiResponse.ok("Tạo gói tập thành công", packageService.createPackage(request)));
     }
 
-    @PutMapping("/{id}")
+    @PutMapping("/packages/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Cập nhật thông tin gói tập (ADMIN)")
     public ResponseEntity<ApiResponse<PackageResponse>> updatePackage(
@@ -68,7 +74,7 @@ public class PackageController {
         return ResponseEntity.ok(ApiResponse.ok("Cập nhật gói tập thành công", packageService.updatePackage(id, request)));
     }
 
-    @PatchMapping("/{id}/status")
+    @PatchMapping("/packages/{id}/status")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Kích hoạt hoặc ngừng kinh doanh gói tập (ADMIN)")
     public ResponseEntity<ApiResponse<PackageResponse>> updatePackageStatus(
@@ -81,7 +87,7 @@ public class PackageController {
         ));
     }
 
-    @DeleteMapping("/{id}")
+    @DeleteMapping("/packages/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Xóa mềm gói tập chưa phát sinh Membership (ADMIN)")
     public ResponseEntity<ApiResponse<Void>> deletePackage(@PathVariable Long id) {

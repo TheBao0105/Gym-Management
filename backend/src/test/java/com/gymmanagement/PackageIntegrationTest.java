@@ -27,6 +27,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -92,25 +93,29 @@ class PackageIntegrationTest {
                 new BigDecimal("1200000"),
                 30,
                 1,
-                PackageCategory.BASIC,
+                PackageCategory.PREMIUM,
                 1,
-                false,
                 false,
                 false
         );
 
+        ObjectNode payload = objectMapper.valueToTree(createReq);
+        payload.put("allowGuests", true);
         MvcResult createRes = mockMvc.perform(post("/packages")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(createReq)))
+                        .content(objectMapper.writeValueAsString(payload)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.code").value("TEST-01M"))
+                .andExpect(jsonPath("$.data.allowGuests").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.data.durationDays").value(30))
                 .andReturn();
 
         JsonNode created = objectMapper.readTree(createRes.getResponse().getContentAsString());
         long pkgId = created.path("data").path("id").asLong();
+        assertThat(jdbcTemplate.queryForObject("SELECT allow_guests FROM gym_packages WHERE id=?",
+                Boolean.class, pkgId)).isFalse();
 
         mockMvc.perform(get("/packages")
                         .header("Authorization", "Bearer " + employeeToken)
@@ -152,9 +157,8 @@ class PackageIntegrationTest {
                 null,
                 30,
                 1,
-                PackageCategory.BASIC,
+                PackageCategory.SELF,
                 0,
-                false,
                 false,
                 false
         );
@@ -184,7 +188,7 @@ class PackageIntegrationTest {
                         .content(objectMapper.writeValueAsString(new UpdatePackageRequest(
                                 "Gói Lưu Lịch Sử Mới", "Mới", List.of("Tập tự do"),
                                 new BigDecimal("1500000.00"), null, 30, 1,
-                                PackageCategory.BASIC, 0, false, false, false
+                                PackageCategory.SELF, 0, false, false
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.price").value(1500000.00));
@@ -204,11 +208,72 @@ class PackageIntegrationTest {
     }
 
     @Test
+    void catalogueShowsAllFourTiersButPtCanOnlyBePurchasedAfterGymAccessEnds() throws Exception {
+        for (String token : List.of(adminToken, employeeToken, memberToken)) {
+            mockMvc.perform(get("/packages").param("size", "100").param("status", "ACTIVE")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.content[*].code", org.hamcrest.Matchers.hasItems(
+                            "SELF-30D", "SELF-90D", "STD-30D", "STD-90D", "VIP-30D", "VIP-90D",
+                            "PT-01S", "PT-05S", "PT-10S", "PT-30S")));
+        }
+        jdbcTemplate.update("""
+                INSERT INTO memberships(member_id, package_id, package_name, duration_months, duration_days,
+                                        price_at_purchase, start_date, end_date, status, access_category)
+                SELECT ?, id, name, duration_months, duration_days, price, GETDATE(), DATEADD(day,29,GETDATE()),
+                       'ACTIVE', category FROM gym_packages WHERE code='SELF-30D'
+                """, testMemberId);
+        Long ptId = jdbcTemplate.queryForObject("SELECT id FROM gym_packages WHERE code='PT-05S'", Long.class);
+        String order = "{\"packageId\":" + ptId + ",\"expectedPrice\":2000000}";
+        mockMvc.perform(post("/memberships").header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(order))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("đã có gói tập")));
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM memberships WHERE member_id=?",
+                Integer.class, testMemberId)).isOne();
+
+        assertThat(jdbcTemplate.update("""
+                UPDATE memberships SET status='EXPIRED', start_date=DATEADD(day,-30,GETDATE()),
+                    end_date=DATEADD(day,-1,GETDATE()) WHERE member_id=? AND status='ACTIVE'
+                """, testMemberId)).isOne();
+        mockMvc.perform(post("/memberships").header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(order))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.ptOnly").value(true))
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.ptSessionsIncluded").value(5))
+                .andExpect(jsonPath("$.data.ptSessionsRemaining").value(0));
+    }
+
+    @Test
+    void guestsCanOnlyReadPublicFieldsOfAvailablePackages() throws Exception {
+        jdbcTemplate.update("UPDATE gym_packages SET status='INACTIVE' WHERE code='SELF-90D'");
+        jdbcTemplate.update("UPDATE gym_packages SET deleted=1 WHERE code='STD-90D'");
+        var result = mockMvc.perform(get("/public/packages").param("status", "INACTIVE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").isNotEmpty())
+                .andReturn().getResponse();
+        var offers = objectMapper.readTree(result.getContentAsString()).path("data").path("content");
+        List<Long> available = jdbcTemplate.queryForList("""
+                SELECT id FROM gym_packages WHERE status='ACTIVE' AND deleted=0
+                AND category IN ('SELF','STANDARD','PREMIUM','PT_ONLY') ORDER BY duration_days, price, id
+                """, Long.class);
+        assertThat(offers).extracting(offer -> offer.path("id").asLong()).containsExactlyElementsOf(available);
+        for (var offer : offers) {
+            assertThat(offer.propertyNames()).containsExactlyInAnyOrder("id", "name", "description", "price",
+                    "durationDays", "benefits", "category", "ptSessionsIncluded", "groupClasses", "allowSauna");
+        }
+        mockMvc.perform(post("/public/packages")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/packages")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/packages/{id}", available.getFirst())).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void roleAccessAndValidationChecks() throws Exception {
         // EMPLOYEE & MEMBER cannot create/update/delete
         CreatePackageRequest validReq = new CreatePackageRequest(
                 "FORB-01", "Forbidden Pkg", null, null,
-                new BigDecimal("500000"), null, 30, 1, null, 0, false, false, false
+                new BigDecimal("500000"), null, 30, 1, null, 0, false, false
         );
 
         mockMvc.perform(post("/packages")
@@ -230,7 +295,7 @@ class PackageIntegrationTest {
         // Invalid price <= 0 returns 400
         CreatePackageRequest invalidReq = new CreatePackageRequest(
                 "INV-01", "Invalid Pkg", null, null,
-                BigDecimal.ZERO, null, 0, 1, null, 0, false, false, false
+                BigDecimal.ZERO, null, 0, 1, null, 0, false, false
         );
         mockMvc.perform(post("/packages")
                         .header("Authorization", "Bearer " + adminToken)

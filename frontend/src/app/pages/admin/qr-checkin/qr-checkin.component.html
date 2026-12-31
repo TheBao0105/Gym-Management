@@ -27,7 +27,7 @@
           <button
             type="button"
             class="btn btn-secondary btn-sm"
-            [disabled]="decodingImage() || scanning()"
+            [disabled]="scanBusy()"
             (click)="qrImageInput.click()"
           >
             {{ (decodingImage() ? 'checkin.scanningImageBtn' : 'checkin.scanFromImageBtn') | t }}
@@ -36,7 +36,7 @@
             type="button"
             class="btn btn-sm"
             [ngClass]="cameraActive() ? 'btn-danger' : 'btn-primary'"
-            [disabled]="startingCamera()"
+            [disabled]="startingCamera() || !!manualPreview()"
             (click)="toggleCamera()"
           >
             {{ (startingCamera() ? 'checkin.openingCamera' : (cameraActive() ? 'checkin.stopCameraBtn' : 'checkin.startCameraBtn')) | t }}
@@ -82,6 +82,7 @@
         <div class="gp-video-wrap">
           <video
             #cameraVideo
+            [srcObject]="mediaStream"
             autoplay
             playsinline
             muted
@@ -104,6 +105,7 @@
             type="text"
             class="gp-input mono"
             [(ngModel)]="scanCode"
+            [disabled]="scanBusy()"
             name="scanCode"
             [placeholder]="'checkin.codeInputPlaceholder' | t"
             autofocus
@@ -113,7 +115,7 @@
         <div class="gp-scan-row">
           <div class="gp-field" style="flex:1;">
             <label class="gp-label">{{ 'checkin.methodLabel' | t }}</label>
-            <select class="gp-select" [(ngModel)]="scanMethod" name="scanMethod">
+            <select class="gp-select" [(ngModel)]="scanMethod" name="scanMethod" [disabled]="scanBusy()">
               <option value="QR">{{ 'checkin.methodQrOpt' | t }}</option>
               <option value="MANUAL">{{ 'checkin.methodManualOpt' | t }}</option>
             </select>
@@ -122,12 +124,44 @@
             type="submit"
             class="btn btn-primary"
             style="margin-top:20px;"
-            [disabled]="scanning() || !scanCode.trim()"
+            [disabled]="scanBusy() || !scanCode.trim()"
           >
             {{ (scanning() ? 'checkin.verifyingBtn' : 'checkin.verifyCheckinBtn') | t }}
           </button>
         </div>
       </form>
+
+      <ng-template #memberPhoto let-member>
+        @if (member.avatarUrl && failedPhoto() !== member.avatarUrl) {
+          <img class="member-photo" [src]="member.avatarUrl" [alt]="member.memberName"
+            referrerpolicy="no-referrer" (error)="failedPhoto.set(member.avatarUrl); identityChecked = false" />
+        } @else {
+          <span class="member-photo missing-photo">{{ 'checkin.noPhoto' | t }}</span>
+        }
+      </ng-template>
+
+      @if (manualPreview(); as member) {
+        <section class="gp-result-banner manual-preview" aria-labelledby="verify-member">
+          <h4 id="verify-member">{{ 'checkin.verifyMember' | t }}</h4>
+          <div class="member-identity">
+            <ng-container *ngTemplateOutlet="memberPhoto; context: { $implicit: member }"></ng-container>
+            <div>
+              <strong>{{ member.memberName }}</strong>
+              <p class="mono">{{ member.memberCode }}</p>
+            </div>
+          </div>
+          <label class="identity-check">
+            <input type="checkbox" [(ngModel)]="identityChecked" />
+            {{ (member.avatarUrl && failedPhoto() !== member.avatarUrl ? 'checkin.verifiedPhoto' : 'checkin.verifiedDocument') | t }}
+          </label>
+          <div class="gp-row-actions gp-row-actions-wrap">
+            <button class="btn btn-secondary" type="button" (click)="cancelManual()">{{ 'common.cancel' | t }}</button>
+            <button class="btn btn-primary" type="button" [disabled]="!identityChecked || scanning()" (click)="confirmManual()">
+              {{ 'checkin.confirmManual' | t }}
+            </button>
+          </div>
+        </section>
+      }
 
       <!-- Invalid / Forged QR Error Banner -->
       <div class="gp-result-banner result-denied" *ngIf="scanErrorBanner()">
@@ -147,19 +181,26 @@
       >
         <div class="gp-result-header">
           <span class="gp-result-pill">
-            {{ (res.allowed ? 'checkin.allowedPill' : 'checkin.deniedPill') | t }}
+            {{ res.status === 'CHECKED_IN' && !res.workoutConfirmedAt && !res.pendingPtSessions?.length
+              ? ('checkin.allowedPill' | t) : statusLabel(res) }}
           </span>
           <span class="mono">{{ res.memberCode }} · {{ res.method }}</span>
         </div>
-        <h4>{{ res.memberName }}</h4>
-        <p *ngIf="res.allowed">
-          {{ 'checkin.packagePrefix' | t }} <strong>{{ res.packageName || ('membership.statusActive' | t) }}</strong> ·
-          {{ 'checkin.checkInTimePrefix' | t }} <span class="tabular-nums">{{ formatTime(res.checkInTime) }}</span>
-        </p>
-        <p *ngIf="!res.allowed">
-          {{ 'checkin.packagePrefix' | t }} <strong>{{ res.packageName || ('checkin.noValidPackage' | t) }}</strong><br />
-          {{ 'checkin.denialReasonPrefix' | t }} <strong>{{ res.denialReason || ('checkin.invalidCardFallback' | t) }}</strong>
-        </p>
+        <div class="member-identity">
+          <ng-container *ngTemplateOutlet="memberPhoto; context: { $implicit: res }"></ng-container>
+          <div>
+            <h4>{{ res.memberName }}</h4>
+            <p>{{ 'checkin.packagePrefix' | t }} <strong>{{ res.packageName || ('checkin.noValidPackage' | t) }}</strong></p>
+            @if (res.allowed) {
+              @if (res.membershipEndDate && res.daysRemaining != null) {
+                <p>{{ 'checkin.validThrough' | t }} <strong>{{ i18n.formatDate(res.membershipEndDate) }}</strong></p>
+                <p class="remaining-days">{{ res.daysRemaining === 0 ? i18n.t('checkin.expiresToday') : i18n.t('checkin.daysRemaining', { days: res.daysRemaining }) }}</p>
+              }
+              <p>{{ 'checkin.checkInTimePrefix' | t }} <span class="tabular-nums">{{ i18n.formatTime(res.checkInTime) }}</span></p>
+            }
+          </div>
+        </div>
+        <p *ngIf="!res.allowed">{{ 'checkin.denialReasonPrefix' | t }} <strong>{{ res.denialReason || ('checkin.invalidCardFallback' | t) }}</strong></p>
       </div>
     </div>
 
@@ -180,6 +221,7 @@
             <option value="">{{ 'common.allStatuses' | t }}</option>
             <option value="CHECKED_IN">{{ 'checkin.statusInOpt' | t }}</option>
             <option value="CHECKED_OUT">{{ 'checkin.statusOutOpt' | t }}</option>
+            <option value="AUTO_CLOSED">{{ 'workoutHistory.status.AUTO_CLOSED' | t }}</option>
             <option value="DENIED">{{ 'checkin.statusDeniedOpt' | t }}</option>
           </select>
           <button type="button" class="btn btn-secondary btn-sm" (click)="search()">{{ 'common.filter' | t }}</button>
@@ -213,7 +255,8 @@
             </tr>
           </thead>
           <tbody>
-            <tr *ngFor="let c of history()">
+            @for (c of history(); track c.id) {
+            <tr>
               <td>
                 <div class="gp-cell-title">{{ c.memberName }}</div>
                 <div class="gp-cell-sub mono">{{ c.memberCode }} · {{ c.method }}</div>
@@ -223,26 +266,56 @@
                 <div class="gp-cell-sub" *ngIf="c.denialReason">{{ c.denialReason }}</div>
               </td>
               <td class="tabular-nums">
-                <div>{{ 'checkin.inPrefix' | t }} {{ formatDateTime(c.checkInTime) }}</div>
-                <div class="gp-cell-sub" *ngIf="c.checkOutTime">{{ 'checkin.outPrefix' | t }} {{ formatTime(c.checkOutTime) }}</div>
+                <div>{{ 'checkin.inPrefix' | t }} {{ i18n.formatDateTime(c.checkInTime) }}</div>
+                <div class="gp-cell-sub" *ngIf="c.checkOutTime">{{ 'checkin.outPrefix' | t }} {{ i18n.formatTime(c.checkOutTime) }}</div>
               </td>
               <td>
                 <span class="gp-badge" [ngClass]="statusClass(c.status)">
-                  {{ statusLabel(c.status) }}
+                  {{ statusLabel(c) }}
                 </span>
               </td>
               <td class="text-right">
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  *ngIf="c.status === 'CHECKED_IN'"
-                  (click)="doCheckOut(c)"
-                >
-                  {{ 'checkin.checkoutBtn' | t }}
-                </button>
-                <span *ngIf="c.status !== 'CHECKED_IN'" class="gp-cell-sub">—</span>
+                @if (c.status === 'CHECKED_IN') {
+                  @if (c.workoutConfirmedAt || c.pendingPtSessions?.length) {
+                    <button type="button" class="btn btn-primary btn-sm" [disabled]="visitBusy()" (click)="doCheckOut(c)">
+                      {{ 'checkin.checkoutBtn' | t }}
+                    </button>
+                    @if (!c.workoutConfirmedAt && !c.bookingId) {
+                      <button type="button" class="btn btn-secondary btn-sm" [disabled]="visitBusy()" (click)="openVisit(c)">
+                        {{ 'checkin.otherSessions' | t }}
+                      </button>
+                    }
+                  } @else {
+                    <div class="gp-row-actions gp-row-actions-wrap">
+                      @if (!c.openPtBooking) {
+                        <button type="button" class="btn btn-primary btn-sm" [disabled]="visitBusy()" (click)="openVisit(c)">
+                          {{ 'checkin.finish' | t }}
+                        </button>
+                      }
+                      <button type="button" class="btn btn-secondary btn-sm" [disabled]="visitBusy()" (click)="openVisit(c, true)">
+                        {{ 'checkin.exitOnly' | t }}
+                      </button>
+                    </div>
+                  }
+                } @else if (c.status === 'CHECKED_OUT' && c.pendingPtSessions?.length) {
+                  @for (pt of c.pendingPtSessions; track pt.bookingId) {
+                    <div class="gp-cell-sub">{{ pt.title }} · {{ i18n.formatTimeRange(pt.startTime, pt.endTime) }}</div>
+                    @if (pt.report === 'COMPLETED') {
+                      <button type="button" class="btn btn-primary btn-sm" [disabled]="visitBusy()" (click)="confirmPt(c, pt.bookingId)">
+                        {{ 'checkin.confirmPt' | t }}
+                      </button>
+                    } @else {
+                      <span class="gp-cell-sub">{{ 'checkin.waitTrainer' | t }}</span>
+                    }
+                  }
+                } @else if (c.status === 'AUTO_CLOSED' && c.workoutConfirmedAt) {
+                  <button type="button" class="btn btn-secondary btn-sm" [disabled]="visitBusy()" (click)="openVisit(c)">
+                    {{ 'checkin.recordExit' | t }}
+                  </button>
+                } @else { — }
               </td>
             </tr>
+            }
           </tbody>
         </table>
       </div>
@@ -256,4 +329,52 @@
       ></app-pagination>
     </div>
   </div>
+
+  @if (visit(); as c) {
+    @let missed = c.status === 'AUTO_CLOSED';
+    <div class="gp-modal-backdrop">
+      <section class="gp-modal" role="dialog" aria-modal="true" aria-labelledby="finish-title">
+        <div class="gp-modal-header">
+          <h3 id="finish-title">{{ (missed ? 'checkin.recordExit' : exitOnly ? 'checkin.exitOnly' : 'checkin.finish') | t }}</h3>
+          <button type="button" class="gp-modal-close" [disabled]="visitBusy()" (click)="visit.set(null)" [attr.aria-label]="'common.close' | t">✕</button>
+        </div>
+        <div class="gp-modal-body">
+          <strong>{{ c.memberName }} · {{ c.memberCode }}</strong>
+          <p>{{ c.packageName }} · {{ i18n.formatDateTime(c.checkInTime) }}</p>
+          @if (visitBusy()) {
+            <div class="gp-spinner"></div>
+          } @else if (missed && c.workoutConfirmedAt) {
+            <label class="gp-field">
+              <span>{{ 'checkin.actualExit' | t }} {{ i18n.formatTime(c.workoutConfirmedAt) }}</span>
+              <input type="time" class="gp-input" [(ngModel)]="missedExitTime" required />
+            </label>
+          } @else if (exitOnly) {
+            <p class="gp-alert gp-alert-warning">{{ 'checkin.exitWarning' | t }}</p>
+          } @else {
+            <p>{{ 'checkin.finishHint' | t }}</p>
+            @for (s of sessions(); track s.id) {
+              <label class="gp-field">
+                <span><input #choice type="checkbox" [checked]="selectedIds.has(s.id)"
+                  (change)="choice.checked ? selectedIds.add(s.id) : selectedIds.delete(s.id)">
+                  {{ s.title }} · {{ i18n.formatTimeRange(s.startTime, s.endTime) }}</span>
+              </label>
+            } @empty { <p>{{ 'checkin.noFinishedSessions' | t }}</p> }
+          }
+        </div>
+        <div class="gp-modal-footer">
+          <button type="button" class="btn btn-secondary" [disabled]="visitBusy()" (click)="visit.set(null)">{{ 'common.cancel' | t }}</button>
+          @if (missed) {
+            <button type="button" class="btn btn-primary" [disabled]="visitBusy() || !missedExitTime" (click)="doCheckOut(c)">
+              {{ 'checkin.recordExit' | t }}
+            </button>
+          } @else {
+            <button type="button" class="btn btn-primary" [disabled]="visitBusy() || (!exitOnly && !!c.bookingId && !selectedIds.size)"
+              (click)="exitOnly ? doCheckOut(c) : confirmVisit(c)">
+              {{ (exitOnly ? 'checkin.exitOnly' : selectedIds.size ? 'checkin.finish' : 'checkin.selfFinish') | t }}
+            </button>
+          }
+        </div>
+      </section>
+    </div>
+  }
 </div>

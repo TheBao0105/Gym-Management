@@ -11,7 +11,7 @@
   <!-- Brand Logo -->
   <div class="gp-sidebar-brand">
     <a
-      [routerLink]="auth.isMember() ? '/portal/dashboard' : '/admin/dashboard'"
+      [routerLink]="auth.userRole() === 'TRAINER' ? '/trainer/dashboard' : auth.isMember() ? '/portal/dashboard' : '/admin/dashboard'"
       class="gp-brand-link"
       (click)="closeMobile.emit()"
     >
@@ -21,7 +21,7 @@
       <span class="gp-brand-text-wrap">
         <span class="gp-brand-name">GymPro</span>
         <span class="gp-staff-sub">
-          {{ (auth.isMember() ? 'navigation.brandMember' : 'navigation.brandAdmin') | t }}
+          {{ (auth.userRole() === 'TRAINER' ? 'common.roles.TRAINER' : auth.isMember() ? 'navigation.brandMember' : 'navigation.brandAdmin') | t }}
         </span>
       </span>
     </a>
@@ -35,41 +35,15 @@
     </button>
   </div>
 
-  <!-- Admin / Employee Navigation -->
-  <nav class="gp-nav" *ngIf="!auth.isMember()" [attr.aria-label]="'navigation.adminNavAria' | t">
-    <div class="gp-nav-group" *ngFor="let group of staffNavGroups">
-      <div class="gp-nav-group-title" *ngIf="group.titleKey && hasVisibleItems(group)">
-        {{ group.titleKey | t }}
-      </div>
-      <ng-container *ngFor="let item of group.items">
-        <a
-          *ngIf="!item.adminOnly || auth.isAdmin()"
-          [routerLink]="item.route"
-          routerLinkActive="active"
-          class="gp-nav-item"
-          (click)="closeMobile.emit()"
-        >
+  <nav class="gp-nav" [attr.aria-label]="(auth.isMember() ? 'navigation.memberNavAria' : auth.userRole() === 'TRAINER' ? 'navigation.teaching' : 'navigation.adminNavAria') | t">
+    <div class="gp-nav-group">
+      @for (item of items(); track item.route) {
+        <a class="gp-nav-item" [routerLink]="item.route" [class.active]="item === activeItem()"
+           [attr.aria-current]="item === activeItem() ? 'true' : null" (click)="closeMobile.emit()">
           <app-gp-icon [name]="item.icon" [size]="18" class="gp-nav-icon"></app-gp-icon>
           <span>{{ item.labelKey | t }}</span>
         </a>
-      </ng-container>
-    </div>
-  </nav>
-
-  <!-- Member Navigation -->
-  <nav class="gp-nav" *ngIf="auth.isMember()" [attr.aria-label]="'navigation.memberNavAria' | t">
-    <div class="gp-nav-group">
-      <div class="gp-nav-group-title">{{ 'navigation.groupPortal' | t }}</div>
-      <a
-        *ngFor="let item of memberNavItems"
-        [routerLink]="item.route"
-        routerLinkActive="active"
-        class="gp-nav-item"
-        (click)="closeMobile.emit()"
-      >
-        <app-gp-icon [name]="item.icon" [size]="18" class="gp-nav-icon"></app-gp-icon>
-        <span>{{ item.labelKey | t }}</span>
-      </a>
+      }
     </div>
   </nav>
 

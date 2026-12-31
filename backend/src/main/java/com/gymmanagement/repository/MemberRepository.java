@@ -23,18 +23,22 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
     boolean existsByMemberCodeIgnoreCase(String memberCode);
     boolean existsByCheckinToken(String checkinToken);
 
-    @Query("SELECT m FROM Member m JOIN FETCH m.user WHERE m.id = :id AND m.deleted = false")
+    String BY_ID_WITH_USER = "SELECT m FROM Member m JOIN FETCH m.user WHERE m.id = :id AND m.deleted = false";
+    String BY_USER_ID_WITH_USER = "SELECT m FROM Member m JOIN FETCH m.user WHERE m.user.id = :userId AND m.deleted = false";
+
+    @Query(BY_ID_WITH_USER)
     Optional<Member> findByIdWithUser(@Param("id") Long id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT m FROM Member m JOIN FETCH m.user WHERE m.id = :id AND m.deleted = false")
+    @Query(BY_ID_WITH_USER)
     Optional<Member> findByIdForUpdate(@Param("id") Long id);
 
-    @Query("SELECT m FROM Member m JOIN FETCH m.user WHERE m.user.id = :userId AND m.deleted = false")
+    @Query(BY_USER_ID_WITH_USER)
     Optional<Member> findByUserIdWithUser(@Param("userId") Long userId);
 
-    @Query("SELECT m FROM Member m JOIN FETCH m.user WHERE m.checkinToken = :token AND m.deleted = false")
-    Optional<Member> findByCheckinTokenWithUser(@Param("token") String token);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query(BY_USER_ID_WITH_USER)
+    Optional<Member> findByUserIdForUpdate(@Param("userId") Long userId);
 
     @Query("SELECT m.id FROM Member m WHERE m.checkinToken = :token AND m.deleted = false")
     Optional<Long> findIdByCheckinToken(@Param("token") String token);
@@ -45,32 +49,25 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
     @Query("SELECT m.id FROM Member m WHERE UPPER(m.memberCode) = UPPER(:code) AND m.deleted = false")
     Optional<Long> findIdByMemberCodeIgnoreCase(@Param("code") String code);
 
-    @Query(
-            value = """
-                    SELECT m FROM Member m
-                    JOIN FETCH m.user u
-                    WHERE m.deleted = false
-                      AND (:status IS NULL OR m.status = :status)
-                      AND (:gender IS NULL OR m.gender = :gender)
-                      AND (:keyword IS NULL
-                           OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                           OR LOWER(u.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                           OR LOWER(m.memberCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                           OR (u.phone IS NOT NULL AND u.phone LIKE CONCAT('%', :keyword, '%')))
-                    """,
+    String SEARCH_FILTERS = """
+            WHERE m.deleted = false
+              AND (:status IS NULL OR m.status = :status)
+              AND (:gender IS NULL OR m.gender = :gender)
+              AND (:keyword IS NULL
+                   OR LOCATE(LOWER(:keyword), COLLATE(u.fullName AS Latin1_General_100_CI_AI)) > 0
+                   OR LOCATE(LOWER(:keyword), LOWER(u.email)) > 0
+                   OR LOCATE(LOWER(:keyword), LOWER(m.memberCode)) > 0
+                   OR (u.phone IS NOT NULL AND LOCATE(LOWER(:keyword), u.phone) > 0))
+            """;
+
+    @Query(value = """
+            SELECT m FROM Member m
+            JOIN FETCH m.user u
+            """ + SEARCH_FILTERS,
             countQuery = """
                     SELECT COUNT(m) FROM Member m
                     JOIN m.user u
-                    WHERE m.deleted = false
-                      AND (:status IS NULL OR m.status = :status)
-                      AND (:gender IS NULL OR m.gender = :gender)
-                      AND (:keyword IS NULL
-                           OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                           OR LOWER(u.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                           OR LOWER(m.memberCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
-                           OR (u.phone IS NOT NULL AND u.phone LIKE CONCAT('%', :keyword, '%')))
-                    """
-    )
+                    """ + SEARCH_FILTERS)
     Page<Member> searchMembers(
             @Param("keyword") String keyword,
             @Param("status") MemberStatus status,
@@ -82,10 +79,13 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
             SELECT COUNT(*) FROM memberships
             WHERE member_id = :memberId
               AND status = 'ACTIVE'
-              AND start_date IS NOT NULL AND start_date <= CAST(SYSDATETIME() AS DATE)
-              AND end_date IS NOT NULL AND end_date >= CAST(SYSDATETIME() AS DATE)
+              AND :today BETWEEN start_date AND end_date
             """, nativeQuery = true)
-    long countActiveMemberships(@Param("memberId") Long memberId);
+    long countActiveMemberships(@Param("memberId") Long memberId, @Param("today") LocalDate today);
+
+    @Query("SELECT COUNT(ms)>0 FROM Membership ms WHERE ms.member.id=:memberId " +
+            "AND ms.status=com.gymmanagement.enums.MembershipStatus.ACTIVE AND ms.startDate>:today")
+    boolean hasScheduledMembership(@Param("memberId") Long memberId, @Param("today") LocalDate today);
 
     @Query(value = "SELECT COUNT(*) FROM memberships WHERE member_id = :memberId", nativeQuery = true)
     long countTotalMemberships(@Param("memberId") Long memberId);
