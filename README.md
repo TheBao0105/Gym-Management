@@ -1,82 +1,147 @@
 # GymPro – Quản lý phòng tập
 
-Spring Boot, Angular và SQL Server. Hệ thống quản lý hội viên, gói tập, lịch lớp, PT, check-in QR, thanh toán và báo cáo tại một phòng tập.
+GymPro quản lý hoạt động của một phòng tập, từ đăng ký gói, thanh toán và đặt lịch đến check-in bằng mã QR, xác nhận buổi tập với huấn luyện viên cá nhân (PT) và báo cáo doanh thu.
 
-## Đăng nhập và đăng ký
+[Khởi chạy](#bat-dau) · [Tài khoản và phân quyền](#tai-khoan) · [Gói tập và đặt lịch](#goi-tap) · [Thanh toán SePay](#sepay) · [Kiểm thử](#tests)
 
-Xem [trang chủ](http://localhost:4200/) hoặc [bảng giá](http://localhost:4200/packages) trước khi đăng ký. Sau khi chọn gói, hội viên đăng nhập hoặc tạo tài khoản, kiểm tra lại giá và xác nhận trước khi thanh toán. Không ghi mật khẩu hoặc token vào tài liệu và mã nguồn.
-
-Trong **Tài khoản & Cài đặt**, Admin chọn **Đặt mật khẩu** ở dòng nhân viên, PT hoặc hội viên đang hoạt động. Kiểm tra email, nhập mật khẩu mới hai lần và lưu. Admin và nhân viên tự đổi mật khẩu trong **Hồ sơ & Đổi mật khẩu** bằng mật khẩu hiện tại. PT và hội viên tự đổi trong hồ sơ cá nhân. Mỗi thay đổi chỉ áp dụng cho tài khoản trong môi trường đang đăng nhập.
-
-Khi quên mật khẩu, quản trị viên xác minh tại quầy rồi chọn **Tài khoản → Cấp mã đặt lại** cho người dùng khác. Người dùng chọn **Quên mật khẩu?** và nhập email, mã một lần cùng mật khẩu mới trong 10 phút.
-
-## Hạng gói và đặt lịch
-
-| Hạng đang bán | Quyền sử dụng |
-| --- | --- |
-| SELF | Tự tập ở sàn gym. |
-| STANDARD | Tự tập và đặt lớp nhóm trong các phòng phù hợp. |
-| PREMIUM | Tự tập, đặt lớp nhóm và đặt PT theo số buổi của gói. |
-| PT_ONLY | Đặt PT theo số buổi đã mua. Vào từ 30 phút trước giờ hẹn đến trước khi kết thúc buổi PT, trong giờ mở cửa. |
-
-Phòng tập mở cửa 06:00–22:00. Chỉ hội viên đứng tên được sử dụng gói. Các hợp đồng BASIC, SILVER, GOLD và DIAMOND cũ vẫn lưu lịch sử. Mỗi hội viên đăng ký một gói và chỉ đăng ký lại khi gói cũ đã hết hạn hoặc đã hủy. Gói từ 90 ngày có thể bảo lưu một lần, tối đa 30 ngày. Admin kiểm tra lượt vào và lịch tập trước khi duyệt. Hạn gói được kéo dài đúng số ngày bảo lưu.
-
-Tại quầy, quét thẻ hội viên để check-in và đóng lượt khi hội viên ra về. Hệ thống nhắc lịch trước 60 phút. Khi lớp nhóm có chỗ trống, người trong danh sách chờ nhận thông báo và tự đặt. Hủy miễn phí khi còn hơn 2 giờ. Trong 2 giờ cuối, hội viên không thể tự hủy lớp nhóm. Hủy PT sát giờ hoặc vắng không lý do mất một buổi. Nếu HLV vắng, Admin trả buổi và không tính công.
-
-Lịch PT yêu cầu gói phù hợp với phòng và HLV, còn hạn và còn lượt đã xác minh. HLV cần có tài khoản hoạt động và đơn giá buổi tập. Khi ca kết thúc và hội viên đã check-in, HLV xác nhận đã dạy. Nhân viên thực hiện check-out rồi xác nhận buổi PT tại QR Check-in để hệ thống chốt buổi và ghi nhận tiền công. Nếu HLV báo muộn, nhân viên vẫn có thể check-out trước. Chỉ thống kê công đã xác nhận theo đơn giá khi đặt. Lương được thanh toán bên ngoài hệ thống.
-
-Khi tự nguyện hủy gói, hội viên gửi yêu cầu trong **Gói tập và thanh toán**. Chỉ Admin duyệt hoặc từ chối. Phí đã thanh toán không được hoàn lại. Khi bật đối soát SePay tùy chọn, Admin có thể tra cứu giao dịch trong mục **Thanh toán**. Không tạo phiếu hoàn tiền, hoàn giả lập hoặc ghi giảm mới. Chứng từ cũ được giữ lại. Thực thu vẫn trừ các khoản hoàn thật đã xác nhận và ghi giảm lịch sử.
+<a name="bat-dau"></a>
 
 ## Khởi chạy
 
-Cần JDK 25 (`JAVA_HOME`), Node.js 24, npm 11 và SQL Server. Chạy các khối lệnh PowerShell từ thư mục gốc.
+Cần JDK 25 (đặt `JAVA_HOME` trỏ tới JDK này), Node.js 24, npm 11 và SQL Server. Dự án dùng [Spring Boot 4.1.2](backend/pom.xml), [Angular 21](frontend/package.json) và Maven Wrapper. Chạy từng khối lệnh PowerShell từ thư mục gốc của dự án.
 
-1. Tạo hai database SQL Server riêng `gym_management_sandbox` (TEST) và `gym_management` (LIVE). Cấp quyền chạy Flyway và đọc ghi dữ liệu cho tài khoản ứng dụng.
-2. Nếu chưa có `backend/.env`, sao chép [tệp mẫu](backend/.env.example) thành `backend/.env`. Điền `GYM_TEST_DB_URL`, `DB_URL` (LIVE), `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `ADMIN_EMAIL` và `ADMIN_PASSWORD`. Cấu hình SePay theo mục bên dưới. Gemini là tùy chọn.
-3. Với database mới, ứng dụng chỉ tạo ADMIN khi chưa có quản trị viên. Tạo các tài khoản còn lại trong **Tài khoản**. Với TRAINER, liên kết tài khoản với hồ sơ huấn luyện viên trong **Quản lý PT**. Đổi `ADMIN_PASSWORD` trong tệp cấu hình không thay đổi tài khoản đã có.
+### 1. Chuẩn bị SQL Server và cấu hình
 
-**Backend** tự chạy Flyway khi khởi động. Kiểm tra [trạng thái API](http://localhost:8081/api/health).
+Tạo cơ sở dữ liệu `gym_management_sandbox` trên SQL Server. Cấp cho tài khoản ứng dụng quyền đọc, ghi dữ liệu và chạy [các migration Flyway](backend/src/main/resources/db/migration). Khi triển khai LIVE, tạo riêng `gym_management`.
+
+```powershell
+if (-not (Test-Path .\backend\.env)) {
+    Copy-Item .\backend\.env.example .\backend\.env
+}
+```
+
+Điền các giá trị sau trong `backend/.env` theo [tệp mẫu](backend/.env.example). Giữ mật khẩu, khóa và token ngoài Git và mã nguồn Angular.
+
+| Biến | Cấu hình khi chạy lần đầu |
+| --- | --- |
+| `GYM_TEST_DB_URL`, `DB_URL` | URL JDBC lần lượt cho TEST và LIVE. Khai báo `databaseName` khác nhau trong hai URL, kể cả khi chỉ chạy TEST. |
+| `DB_USERNAME`, `DB_PASSWORD` | Tài khoản SQL Server dùng để kết nối và chạy Flyway. |
+| `JWT_SECRET` | Chuỗi Base64 mã hóa ít nhất 64 byte ngẫu nhiên theo hướng dẫn trong tệp mẫu. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Email và mật khẩu của quản trị viên đầu tiên. Có thể đặt tên hiển thị bằng `ADMIN_FULL_NAME`. |
+| `GYM_SEPAY_MODE`, `GYM_SEPAY_ENABLED` | Giữ `TEST` và `false` để chạy thử mà chưa cần tài khoản SePay. Lúc này ứng dụng chưa tạo được mã thanh toán. |
+
+**`GYM_SEPAY_MODE` chọn cơ sở dữ liệu cho toàn bộ backend**, kể cả khi tắt thanh toán. Cấu hình mặc định dùng Spring profile `dev`. Việc chọn profile `live` không tự chuyển SePay sang LIVE.
+
+### 2. Chạy backend
 
 ```powershell
 Set-Location .\backend
 .\mvnw.cmd spring-boot:run
 ```
 
-**Frontend** chạy trong cửa sổ PowerShell thứ hai.
+Backend chạy Flyway khi khởi động. Mở [trang trạng thái API](http://localhost:8081/api/health) và kiểm tra `data.status` có giá trị `UP`. Xem tài liệu API tại [Swagger UI](http://localhost:8081/api/swagger-ui.html) hoặc [OpenAPI JSON](http://localhost:8081/api/v3/api-docs). Cả hai đều bị tắt trong profile `prod`.
+
+### 3. Chạy frontend
+
+Mở cửa sổ PowerShell thứ hai. Chỉ chạy `npm.cmd ci` khi cài mới hoặc khi `package-lock.json` thay đổi.
 
 ```powershell
 Set-Location .\frontend
-npm.cmd ci  # Chỉ cần khi cài mới hoặc khi package-lock.json thay đổi
+npm.cmd ci
 npm.cmd start
 ```
 
+Mở [trang chủ](http://localhost:4200/), xem [bảng giá](http://localhost:4200/packages) hoặc [đăng nhập](http://localhost:4200/login). Nếu đổi `SERVER_PORT`, cập nhật địa chỉ API trong [environment.ts](frontend/src/environments/environment.ts). Nếu đổi địa chỉ frontend, cập nhật `CORS_ALLOWED_ORIGINS` ở backend.
+
+<a name="tai-khoan"></a>
+
+## Tài khoản và phân quyền
+
+Khi chưa có tài khoản `ADMIN` và đã cấu hình cả email lẫn mật khẩu, backend tạo quản trị viên đầu tiên. Đổi `ADMIN_PASSWORD` trong `.env` không thay đổi mật khẩu của tài khoản đã có.
+
+| Vai trò | Công việc chính |
+| --- | --- |
+| `ADMIN` | Quản lý tài khoản, nhân viên, gói tập, phòng, lịch và tiền công PT. Duyệt yêu cầu hủy gói, xử lý bảo lưu và xem báo cáo. |
+| `EMPLOYEE` | Quản lý hồ sơ, đăng ký gói cho hội viên, xử lý lịch đặt, theo dõi thanh toán, quét thẻ và xác nhận buổi PT tại quầy. |
+| `TRAINER` | Xem lịch dạy, báo kết quả buổi PT và theo dõi tiền công. |
+| `MEMBER` | Đăng ký và thanh toán gói, đặt lịch, xuất trình thẻ QR, xem lịch đã đặt và lịch sử ra vào. |
+
+- **Tạo tài khoản** — Quản trị viên vào [Tài khoản & Cài đặt](http://localhost:4200/admin/accounts). Liên kết tài khoản `TRAINER` với hồ sơ huấn luyện viên và đặt đơn giá mỗi buổi trong [PT và tiền công](http://localhost:4200/admin/pt). Hội viên có thể [tự đăng ký](http://localhost:4200/register).
+- **Đổi mật khẩu** — Quản trị viên và nhân viên dùng mục **Hồ sơ & Đổi mật khẩu**. PT và hội viên dùng hồ sơ cá nhân. Quản trị viên có thể chọn **Đặt mật khẩu** cho nhân viên, PT hoặc hội viên đang hoạt động.
+- **Quên mật khẩu** — Sau khi xác minh tại quầy, quản trị viên chọn **Cấp mã đặt lại** cho tài khoản khác đang hoạt động. Người dùng chọn **Quên mật khẩu?** trên trang đăng nhập rồi nhập email, mã dùng một lần và mật khẩu mới trong vòng 10 phút.
+- **AI Coach** — Người dùng đã đăng nhập có thể [đặt câu hỏi và xem lịch sử trò chuyện](http://localhost:4200/ai-coach). Khi chưa cấu hình Gemini, hệ thống vẫn có thể trả lời từ dữ liệu người dùng và tài liệu nội bộ. Để dùng Gemini, đặt `GEMINI_API_KEY` và chọn mô hình qua `GEMINI_API_MODEL` trong `backend/.env`.
+
+<a name="goi-tap"></a>
+
+## Gói tập và đặt lịch
+
+| Hạng đang bán | Tự tập | Lớp nhóm | Buổi PT |
+| --- | --- | --- | --- |
+| `SELF` | Có | Không | Không |
+| `STANDARD` | Có | Có | Không |
+| `PREMIUM` | Có | Có | Theo số buổi của gói |
+| `PT_ONLY` | Không | Không | Theo số buổi đã mua |
+
+Phòng tập mở cửa từ **06:00 đến 22:00**. Chỉ hội viên đứng tên được sử dụng gói. Hệ thống giữ lịch sử các hợp đồng `BASIC`, `SILVER`, `GOLD` và `DIAMOND` cũ.
+
+### Đăng ký, bảo lưu và hủy gói
+
+- **Đăng ký** — Chọn gói tại bảng giá hoặc [Gói tập & Thanh toán](http://localhost:4200/portal/payment). Mỗi hội viên chỉ dùng một gói tại một thời điểm. Để đăng ký lại, gói cũ phải hết hạn hoặc đã hủy và hội viên không còn đơn đang chờ.
+- **Xác nhận đơn** — Hội viên tự đăng ký có 24 giờ để thanh toán. Nếu nhân viên đăng ký hộ, hội viên có 24 giờ để kiểm tra giá và xác nhận đơn. Sau khi xác nhận, hội viên có 24 giờ để thanh toán.
+- **Bảo lưu** — Gói đang sử dụng có thời hạn từ 90 ngày được bảo lưu một lần, từ 1 đến 30 ngày. Quản trị viên kiểm tra lượt vào và lịch tập trước khi duyệt. Hạn gói kéo dài đúng số ngày bảo lưu.
+- **Hủy gói** — Hội viên gửi yêu cầu hủy gói đang sử dụng trong **Gói tập & Thanh toán**. Chỉ quản trị viên được duyệt hoặc từ chối. Hủy tự nguyện không được hoàn phí. Hệ thống không tạo phiếu hoàn, hoàn giả lập hoặc ghi giảm mới. Báo cáo thực thu vẫn trừ các khoản đã hoàn thực tế và ghi giảm trong lịch sử.
+
+### Đặt lịch, check-in và xác nhận buổi PT
+
+- **Đặt lịch** — [Chọn lớp hoặc buổi PT](http://localhost:4200/portal/booking) phù hợp với gói và phòng tập. Khi lớp có chỗ trống, người trong danh sách chờ nhận thông báo và tự đặt chỗ. Hệ thống nhắc lịch trong 60 phút trước giờ tập.
+- **Điều kiện đặt PT** — Gói phải còn hạn và còn lượt đã xác minh. PT cần phù hợp với gói, có tài khoản hoạt động và đã thiết lập đơn giá.
+- **Hủy lịch** — Hội viên hủy miễn phí khi còn hơn 2 giờ trước buổi tập. Trong 2 giờ cuối, hội viên không thể tự hủy lớp nhóm. Hủy PT sát giờ hoặc vắng không lý do sẽ mất một buổi. Nếu PT vắng, quản trị viên trả buổi cho hội viên và không tính công PT.
+- **Ra vào phòng tập** — Hội viên mở [Thẻ QR của tôi](http://localhost:4200/portal/my-qr) để nhân viên quét tại quầy. Nhân viên check-out khi hội viên ra về. Với `PT_ONLY`, hội viên chỉ được vào trong giờ mở cửa, từ 30 phút trước giờ hẹn đến trước khi buổi PT kết thúc.
+- **Xác nhận buổi PT** — Sau khi buổi tập kết thúc và hội viên đã check-in, PT báo đã dạy. Nếu PT báo muộn, nhân viên vẫn có thể check-out trước. Khi hội viên đã check-out và PT đã báo, nhân viên xác nhận buổi tại [QR Check-in](http://localhost:4200/admin/qr-checkin). Hệ thống chỉ tính công cho buổi đã xác nhận, theo đơn giá lúc đặt. Việc trả lương diễn ra ngoài hệ thống.
+
+<a name="sepay"></a>
+
 ## Thanh toán SePay
 
-`GYM_SEPAY_MODE` chọn database cho toàn bộ backend, kể cả khi `GYM_SEPAY_ENABLED=false`. Mặc định là `TEST` và tắt thanh toán. Giữ riêng hai database và hai khóa HMAC. Hồ sơ Spring `live` không bật thanh toán thật. Khi đổi chế độ, khởi động lại backend rồi đăng nhập lại vào đúng môi trường.
-
-| Chế độ | URL SQL Server | Khóa webhook | Màn hình thanh toán |
+| Chế độ | URL SQL Server | Khóa webhook | Cách thanh toán |
 | --- | --- | --- | --- |
-| TEST | `GYM_TEST_DB_URL` | `GYM_SEPAY_TEST_WEBHOOK_SECRET` | Mô phỏng trong SePay Test, không có QR ngân hàng |
-| LIVE | `DB_URL` | `GYM_SEPAY_LIVE_WEBHOOK_SECRET` | VietQR chuyển tiền thật |
+| `TEST` | `GYM_TEST_DB_URL` | `GYM_SEPAY_TEST_WEBHOOK_SECRET` | Mô phỏng giao dịch trong SePay Test, không tạo QR ngân hàng |
+| `LIVE` | `DB_URL` | `GYM_SEPAY_LIVE_WEBHOOK_SECRET` | Chuyển tiền thật bằng VietQR |
 
-1. Trong [SePay Test](https://developer.sepay.vn/vi/sepay-webhooks/test-mode/bat-dau-nhanh), tạo hoặc sao chép tài khoản MB Bank nhận tiền. Đặt `GYM_SEPAY_BANK=MBBank` và `GYM_SEPAY_ACCOUNT` bằng số tài khoản chính. Điền `GYM_SEPAY_VA` chỉ khi dùng tài khoản ảo.
-2. Trong **Cấu hình chung → Cấu trúc mã thanh toán**, thêm tiền tố `GYM` với hậu tố tối thiểu và tối đa đều bằng `12`, loại **Số và chữ**. Giữ nguyên cấu hình của các ứng dụng khác.
-3. Tạo webhook nhận **Tiền vào**, lọc tài khoản và tiền tố `GYM`, định dạng **JSON**, xác thực **HMAC-SHA256**. Dùng URL `https://<ten-mien-ngrok>/api/sepay/webhook`. Lưu khóa Test vào `GYM_SEPAY_TEST_WEBHOOK_SECRET` trong `backend/.env`. Không đưa khóa vào Git hoặc Angular.
-4. Với máy local, điền `GYM_SEPAY_NGROK_DOMAIN` (chỉ tên miền) và `GYM_SEPAY_NGROK_AUTHTOKEN`. Nếu dùng chung tên miền với HomeCare, dừng backend HomeCare trước. Nếu có HTTPS công khai riêng, dùng URL tương ứng và để trống tên miền ngrok.
-5. Đặt `GYM_SEPAY_MODE=TEST` và `GYM_SEPAY_ENABLED=true`, chạy backend và frontend như trên. Nếu dùng ngrok, kiểm tra log `SePay TEST · Webhook đã kết nối`. Backend tự mở đường hầm chỉ cho POST đến URL webhook.
-6. Đăng nhập hội viên, vào **Gói tập và thanh toán**, chọn gói. Trong [Mô phỏng giao dịch](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/mo-phong-giao-dich), chọn **Tiền vào**, nhập đúng số tiền và nội dung `GYM…` của đơn. Gửi thử một lần. Kiểm tra giao dịch thành công và thời hạn gói sau khi backend xác thực webhook.
-7. Với LIVE, cấu hình lại tài khoản, mẫu mã và webhook ở môi trường Live của SePay. Điền khóa Live riêng, kiểm tra `DB_URL` và tài khoản thật rồi đặt `GYM_SEPAY_MODE=LIVE`. Nếu hai môi trường cùng số tài khoản thì các thiết lập ngân hàng giữ nguyên.
+### Mô phỏng một giao dịch trong TEST
 
-Luồng webhook không cần API Token. Để dùng đối soát bổ sung của Gym, đặt `GYM_SEPAY_RECONCILIATION_ENABLED=true` và điền `GYM_SEPAY_TEST_API_TOKEN` hoặc `GYM_SEPAY_LIVE_API_TOKEN` đúng chế độ. Chỉ điền `GYM_SEPAY_BANK_ACCOUNT_ID` nếu cần lọc theo ID của tài khoản trong môi trường đó. Khi đối soát tắt, nếu webhook bị bỏ lỡ hãy kiểm tra lịch sử gửi trên SePay và gửi lại giao dịch gốc.
+1. Trong [SePay Test](https://developer.sepay.vn/vi/sepay-webhooks/test-mode/bat-dau-nhanh), tạo hoặc sao chép tài khoản MB Bank nhận tiền. Đặt `GYM_SEPAY_BANK=MBBank` và điền số tài khoản chính vào `GYM_SEPAY_ACCOUNT`. Chỉ điền `GYM_SEPAY_VA` khi dùng tài khoản ảo.
+2. Trong [Cấu hình chung → Cấu trúc mã thanh toán](https://developer.sepay.vn/vi/sepay-webhooks/cau-hinh-ma-thanh-toan), thêm tiền tố `GYM`, chọn **Số và chữ** và đặt độ dài tối thiểu lẫn tối đa của hậu tố là `12`. Giữ nguyên cấu hình của các ứng dụng khác.
+3. Tạo webhook nhận **Tiền vào**, lọc theo tài khoản và tiền tố `GYM`, chọn định dạng **JSON** và [xác thực HMAC-SHA256](https://developer.sepay.vn/vi/sepay-webhooks/xac-thuc). Đặt URL `https://<ten-mien-cong-khai>/api/sepay/webhook`. Lưu khóa Test vào `GYM_SEPAY_TEST_WEBHOOK_SECRET`.
+4. Nếu chạy qua ngrok, điền `GYM_SEPAY_NGROK_DOMAIN` (chỉ tên miền) và `GYM_SEPAY_NGROK_AUTHTOKEN`. Đảm bảo tên miền chưa được tiến trình khác sử dụng. Backend tự mở đường hầm chỉ cho `POST /api/sepay/webhook`. Nếu đã có HTTPS công khai, để trống tên miền ngrok.
+5. Đặt `GYM_SEPAY_MODE=TEST` và `GYM_SEPAY_ENABLED=true`, sau đó khởi động lại backend. Nếu dùng ngrok, kiểm tra log `SePay TEST · Webhook đã kết nối`.
+6. Đăng nhập bằng tài khoản hội viên, chọn gói và tạo mã thanh toán. Mã có hiệu lực tối đa **15 phút** và hết hiệu lực sớm hơn nếu đơn hết hạn. Trong [Mô phỏng giao dịch](https://developer.sepay.vn/vi/tien-ich-khac/test-mode/mo-phong-giao-dich), chọn **Tiền vào**, nhập đúng số tiền và toàn bộ mã `GYM…` của đơn vào nội dung chuyển khoản.
+7. Gửi giao dịch một lần rồi kiểm tra trạng thái thanh toán và thời hạn gói trong **Gói tập & Thanh toán**. Backend xác thực webhook, kiểm tra tài khoản nhận, mã và số tiền trước khi kích hoạt gói. Gửi lại cùng giao dịch không kích hoạt gói lần thứ hai.
+
+### Đối soát và chuyển sang LIVE
+
+Webhook không cần API token. Nếu backend không nhận được webhook và đối soát đang tắt, hãy kiểm tra lịch sử gửi trên SePay rồi gửi lại giao dịch gốc.
+
+Để quản trị viên đối soát trong **Thanh toán**, đặt `GYM_SEPAY_RECONCILIATION_ENABLED=true` và điền `GYM_SEPAY_TEST_API_TOKEN` hoặc `GYM_SEPAY_LIVE_API_TOKEN` đúng chế độ. Chỉ điền `GYM_SEPAY_BANK_ACCOUNT_ID` khi cần lọc theo ID tài khoản.
+
+**LIVE sử dụng tiền thật.** Kiểm tra `DB_URL`, tài khoản nhận tiền, cấu trúc mã thanh toán và webhook trên SePay Live. Dùng khóa HMAC riêng cho LIVE. Đặt `GYM_SEPAY_MODE=LIVE` và `GYM_SEPAY_ENABLED=true`, khởi động lại backend rồi đăng nhập lại vào đúng môi trường.
+
+<a name="tests"></a>
 
 ## Kiểm thử
 
-JUnit dùng database riêng `gym_management_test`, tắt khởi tạo dữ liệu mẫu và đối soát tự động. Tạo database và cấp quyền Flyway, đọc và ghi trước khi chạy. Bộ mặc định loại trừ nhóm `live-qr`.
+### Backend
+
+Tạo riêng `gym_management_test` và cấp quyền chạy Flyway, đọc và ghi dữ liệu. [Cấu hình JUnit](backend/src/test/resources/config/application.properties) dùng `localhost:1433` và thông tin đăng nhập SQL Server của ứng dụng theo mặc định. Có thể đặt riêng `TEST_DB_SERVER`, `TEST_DB_USERNAME` và `TEST_DB_PASSWORD`. Bộ kiểm thử mặc định loại trừ nhóm `live-qr` và tắt đối soát tự động.
 
 ```powershell
 Set-Location .\backend
 .\mvnw.cmd test "-Dspring.profiles.active=live"
 ```
+
+### Frontend
+
+Sau khi cài các gói npm, chạy kiểm thử một lần rồi kiểm tra bản dựng production.
 
 ```powershell
 Set-Location .\frontend
@@ -84,8 +149,11 @@ npm.cmd test -- --watch=false --build-target=frontend:build:development
 npm.cmd run build
 ```
 
-[Kiểm thử Selenium](e2e/selenium/README.md) yêu cầu cơ sở dữ liệu và tài khoản kiểm thử riêng.
+### Selenium
+
+Lệnh đầu chỉ liệt kê các ca trong nhóm Smoke. Trước khi chạy lệnh thứ hai, chuẩn bị môi trường cách ly với `gym_management_e2e`, dữ liệu và tài khoản kiểm thử theo [hướng dẫn Selenium](e2e/selenium/README.md).
 
 ```powershell
+.\e2e\selenium\run.ps1 -Plan Smoke -Preview
 .\e2e\selenium\run.ps1 -Plan Smoke -Headless
 ```
