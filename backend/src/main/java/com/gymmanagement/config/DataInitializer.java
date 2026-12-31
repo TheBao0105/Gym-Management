@@ -1,8 +1,8 @@
 package com.gymmanagement.config;
 
-import com.gymmanagement.entity.User;
-import com.gymmanagement.enums.Role;
-import com.gymmanagement.repository.UserRepository;
+import com.gymmanagement.entity.account.User;
+import com.gymmanagement.enums.account.Role;
+import com.gymmanagement.repository.account.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;

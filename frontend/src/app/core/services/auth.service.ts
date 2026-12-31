@@ -1,8 +1,8 @@
 import { Injectable, signal, computed, inject } from '@angular/core';
 import { ParamMap, Router } from '@angular/router';
 import { Observable, map, catchError, throwError, finalize } from 'rxjs';
-import { User, UserRole } from '../models/api.models';
-import { ApiService } from './api.service';
+import { AccountStatus, User, UserRole } from '../models/api.models';
+import { ApiService } from './api/api.service';
 import { StorageService } from './storage.service';
 
 export interface UserSummaryDto {
@@ -12,7 +12,7 @@ export interface UserSummaryDto {
   phone: string | null;
   avatarUrl: string | null;
   role: UserRole;
-  status: 'ACTIVE' | 'LOCKED';
+  status: AccountStatus;
   memberId: number | null;
   createdAt: string;
 }

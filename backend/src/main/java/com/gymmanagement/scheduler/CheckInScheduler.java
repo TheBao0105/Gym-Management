@@ -1,7 +1,7 @@
 package com.gymmanagement.scheduler;
 
-import com.gymmanagement.service.ActivityService;
-import com.gymmanagement.service.CheckInService;
+import com.gymmanagement.service.training.ActivityService;
+import com.gymmanagement.service.training.CheckInService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;

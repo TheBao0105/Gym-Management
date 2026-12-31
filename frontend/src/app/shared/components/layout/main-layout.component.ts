@@ -10,7 +10,6 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
 
 @Component({
   selector: 'app-main-layout',
-  standalone: true,
   imports: [
     CommonModule,
     RouterOutlet,

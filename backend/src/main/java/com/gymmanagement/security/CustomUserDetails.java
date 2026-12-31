@@ -1,8 +1,8 @@
 package com.gymmanagement.security;
 
-import com.gymmanagement.entity.User;
-import com.gymmanagement.enums.Role;
-import com.gymmanagement.enums.UserStatus;
+import com.gymmanagement.entity.account.User;
+import com.gymmanagement.enums.account.Role;
+import com.gymmanagement.enums.account.UserStatus;
 import lombok.Getter;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;

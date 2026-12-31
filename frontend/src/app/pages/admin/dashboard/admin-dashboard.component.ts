@@ -2,9 +2,9 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule, formatDate } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { catchError, finalize, forkJoin, of } from 'rxjs';
-import { GymApiService, watchGymChanges, toLocalIsoDateTime } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges, toLocalIsoDateTime } from '../../../core/services/api/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
-import { I18nService } from '../../../core/services/i18n.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
 import { GpIconComponent } from '../../../shared/components/icon/gp-icon.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
@@ -32,7 +32,6 @@ interface AttendanceBar {
 
 @Component({
   selector: 'app-admin-dashboard',
-  standalone: true,
   imports: [CommonModule, RouterLink, GpIconComponent, TranslatePipe],
   templateUrl: './admin-dashboard.component.html',
   styleUrl: './admin-dashboard.component.scss'

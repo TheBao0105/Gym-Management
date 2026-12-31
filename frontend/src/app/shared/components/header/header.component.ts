@@ -3,10 +3,10 @@ import { CommonModule } from '@angular/common';
 import { Router, NavigationEnd, RouterLink } from '@angular/router';
 import { catchError, EMPTY, filter, fromEvent, startWith, Subscription, switchMap, takeUntil } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { GymApiService, InboxNotice, AuditEntry, watchGymChanges } from '../../../core/services/gym-api.service';
-import { ApiService } from '../../../core/services/api.service';
+import { GymApiService, InboxNotice, AuditEntry, watchGymChanges } from '../../../core/services/api/gym-api.service';
+import { ApiService } from '../../../core/services/api/api.service';
 import { AuthService } from '../../../core/services/auth.service';
-import { I18nService } from '../../../core/services/i18n.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
 import { GpIconComponent } from '../icon/gp-icon.component';
 import { ChatbotWidgetComponent } from '../chatbot/chatbot-widget.component';
 import { LangSwitcherComponent } from '../lang-switcher/lang-switcher.component';
@@ -41,7 +41,6 @@ const ROUTE_TITLE_KEYS: Record<string, { titleKey: string; subtitleKey?: string 
 
 @Component({
   selector: 'app-header',
-  standalone: true,
   imports: [CommonModule, RouterLink, GpIconComponent, LangSwitcherComponent, ChatbotWidgetComponent, TranslatePipe],
   templateUrl: './header.component.html',
   styleUrl: './header.component.scss'

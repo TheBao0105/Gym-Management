@@ -4,7 +4,6 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
 
 @Component({
   selector: 'app-pagination',
-  standalone: true,
   imports: [CommonModule, TranslatePipe],
   templateUrl: './pagination.component.html',
   styleUrl: './pagination.component.scss'

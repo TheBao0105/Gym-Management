@@ -1,8 +1,8 @@
 package com.gymmanagement.config;
 
-import com.gymmanagement.enums.Role;
+import com.gymmanagement.enums.account.Role;
 import com.gymmanagement.security.CustomUserDetails;
-import com.gymmanagement.service.ActivityService;
+import com.gymmanagement.service.training.ActivityService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;

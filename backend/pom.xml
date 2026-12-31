@@ -22,6 +22,7 @@
 		<springdoc.version>3.2.0</springdoc.version>
 		<zxing.version>3.5.4</zxing.version>
 		<excluded.test.groups>live-qr</excluded.test.groups>
+		<test.pattern>**/*Test*.java</test.pattern>
 	</properties>
 
 	<dependencies>
@@ -170,6 +171,9 @@
 				<artifactId>maven-surefire-plugin</artifactId>
 				<configuration>
 					<excludedGroups>${excluded.test.groups}</excludedGroups>
+					<includes>
+						<include>${test.pattern}</include>
+					</includes>
 				</configuration>
 			</plugin>
 			<plugin>
@@ -188,4 +192,18 @@
 		</plugins>
 	</build>
 
+	<profiles>
+		<profile>
+			<id>unit</id>
+			<properties>
+				<test.pattern>**/service/**/*Test.java</test.pattern>
+			</properties>
+		</profile>
+		<profile>
+			<id>integration</id>
+			<properties>
+				<test.pattern>**/integration/**/*Test*.java</test.pattern>
+			</properties>
+		</profile>
+	</profiles>
 </project>

@@ -2,7 +2,7 @@ import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Observable, catchError, finalize, shareReplay, switchMap, throwError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
-import { I18nService } from '../services/i18n.service';
+import { I18nService } from '../services/ui/i18n.service';
 import { environment } from '../../../environments/environment';
 
 let refreshInFlight$: Observable<string> | null = null;

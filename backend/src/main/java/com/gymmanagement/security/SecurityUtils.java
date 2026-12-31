@@ -1,6 +1,6 @@
 package com.gymmanagement.security;
 
-import com.gymmanagement.enums.Role;
+import com.gymmanagement.enums.account.Role;
 import com.gymmanagement.exception.UnauthorizedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;

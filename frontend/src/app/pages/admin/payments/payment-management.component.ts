@@ -2,9 +2,9 @@ import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, signal } from '@angu
 import { toSignal } from '@angular/core/rxjs-interop';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
-import { I18nService } from '../../../core/services/i18n.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
@@ -23,7 +23,6 @@ type PaymentAction = 'reconcile' | 'closeReview';
 
 @Component({
   selector: 'app-payment-management',
-  standalone: true,
   imports: [CommonModule, FormsModule, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   templateUrl: './payment-management.component.html',
   styleUrl: './payment-management.component.scss'

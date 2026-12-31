@@ -1,9 +1,9 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
-import { I18nService } from '../../../core/services/i18n.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { BookingDto, BookingStatus } from '../../../core/models/api.models';
@@ -12,7 +12,6 @@ import { finalize, Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-member-history',
-  standalone: true,
   imports: [CommonModule, RouterLink, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   templateUrl: './member-history.component.html'
 })

@@ -1125,7 +1125,6 @@
     "cannotVerifyMember": "Could not verify member",
     "reasonPrefix": "Reason:",
     "allowedPill": "APPROVED — WELCOME IN",
-    "deniedPill": "CHECK-IN DENIED",
     "packagePrefix": "Membership:",
     "checkInTimePrefix": "Check-in time:",
     "noValidPackage": "No valid active plan",

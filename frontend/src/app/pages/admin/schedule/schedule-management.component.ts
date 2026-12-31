@@ -3,9 +3,9 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
-import { I18nService } from '../../../core/services/i18n.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
@@ -23,7 +23,6 @@ import { finalize, Observable, Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-schedule-management',
-  standalone: true,
   imports: [CommonModule, FormsModule, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   templateUrl: './schedule-management.component.html',
   styleUrl: './schedule-management.component.scss'

@@ -1,8 +1,8 @@
 import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymOperations, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
-import { I18nService } from '../../../core/services/i18n.service';
+import { GymOperations, GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
   CheckInStatisticsDto,
@@ -13,7 +13,6 @@ import { forkJoin, finalize, Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-report-analytics',
-  standalone: true,
   imports: [CommonModule, FormsModule, TranslatePipe],
   templateUrl: './report-analytics.component.html',
   styleUrl: './report-analytics.component.scss'

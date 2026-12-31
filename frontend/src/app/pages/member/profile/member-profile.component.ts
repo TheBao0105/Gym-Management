@@ -1,16 +1,15 @@
-import { I18nService } from '../../../core/services/i18n.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { GenderType, MemberDto } from '../../../core/models/api.models';
 import { finalize, Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-member-profile',
-  standalone: true,
   imports: [CommonModule, FormsModule],
   templateUrl: './member-profile.component.html',
   styleUrl: './member-profile.component.scss'

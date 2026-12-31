@@ -1,17 +1,16 @@
-import { I18nService } from '../../../core/services/i18n.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
 import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, signal } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { CheckInDto, MembershipDto, MyQrDto } from '../../../core/models/api.models';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import { forkJoin, finalize, of, Subscription, switchMap } from 'rxjs';
 
 @Component({
   selector: 'app-member-my-qr',
-  standalone: true,
   imports: [CommonModule, RouterLink, TranslatePipe],
   templateUrl: './member-my-qr.component.html',
   styleUrl: './member-my-qr.component.scss'

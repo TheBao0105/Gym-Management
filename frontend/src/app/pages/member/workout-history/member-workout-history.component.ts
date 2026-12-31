@@ -1,17 +1,16 @@
 import { DatePipe } from '@angular/common';
-import { I18nService } from '../../../core/services/i18n.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
 import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { CheckInDto, PageResponse } from '../../../core/models/api.models';
-import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 
 @Component({
   selector: 'app-member-workout-history',
-  standalone: true,
   imports: [DatePipe, PaginationComponent, RouterLink, TranslatePipe],
   templateUrl: './member-workout-history.component.html'
 })

@@ -27,7 +27,6 @@ export type GpIconName =
 
 @Component({
   selector: 'app-gp-icon',
-  standalone: true,
   imports: [CommonModule],
   templateUrl: './gp-icon.component.html',
   styleUrl: './gp-icon.component.scss'

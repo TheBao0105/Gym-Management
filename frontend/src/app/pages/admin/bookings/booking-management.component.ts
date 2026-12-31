@@ -3,9 +3,9 @@ import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
 import { FormsModule } from '@angular/forms';
-import { collectPages, GymApiService, hasBookingConfiguration, slotChanged, watchGymChanges, toLocalIsoDateTime } from '../../../core/services/gym-api.service';
-import { I18nService } from '../../../core/services/i18n.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { collectPages, GymApiService, hasBookingConfiguration, slotChanged, watchGymChanges, toLocalIsoDateTime } from '../../../core/services/api/gym-api.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
@@ -19,7 +19,6 @@ import { finalize, map, Subscription, timer } from 'rxjs';
 
 @Component({
   selector: 'app-booking-management',
-  standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, PaginationComponent, ConfirmDialogComponent, TranslatePipe],
   templateUrl: './booking-management.component.html'
 })

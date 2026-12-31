@@ -4,8 +4,8 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { PACKAGE_CATALOG, PackageCategory, PublicPackage } from '../../core/models/api.models';
 import { AuthService } from '../../core/services/auth.service';
-import { GymApiService } from '../../core/services/gym-api.service';
-import { I18nService } from '../../core/services/i18n.service';
+import { GymApiService } from '../../core/services/api/gym-api.service';
+import { I18nService } from '../../core/services/ui/i18n.service';
 import { LangSwitcherComponent } from '../../shared/components/lang-switcher/lang-switcher.component';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 

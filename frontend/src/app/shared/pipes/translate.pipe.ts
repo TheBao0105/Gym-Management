@@ -1,9 +1,8 @@
 import { Pipe, PipeTransform, inject } from '@angular/core';
-import { I18nService } from '../../core/services/i18n.service';
+import { I18nService } from '../../core/services/ui/i18n.service';
 
 @Pipe({
   name: 't',
-  standalone: true,
   pure: false
 })
 export class TranslatePipe implements PipeTransform {

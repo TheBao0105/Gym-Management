@@ -1,7 +1,7 @@
 package com.gymmanagement.security;
 
-import com.gymmanagement.entity.User;
-import com.gymmanagement.repository.UserRepository;
+import com.gymmanagement.entity.account.User;
+import com.gymmanagement.repository.account.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;

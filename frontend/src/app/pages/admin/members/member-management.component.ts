@@ -2,10 +2,10 @@ import { Component, DestroyRef, OnInit, PLATFORM_ID, inject, signal } from '@ang
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
-import { I18nService } from '../../../core/services/i18n.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
@@ -46,7 +46,6 @@ const DEFAULT_MEMBER_FORM: {
 
 @Component({
   selector: 'app-member-management',
-  standalone: true,
   imports: [CommonModule, FormsModule, PaginationComponent, TranslatePipe],
   templateUrl: './member-management.component.html',
   styleUrl: './member-management.component.scss'

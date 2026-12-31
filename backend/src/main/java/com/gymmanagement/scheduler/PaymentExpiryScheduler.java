@@ -1,7 +1,7 @@
 package com.gymmanagement.scheduler;
 
-import com.gymmanagement.service.ActivityService;
-import com.gymmanagement.service.PaymentService;
+import com.gymmanagement.service.payment.PaymentService;
+import com.gymmanagement.service.training.ActivityService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;

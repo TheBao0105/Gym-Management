@@ -1,16 +1,15 @@
 import { Component, OnDestroy, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
+import { GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
 import { AuthService } from '../../../core/services/auth.service';
-import { I18nService } from '../../../core/services/i18n.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import { canBookWith, DashboardStatisticsDto } from '../../../core/models/api.models';
 import { finalize, Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-member-portal-dashboard',
-  standalone: true,
   imports: [CommonModule, RouterLink, TranslatePipe],
   templateUrl: './member-portal-dashboard.component.html',
   styleUrl: './member-portal-dashboard.component.scss'

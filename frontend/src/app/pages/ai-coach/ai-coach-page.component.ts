@@ -18,7 +18,6 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 
 @Component({
   selector: 'app-ai-coach-page',
-  standalone: true,
   imports: [CommonModule, FormsModule, ConfirmDialogComponent, TranslatePipe],
   templateUrl: './ai-coach-page.component.html',
   styleUrl: './ai-coach-page.component.scss'

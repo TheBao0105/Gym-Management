@@ -1,8 +1,8 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { catchError, throwError } from 'rxjs';
-import { I18nService } from '../services/i18n.service';
-import { ToastService } from '../services/toast.service';
+import { I18nService } from '../services/ui/i18n.service';
+import { ToastService } from '../services/ui/toast.service';
 
 export const errorInterceptor: HttpInterceptorFn = (req, next) => {
   const toast = inject(ToastService);

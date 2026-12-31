@@ -2,12 +2,12 @@ import { Component, DestroyRef, OnInit, inject, signal, computed } from '@angula
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { collectPages, GymApiService, hasBookingConfiguration, slotChanged, toLocalIsoDateTime, watchGymChanges } from '../../../core/services/gym-api.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { collectPages, GymApiService, hasBookingConfiguration, slotChanged, toLocalIsoDateTime, watchGymChanges } from '../../../core/services/api/gym-api.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { MembershipDto, ScheduleDto, ScheduleIntensity } from '../../../core/models/api.models';
 import { Subscription, finalize, switchMap, of, map, timer } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { I18nService } from '../../../core/services/i18n.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 
@@ -22,7 +22,6 @@ interface DayPill {
 @Component({
   selector: 'app-member-booking',
   host: { '(window:focus)': 'refreshOnReturn()' },
-  standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, TranslatePipe, PaginationComponent],
   templateUrl: './member-booking.component.html',
   styleUrl: './member-booking.component.scss'

@@ -1,10 +1,10 @@
-import { I18nService } from '../../../core/services/i18n.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
 import { Component, DestroyRef, OnDestroy, OnInit, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { ConfirmDialogComponent } from '../../../shared/components/confirm-dialog/confirm-dialog.component';
 import {
   canBookWith,
@@ -22,7 +22,6 @@ import { Subscription, forkJoin, finalize, timer } from 'rxjs';
 @Component({
   selector: 'app-member-payment',
   host: { '(window:focus)': 'refreshOnReturn()' },
-  standalone: true,
   imports: [CommonModule, RouterLink, ConfirmDialogComponent],
   templateUrl: './member-payment.component.html',
   styleUrl: './member-payment.component.scss'

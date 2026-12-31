@@ -1,9 +1,9 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/gym-api.service';
-import { I18nService } from '../../../core/services/i18n.service';
-import { ToastService } from '../../../core/services/toast.service';
+import { collectPages, GymApiService, watchGymChanges } from '../../../core/services/api/gym-api.service';
+import { I18nService } from '../../../core/services/ui/i18n.service';
+import { ToastService } from '../../../core/services/ui/toast.service';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import {
@@ -41,7 +41,6 @@ const DEFAULT_EMPLOYEE_FORM: {
 
 @Component({
   selector: 'app-staff-management',
-  standalone: true,
   imports: [CommonModule, FormsModule, PaginationComponent, TranslatePipe],
   templateUrl: './staff-management.component.html',
   styleUrl: './staff-management.component.scss'

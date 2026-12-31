@@ -16,7 +16,6 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
 
 @Component({
   selector: 'app-chatbot-widget',
-  standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, TranslatePipe],
   templateUrl: './chatbot-widget.component.html',
   styleUrl: './chatbot-widget.component.scss'

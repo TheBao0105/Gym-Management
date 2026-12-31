@@ -19,12 +19,12 @@ export const routes: Routes = [
   {
     path: 'login',
     canActivate: [guestGuard],
-    loadComponent: () => import('./pages/auth/login.component').then(m => m.LoginComponent)
+    loadComponent: () => import('./pages/auth/login/login.component').then(m => m.LoginComponent)
   },
   {
     path: 'register',
     canActivate: [guestGuard],
-    loadComponent: () => import('./pages/auth/register.component').then(m => m.RegisterComponent)
+    loadComponent: () => import('./pages/auth/register/register.component').then(m => m.RegisterComponent)
   },
 
   // Authenticated App Shell with Sidebar & Header

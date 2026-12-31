@@ -1,8 +1,8 @@
 package com.gymmanagement.config;
 
-import com.gymmanagement.security.JwtAccessDeniedHandler;
-import com.gymmanagement.security.JwtAuthenticationEntryPoint;
-import com.gymmanagement.security.JwtAuthenticationFilter;
+import com.gymmanagement.security.jwt.JwtAccessDeniedHandler;
+import com.gymmanagement.security.jwt.JwtAuthenticationEntryPoint;
+import com.gymmanagement.security.jwt.JwtAuthenticationFilter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

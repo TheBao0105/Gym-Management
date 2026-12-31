@@ -401,6 +401,44 @@ a { color: var(--gp-primary); }
   cursor: not-allowed;
 }
 
+.gp-auth-shell {
+  min-height: 100vh;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+
+  .gp-password-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .gp-password-wrap .gp-input {
+    padding-right: 60px;
+  }
+
+  .gp-eye-btn {
+    position: absolute;
+    right: 10px;
+    background: transparent;
+    border: none;
+    color: var(--gp-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 4px 6px;
+  }
+
+  .gp-footer-link {
+    color: var(--gp-primary);
+    font-weight: 600;
+    text-decoration: none;
+    margin-left: 4px;
+  }
+}
+
 /* Tabs (segmented) */
 .gp-tabs {
   display: inline-flex;

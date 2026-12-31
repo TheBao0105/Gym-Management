@@ -6,13 +6,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { finalize, Observable, Subscription } from 'rxjs';
 import { PtAttendee, PtLesson, PtOverview, PtSettings, TrainerDto, UserDto } from '../../core/models/api.models';
 import { AuthService } from '../../core/services/auth.service';
-import { I18nService } from '../../core/services/i18n.service';
-import { WorkWindow, collectPages, GymApiService, toLocalIsoDateTime, watchGymChanges } from '../../core/services/gym-api.service';
-import { ToastService } from '../../core/services/toast.service';
+import { I18nService } from '../../core/services/ui/i18n.service';
+import { WorkWindow, collectPages, GymApiService, toLocalIsoDateTime, watchGymChanges } from '../../core/services/api/gym-api.service';
+import { ToastService } from '../../core/services/ui/toast.service';
 
 @Component({
   selector: 'app-trainer-portal',
-  standalone: true,
   imports: [CommonModule, FormsModule],
   templateUrl: './trainer-portal.component.html',
   styleUrl: './trainer-portal.component.scss'

@@ -1,9 +1,8 @@
 import { Component, inject } from '@angular/core';
-import { I18nService, SupportedLang } from '../../../core/services/i18n.service';
+import { I18nService, SupportedLang } from '../../../core/services/ui/i18n.service';
 
 @Component({
   selector: 'app-lang-switcher',
-  standalone: true,
   templateUrl: './lang-switcher.component.html',
   styleUrl: './lang-switcher.component.scss'
 })

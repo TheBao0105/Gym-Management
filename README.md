@@ -136,8 +136,11 @@ Tạo riêng `gym_management_test` và cấp quyền chạy Flyway, đọc và g
 
 ```powershell
 Set-Location .\backend
-.\mvnw.cmd test "-Dspring.profiles.active=live"
+.\mvnw.cmd test -Punit
+.\mvnw.cmd test -Pintegration "-Dspring.profiles.active=live"
 ```
+
+Chạy cả hai nhóm một lượt bằng `.\mvnw.cmd test "-Dspring.profiles.active=live"`. Profile Spring nạp cấu hình ứng dụng. JUnit dùng URL riêng của `gym_management_test`, khóa giả và bộ giả lập thanh toán. Một số ca kiểm tra định dạng QR của chế độ LIVE hoàn toàn cục bộ.
 
 ### Frontend
 
@@ -151,7 +154,7 @@ npm.cmd run build
 
 ### Selenium
 
-Lệnh đầu chỉ liệt kê các ca trong nhóm Smoke. Trước khi chạy lệnh thứ hai, chuẩn bị môi trường cách ly với `gym_management_e2e`, dữ liệu và tài khoản kiểm thử theo [hướng dẫn Selenium](e2e/selenium/README.md).
+Từ thư mục gốc, dùng Windows PowerShell 5.1 hoặc PowerShell 7 trên Windows. Lệnh đầu chỉ liệt kê các ca. Lệnh thứ hai tự tạo bản sao giới hạn cho kiểm thử, chạy 6 ca rồi dọn DB tạm. Chỉ đọc lịch sử Flyway và 5 gói từ `gym_management`. Xem [điều kiện chạy](e2e/selenium/README.md) và [kế hoạch Chương 4](e2e/selenium/TEST-PLAN.md).
 
 ```powershell
 .\e2e\selenium\run.ps1 -Plan Smoke -Preview

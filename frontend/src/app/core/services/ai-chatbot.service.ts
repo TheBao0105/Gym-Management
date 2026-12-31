@@ -2,8 +2,8 @@ import { Injectable, computed, effect, inject, signal, untracked } from '@angula
 import { EMPTY, Subject, catchError, finalize, takeUntil } from 'rxjs';
 import { ChatMessageDto } from '../models/api.models';
 import { AuthService } from './auth.service';
-import { GymApiService } from './gym-api.service';
-import { I18nService } from './i18n.service';
+import { GymApiService } from './api/gym-api.service';
+import { I18nService } from './ui/i18n.service';
 
 export interface UiChatMessage {
   id: string;
